@@ -7,6 +7,12 @@ import {
 } from "./uploadRoute";
 import { detectBankFromIban } from "./bankStatementsRouter";
 import { detectPartnerCountry, toSagaXmlBuffer } from "./sagaXmlGenerator";
+import {
+  guessMimeTypeFromName,
+  saveStoredFile,
+  readStoredFileBuffer,
+  deleteStoredFile,
+} from "./fileStore";
 import iconv from "iconv-lite";
 
 describe("External Non-SPV Invoice & Bank Statement Parsers", () => {
@@ -133,5 +139,39 @@ describe("External Non-SPV Invoice & Bank Statement Parsers", () => {
     const buf = toSagaXmlBuffer(sampleXml);
     const decoded = iconv.decode(buf, "windows-1250");
     expect(decoded).toContain("Servicii consultan\u0163ă \u015Fi produc\u0163ie \u0162ăndărei");
+  });
+
+  it("persists and reads uploaded files across environments via stored_files with strict tenant isolation", async () => {
+    expect(guessMimeTypeFromName("RO31BACX_2026_10.pdf")).toBe("application/pdf");
+    expect(guessMimeTypeFromName("BT_2026_10.sta")).toBe("text/plain; charset=utf-8");
+
+    const testUrl = `/uploads/bank_statements/t999999-vitest-${Date.now()}-check.pdf`;
+    const sampleBytes = Buffer.from("%PDF-1.4\n%Vitest binary roundtrip\n%%EOF", "latin1");
+
+    try {
+      const saved = await saveStoredFile({
+        tenantId: 999999,
+        fileUrl: testUrl,
+        fileName: "check.pdf",
+        buffer: sampleBytes,
+      });
+      if (saved) {
+        const ownRead = await readStoredFileBuffer({
+          tenantId: 999999,
+          fileUrl: testUrl,
+        });
+        expect(ownRead).not.toBeNull();
+        expect(ownRead!.buffer.equals(sampleBytes)).toBe(true);
+        expect(ownRead!.mimeType).toBe("application/pdf");
+
+        const crossTenantRead = await readStoredFileBuffer({
+          tenantId: 1,
+          fileUrl: testUrl,
+        });
+        expect(crossTenantRead).toBeNull();
+      }
+    } finally {
+      await deleteStoredFile({ tenantId: 999999, fileUrl: testUrl });
+    }
   });
 });

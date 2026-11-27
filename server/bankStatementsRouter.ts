@@ -7,6 +7,7 @@ import { protectedProcedure, router } from "./_core/trpc";
 import { tenantOf } from "./tenant";
 import { getDb, getUserRole } from "./db";
 import { bankStatements, tenants } from "../drizzle/schema";
+import { readStoredFileBuffer, deleteStoredFile } from "./fileStore";
 
 let _bankStatementsTableEnsured = false;
 
@@ -390,6 +391,7 @@ export const bankStatementsRouter = router({
         .limit(1);
 
       if (!stillReferenced && existing.fileUrl.startsWith("/uploads/bank_statements/")) {
+        await deleteStoredFile({ tenantId, fileUrl: existing.fileUrl });
         const baseName = path.basename(existing.fileUrl);
         if (baseName.startsWith(`t${tenantId}-`) && !baseName.includes("..")) {
           for (const rootDir of [
@@ -477,14 +479,27 @@ export const bankStatementsRouter = router({
         }
       }
 
-      if (!foundZipPath) {
+      let zipBuf: Buffer | null = null;
+      if (foundZipPath) {
+        zipBuf = await fs.promises.readFile(foundZipPath);
+      } else {
+        const storedZip = await readStoredFileBuffer({
+          tenantId,
+          fileUrl: existing.fileUrl,
+          cacheDirs: uploadDirs,
+        });
+        if (storedZip) {
+          zipBuf = storedZip.buffer;
+        }
+      }
+
+      if (!zipBuf) {
         throw new TRPCError({
           code: "NOT_FOUND",
           message: "Fișierul ZIP original nu a fost găsit pe disc.",
         });
       }
 
-      const zipBuf = await fs.promises.readFile(foundZipPath);
       const { unpackBankStatementZipBuffer } = await import("./uploadRoute");
       const unpackedItems = await unpackBankStatementZipBuffer(
         zipBuf,
@@ -560,6 +575,7 @@ export const bankStatementsRouter = router({
         .limit(1);
 
       if (!stillRef) {
+        await deleteStoredFile({ tenantId, fileUrl: existing.fileUrl });
         for (const rootDir of uploadDirs) {
           const cand = path.resolve(rootDir, baseName);
           if (cand.startsWith(rootDir + path.sep) && fs.existsSync(cand)) {

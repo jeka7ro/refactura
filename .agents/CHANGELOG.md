@@ -1,5 +1,18 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-11-27 21:47 — Persistență binară MySQL (`stored_files`) pentru Extrase de Cont și Documente Încărcate (deschidere garantată Local ↔ Online Railway)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  1. **Rezolvat cauza pentru care extrasele de cont importate de pe `localhost` nu se deschideau online pe Railway (`server/fileStore.ts`, `server/uploadRoute.ts`, `server/pdfRoute.ts`, `server/bankStatementsRouter.ts`, `server/fileAuth.ts`):**
+     - Creat modulul persistent `server/fileStore.ts` (tabela `stored_files` cu `LONGBLOB` izolată strict pe `tenantId`, fără niciun impact asupra interogărilor de listare din `bankStatements` sau `invoiceArchive`).
+     - La încărcarea unui extras de cont (inclusiv la dezarhivarea `.zip`), a unei facturi externe Non-SPV, a unui contract sau document SPV, fișierul binar este salvat simultan pe discul local și în `stored_files` în baza de date comună MySQL.
+     - La deschiderea / descărcarea oricărui document (`GET /api/pdf/bank-statement/:id`, `/api/pdf/archive/:id`, `/api/pdf/spv-document/:id`, `/api/pdf/contract/:id`, `/uploads/...`), dacă fișierul lipsește de pe discul containerului curent (ex. importat din local sau după un redeploy pe Railway), serverul îl citește automat din `stored_files`, îl hidratează în cache-ul local și îl servește cu `200 OK`.
+  2. **Sincronizare retroactivă a tuturor celor `12` extrase PDF reale deja importate local (`Septembrie 2026` + `Octombrie 2026` pe Tenantul 1):**
+     - Salvat în `stored_files` toate cele `12` fișiere PDF reale aflate pe discul local (`ids 3..14`), plus contractele și documentele SPV existente pe disc, astfel încât se deschid direct online fără re-încărcare.
+- **Fișiere:** `server/fileStore.ts`, `server/uploadRoute.ts`, `server/pdfRoute.ts`, `server/bankStatementsRouter.ts`, `server/fileAuth.ts`, `server/externalAndStatements.test.ts`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npx vitest run` (`9/9` passed), `npm run build` (`0` erori) și verificare `readStoredFileBuffer` pe toate cele `12` extrase PDF reale (`200 OK`, `%PDF-`).
+
 ### 2026-11-27 20:06 — Grupare Extrase de Cont pe Luni Contabile (cu sold inițial → sold final pe lună, expandare/restrângere și ZIP pe lună) în Admin și Portal Contabil
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

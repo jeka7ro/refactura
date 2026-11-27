@@ -528,6 +528,29 @@ export function requireUploadAccess(
   kind: "invoices" | "contracts" | "spv_documents" | "bank_statements"
 ) {
   return async (req: Request, res: Response, next: NextFunction) => {
+    const proceedWithHydration = async (resolvedTenantId: number) => {
+      try {
+        let rawName = req.path.replace(/^\/+/, "");
+        rawName = decodeURIComponent(rawName);
+        if (rawName && !rawName.includes("..") && !rawName.includes("/") && !rawName.includes("\\")) {
+          const fsMod = await import("fs");
+          const pathMod = await import("path");
+          const distDir = pathMod.resolve(process.cwd(), "dist", "public", "uploads", kind);
+          const clientDir = pathMod.resolve(process.cwd(), "client", "public", "uploads", kind);
+          const distCandidate = pathMod.resolve(distDir, rawName);
+          const clientCandidate = pathMod.resolve(clientDir, rawName);
+          if (!fsMod.existsSync(distCandidate) && !fsMod.existsSync(clientCandidate)) {
+            const { readStoredFileBuffer } = await import("./fileStore");
+            await readStoredFileBuffer({
+              tenantId: resolvedTenantId,
+              fileUrl: `/uploads/${kind}/${rawName}`,
+              cacheDirs: [distDir, clientDir],
+            });
+          }
+        }
+      } catch {}
+      return next();
+    };
     try {
       let name = req.path.replace(/^\/+/, "");
       try {
@@ -582,7 +605,8 @@ export function requireUploadAccess(
         }
         if (auth.role === "superadmin") {
           (req as any).fileAuth = auth;
-          return next();
+          const pfx = name.match(/^t(\d+)-/);
+          return proceedWithHydration(pfx ? parseInt(pfx[1], 10) : auth.tenantId);
         }
         const prefixMatch = name.match(/^t(\d+)-/);
         if (prefixMatch) {
@@ -592,7 +616,7 @@ export function requireUploadAccess(
             (await canAccessTenantOwner(db, auth, prefixTenantId))
           ) {
             (req as any).fileAuth = auth;
-            return next();
+            return proceedWithHydration(prefixTenantId);
           }
         }
         res.status(404).json({ error: "Fișierul nu a fost găsit" });
@@ -620,7 +644,7 @@ export function requireUploadAccess(
             role: "accountant",
             allowedTenantIds: [accountantAuth.tenantId],
           };
-          return next();
+          return proceedWithHydration(accountantAuth.tenantId);
         }
       }
 
@@ -640,7 +664,7 @@ export function requireUploadAccess(
                 tenantId: owners[0].tenantId,
                 role: "superadmin",
               };
-              return next();
+              return proceedWithHydration(owners[0].tenantId);
             }
 
             const resolved = await resolveVerifiedAccountTenant(db, account);
@@ -661,7 +685,7 @@ export function requireUploadAccess(
                     role: String(account.role || "user"),
                     allowedTenantIds: Array.from(allowed),
                   };
-                  return next();
+                  return proceedWithHydration(tId);
                 }
               }
             }

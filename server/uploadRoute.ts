@@ -6,6 +6,7 @@ import zlib from "zlib";
 import AdmZip from "adm-zip";
 import { sql } from "drizzle-orm";
 import { resolveRequestTenant } from "./fileAuth";
+import { saveStoredFile, readStoredFileBuffer } from "./fileStore";
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -1423,10 +1424,18 @@ export async function unpackBankStatementZipBuffer(
       await fs.promises.writeFile(path.join(d, key), entryBuf);
     }
 
+    const fileUrl = `/uploads/bank_statements/${key}`;
+    await saveStoredFile({
+      tenantId,
+      fileUrl,
+      fileName: baseName,
+      buffer: entryBuf,
+    });
+
     const extracted = extractBankStatementMetadata(entryBuf, baseName);
     unpacked.push({
       fileKey: key,
-      fileUrl: `/uploads/bank_statements/${key}`,
+      fileUrl,
       fileName: baseName,
       fileSize: entryBuf.length,
       fileType: ext,
@@ -1502,6 +1511,13 @@ export function registerUploadRoute(app: Express) {
             ext === "xml" ? "xml" : ext === "pdf" ? "pdf" : "other";
 
           const fileUrl = `/uploads/invoices/${key}`;
+          await saveStoredFile({
+            tenantId,
+            fileUrl,
+            fileName: file.originalname,
+            mimeType: file.mimetype,
+            buffer: file.buffer,
+          });
           results.push({
             fileKey: key,
             fileUrl,
@@ -1575,10 +1591,19 @@ export function registerUploadRoute(app: Express) {
             await fs.promises.writeFile(path.join(d, key), file.buffer);
           }
 
+          const fileUrl = `/uploads/bank_statements/${key}`;
+          await saveStoredFile({
+            tenantId,
+            fileUrl,
+            fileName: file.originalname,
+            mimeType: file.mimetype,
+            buffer: file.buffer,
+          });
+
           const extracted = extractBankStatementMetadata(file.buffer, file.originalname);
           uploaded.push({
             fileKey: key,
-            fileUrl: `/uploads/bank_statements/${key}`,
+            fileUrl,
             fileName: file.originalname,
             fileSize: file.size,
             fileType: ext,
@@ -1655,6 +1680,13 @@ export function registerUploadRoute(app: Express) {
           await fs.promises.writeFile(filePathClient, file.buffer).catch(() => {});
 
           const fileUrl = `/uploads/contracts/${key}`;
+          await saveStoredFile({
+            tenantId,
+            fileUrl,
+            fileName: file.originalname,
+            mimeType: file.mimetype,
+            buffer: file.buffer,
+          });
 
           const { text, html } = extractContractTextAndHtml(file.buffer, file.originalname);
           const meta = parseContractMetadata(text, file.originalname, tenantCui);
@@ -1903,6 +1935,12 @@ export function registerUploadRoute(app: Express) {
           await fs.promises.writeFile(filePathClient, fileBuf).catch(() => {});
 
           const fileUrl = `/uploads/spv_documents/${key}`;
+          await saveStoredFile({
+            tenantId,
+            fileUrl,
+            fileName: actualOriginalName,
+            buffer: fileBuf,
+          });
 
           // Detectare si normalizare tip document SPV la valorile oficiale
           let tip = "RECIPISA";
@@ -2108,6 +2146,16 @@ export function registerUploadRoute(app: Express) {
           if (isWithinAllowed(p) && fs.existsSync(p)) {
             foundPath = p;
             break;
+          }
+        }
+        if (!foundPath) {
+          const hydrated = await readStoredFileBuffer({
+            tenantId,
+            fileUrl: rawFileUrl,
+            cacheDirs: [allowedSpvDirs[0], allowedSpvDirs[1]],
+          });
+          if (hydrated && fs.existsSync(candidates[0]) && isWithinAllowed(candidates[0])) {
+            foundPath = candidates[0];
           }
         }
         if (!foundPath) continue;

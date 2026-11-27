@@ -9,6 +9,7 @@ import path from "path";
 import { generateReInvoicePDF, attachSafeRobotoFonts } from "./pdf";
 import { translateProductDescription } from "./invoiceTranslator";
 import { requirePdfAccess, resolveRequestTenant } from "./fileAuth";
+import { readStoredFileBuffer, guessMimeTypeFromName } from "./fileStore";
 
 function safeHeaderFilename(raw: string): string {
   return String(raw).replace(/["\r\n]/g, "_");
@@ -396,6 +397,33 @@ export function registerPdfRoute(app: any) {
                 `${isDownload ? "attachment" : "inline"}; filename="${safeHeaderFilename(dlName)}"`
               );
               streamFileSafely(p, res);
+              return;
+            }
+          }
+
+          if (inv.tenantId) {
+            const stored = await readStoredFileBuffer({
+              tenantId: Number(inv.tenantId),
+              fileUrl: rawFileUrl,
+              cacheDirs: [allowedInvoiceDirs[0], allowedInvoiceDirs[1]],
+            });
+            if (stored) {
+              const ext = path.extname(stored.fileName || rawFileUrl).toLowerCase();
+              const contentType = stored.mimeType || guessMimeTypeFromName(stored.fileName || rawFileUrl);
+              const isDownload =
+                req.query.download === "1" ||
+                req.query.download === "true" ||
+                contentType === "application/octet-stream";
+              const dlName =
+                inv.fileName ||
+                stored.fileName ||
+                `Factura_${(inv.invoiceNumber || String(inv.id)).replace(/[^a-zA-Z0-9._-]/g, "_")}${ext || ".pdf"}`;
+              res.setHeader("Content-Type", contentType);
+              res.setHeader(
+                "Content-Disposition",
+                `${isDownload ? "attachment" : "inline"}; filename="${safeHeaderFilename(dlName)}"`
+              );
+              res.send(stored.buffer);
               return;
             }
           }
@@ -3104,6 +3132,26 @@ export function registerPdfRoute(app: any) {
             streamFileSafely(foundPath, res);
             return;
           }
+
+          if (contract.tenantId) {
+            const storedContract = await readStoredFileBuffer({
+              tenantId: Number(contract.tenantId),
+              fileUrl: String(contract.fileUrl).trim(),
+              cacheDirs: [
+                path.resolve(process.cwd(), "dist", "public", "uploads", "contracts"),
+                path.resolve(process.cwd(), "client", "public", "uploads", "contracts"),
+              ],
+            });
+            if (storedContract) {
+              res.setHeader("Content-Type", storedContract.mimeType || "application/pdf");
+              res.setHeader(
+                "Content-Disposition",
+                `${isDownload ? "attachment" : "inline"}; filename="${safeFilename}"`
+              );
+              res.send(storedContract.buffer);
+              return;
+            }
+          }
         }
       }
 
@@ -3366,6 +3414,27 @@ export function registerPdfRoute(app: any) {
               return;
             }
           }
+
+          if (spvDoc.tenantId) {
+            const storedSpv = await readStoredFileBuffer({
+              tenantId: Number(spvDoc.tenantId),
+              fileUrl: rawFileUrl,
+              cacheDirs: [allowedSpvDirs[0], allowedSpvDirs[1]],
+            });
+            if (storedSpv) {
+              const isZipFile = rawFileUrl.toLowerCase().endsWith(".zip");
+              res.setHeader(
+                "Content-Type",
+                isZipFile ? "application/zip" : "application/pdf"
+              );
+              res.setHeader(
+                "Content-Disposition",
+                `${isZipFile || isDownload ? "attachment" : "inline"}; filename="${safeFilename}"`
+              );
+              res.send(storedSpv.buffer);
+              return;
+            }
+          }
         }
       }
 
@@ -3467,6 +3536,36 @@ export function registerPdfRoute(app: any) {
             `${isDownload ? "attachment" : "inline"}; filename="${safeHeaderFilename(dlName)}"`
           );
           streamFileSafely(p, res);
+          return;
+        }
+      }
+
+      if (stmt.tenantId) {
+        const storedStmt = await readStoredFileBuffer({
+          tenantId: Number(stmt.tenantId),
+          fileUrl: rawFileUrl,
+          cacheDirs: [allowedDirs[0], allowedDirs[1]],
+        });
+        if (storedStmt) {
+          const ext = path.extname(stmt.fileName || storedStmt.fileName || rawFileUrl).toLowerCase();
+          const contentType =
+            storedStmt.mimeType ||
+            guessMimeTypeFromName(stmt.fileName || storedStmt.fileName || rawFileUrl);
+          const isDownload =
+            req.query.download === "1" ||
+            req.query.download === "true" ||
+            ext !== ".pdf";
+          const dlName =
+            stmt.fileName ||
+            storedStmt.fileName ||
+            `Extras_${stmt.bankName}_${stmt.statementMonth}${ext || ".pdf"}`;
+
+          res.setHeader("Content-Type", contentType);
+          res.setHeader(
+            "Content-Disposition",
+            `${isDownload ? "attachment" : "inline"}; filename="${safeHeaderFilename(dlName)}"`
+          );
+          res.send(storedStmt.buffer);
           return;
         }
       }
