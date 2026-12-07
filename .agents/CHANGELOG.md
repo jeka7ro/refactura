@@ -1,5 +1,12 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-07 18:22 — Curățare completă UI pe `Facturi Externe` (`ExternalInvoices.tsx`) la stilul minimalist din `Facturi Emise`
+- **Autor:** Antigravity
+- **Ce s-a făcut:** Eliminat toate iconițele decorative, badge-urile și culorile suplimentare (mov/portocaliu/verde), butonul redundant `Portal Contabil` și textele explicative lungi din antet, cardurile KPI și starea goală în `client/src/pages/ExternalInvoices.tsx`, aliniind pagina 1:1 cu paleta neutră, cardurile simple și tabelul curat din `Facturi Emise`.
+- **Fișiere:** `client/src/pages/ExternalInvoices.tsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npm run build` (`0` erori) și verificare vizuală Playwright, fără `git push`.
+
 ### 2026-12-07 18:17 — Pagină dedicată `Facturi Externe` (`/facturi-externe`) în meniul `Facturi`, grupată pe luni contabile, cu mutarea butonului de import din `Evidență Facturi`
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

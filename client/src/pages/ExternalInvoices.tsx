@@ -1,28 +1,16 @@
 import { useState, useMemo, useCallback } from "react";
 import {
-  Globe,
-  Upload,
   Search,
   Eye,
   Download,
   Trash2,
   Pencil,
   Loader2,
-  FileText,
-  FileCode2,
-  Calendar,
-  Coins,
-  ShieldCheck,
   X,
   Plus,
-  ExternalLink,
   ChevronDown,
-  Package,
-  Building2,
-  ArrowDownLeft,
-  ArrowUpRight,
 } from "lucide-react";
-import { Link, useLocation } from "wouter";
+import { useLocation } from "wouter";
 import { toast } from "sonner";
 import JSZip from "jszip";
 import { trpc } from "@/lib/trpc";
@@ -90,54 +78,36 @@ function formatMoney(val: number | null | undefined, currency = "RON"): string {
   })} ${currency}`;
 }
 
-function formatFileSize(bytes?: number | null): string {
-  if (!bytes || bytes <= 0) return "";
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-}
-
 function resolveBnrRateForDate(
   currency: string,
   isoDate: string,
   bnrData: any
-): { rate: number; rateDate: string } {
+): number {
   const cur = String(currency || "RON").trim().toUpperCase();
-  if (!cur || cur === "RON" || cur === "LEI") {
-    return { rate: 1, rateDate: isoDate || "" };
-  }
+  if (!cur || cur === "RON" || cur === "LEI") return 1;
 
   const history: Array<{ date: string; rates?: Record<string, number> }> =
     Array.isArray(bnrData?.history) ? bnrData.history : [];
 
   if (isoDate && history.length > 0) {
     const exact = history.find((h) => h.date === isoDate && h.rates?.[cur]);
-    if (exact && exact.rates?.[cur]) {
-      return { rate: exact.rates[cur], rateDate: exact.date };
-    }
+    if (exact?.rates?.[cur]) return exact.rates[cur];
     const prior = [...history]
       .filter((h) => h.date <= isoDate && h.rates?.[cur])
       .sort((a, b) => b.date.localeCompare(a.date));
-    if (prior.length > 0 && prior[0].rates?.[cur]) {
-      return { rate: prior[0].rates[cur], rateDate: prior[0].date };
-    }
+    if (prior.length > 0 && prior[0].rates?.[cur]) return prior[0].rates[cur];
   }
 
   const liveRate = bnrData?.rates?.[cur];
-  if (liveRate && liveRate > 0) {
-    return { rate: liveRate, rateDate: bnrData?.date || isoDate || "" };
-  }
+  if (liveRate && liveRate > 0) return liveRate;
 
   const fallbacks: Record<string, number> = {
     EUR: 4.977,
     USD: 4.58,
     GBP: 5.85,
     CHF: 5.32,
-    PLN: 1.15,
-    HUF: 0.0125,
-    MDL: 0.26,
   };
-  return { rate: fallbacks[cur] || 1, rateDate: isoDate || "" };
+  return fallbacks[cur] || 1;
 }
 
 interface EnrichedExternalInvoice {
@@ -153,39 +123,29 @@ interface EnrichedExternalInvoice {
   total: number;
   totalVAT: number;
   fxRate: number;
-  fxRateDate: string;
   totalRon: number;
-  totalVatRon: number;
   fileName: string;
   fileType: string;
-  fileSize: number;
-  fileUrl: string;
-  source: string;
-  status: string;
   notes: string;
   itemsText: string;
-  raw: any;
 }
 
 interface ExternalMonthGroup {
   monthKey: string;
   monthLabel: string;
   items: EnrichedExternalInvoice[];
-  byCurrency: Array<{ currency: string; total: number; count: number }>;
-  totalRonIn: number;
-  totalRonOut: number;
+  byCurrency: Array<{ currency: string; total: number }>;
+  totalRon: number;
 }
 
 export default function ExternalInvoices() {
   const [, navigate] = useLocation();
   const [search, setSearch] = useState("");
-  const [directionFilter, setDirectionFilter] = useState<"all" | "in" | "out">("all");
   const [monthFilter, setMonthFilter] = useState("all");
   const [currencyFilter, setCurrencyFilter] = useState("all");
 
   const [showImportModal, setShowImportModal] = useState(false);
   const [droppedFiles, setDroppedFiles] = useState<File[] | undefined>(undefined);
-  const [isDragging, setIsDragging] = useState(false);
 
   const [editingInv, setEditingInv] = useState<any | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<EnrichedExternalInvoice | null>(null);
@@ -214,7 +174,7 @@ export default function ExternalInvoices() {
 
   const updateMutation = trpc.invoiceArchive.update.useMutation({
     onSuccess: () => {
-      toast.success("Factura externă a fost actualizată!");
+      toast.success("Factura a fost actualizată.");
       setEditingInv(null);
       refetch();
       utils.invoiceArchive.stats.invalidate();
@@ -225,7 +185,7 @@ export default function ExternalInvoices() {
 
   const deleteMutation = trpc.invoiceArchive.delete.useMutation({
     onSuccess: () => {
-      toast.success("Factura externă a fost ștearsă.");
+      toast.success("Factura a fost ștearsă.");
       setDeleteTarget(null);
       refetch();
       utils.invoiceArchive.stats.invalidate();
@@ -249,18 +209,13 @@ export default function ExternalInvoices() {
         const currency = String(inv.currency || "EUR").trim().toUpperCase();
         const total = parseFloat(String(inv.total || "0")) || 0;
         const totalVAT = parseFloat(String(inv.totalVAT || "0")) || 0;
-        const { rate, rateDate } = resolveBnrRateForDate(
-          currency,
-          issueDateIso,
-          bnrData
-        );
-        const totalRon = Math.round(total * rate * 100) / 100;
-        const totalVatRon = Math.round(totalVAT * rate * 100) / 100;
+        const fxRate = resolveBnrRateForDate(currency, issueDateIso, bnrData);
+        const totalRon = Math.round(total * fxRate * 100) / 100;
 
         return {
           id: inv.id,
-          invoiceNumber: inv.invoiceNumber || `EXT-${inv.id}`,
-          supplierName: inv.supplierName || "Furnizor extern",
+          invoiceNumber: inv.invoiceNumber || `#${inv.id}`,
+          supplierName: inv.supplierName || "—",
           supplierCUI: inv.supplierCUI || "",
           issueDateIso,
           dueDateIso,
@@ -269,19 +224,12 @@ export default function ExternalInvoices() {
           currency,
           total,
           totalVAT,
-          fxRate: rate,
-          fxRateDate: rateDate,
+          fxRate,
           totalRon,
-          totalVatRon,
-          fileName: inv.fileName || `Factura_Externa_${inv.id}.pdf`,
+          fileName: inv.fileName || `Factura_${inv.id}.pdf`,
           fileType: inv.fileType || "pdf",
-          fileSize: Number(inv.fileSize || 0),
-          fileUrl: inv.fileUrl || "",
-          source: inv.source || "pdf_manual",
-          status: inv.status || "pending",
           notes: inv.notes || "",
           itemsText: inv.itemsText || "",
-          raw: inv,
         };
       });
   }, [archiveData?.items, bnrData]);
@@ -294,75 +242,34 @@ export default function ExternalInvoices() {
     return Array.from(s).sort((a, b) => b.localeCompare(a));
   }, [allExternalItems]);
 
-  const availableCurrencies = useMemo(() => {
-    const s = new Set<string>();
-    allExternalItems.forEach((i) => {
-      if (i.currency) s.add(i.currency);
-    });
-    return Array.from(s).sort();
-  }, [allExternalItems]);
-
   const counts = useMemo(() => {
-    let inCount = 0;
-    let outCount = 0;
-    let totalInRon = 0;
-    let totalOutRon = 0;
+    let totalEur = 0;
+    let totalUsd = 0;
+    let totalRonAll = 0;
     const suppliers = new Set<string>();
-    const currencyTotalsIn = new Map<string, number>();
 
     for (const item of allExternalItems) {
       const supKey = (item.supplierCUI || item.supplierName).trim().toLowerCase();
-      if (supKey) suppliers.add(supKey);
-      if (item.direction === "out") {
-        outCount++;
-        totalOutRon += item.totalRon;
-      } else {
-        inCount++;
-        totalInRon += item.totalRon;
-        currencyTotalsIn.set(
-          item.currency,
-          (currencyTotalsIn.get(item.currency) || 0) + item.total
-        );
-      }
+      if (supKey && supKey !== "—") suppliers.add(supKey);
+      if (item.currency === "EUR") totalEur += item.total;
+      if (item.currency === "USD") totalUsd += item.total;
+      totalRonAll += item.totalRon;
     }
-
-    const latestMonth = availableMonths[0] || "";
-    const latestMonthItems = latestMonth
-      ? allExternalItems.filter((i) => i.monthKey === latestMonth)
-      : [];
-    const latestMonthRon = latestMonthItems.reduce((acc, i) => acc + i.totalRon, 0);
 
     return {
       total: allExternalItems.length,
-      inCount,
-      outCount,
-      totalInRon: Math.round(totalInRon * 100) / 100,
-      totalOutRon: Math.round(totalOutRon * 100) / 100,
       suppliersCount: suppliers.size,
-      currencyBreakdownIn: Array.from(currencyTotalsIn.entries()).map(
-        ([currency, sum]) => ({
-          currency,
-          sum: Math.round(sum * 100) / 100,
-        })
-      ),
-      latestMonth,
-      latestMonthCount: latestMonthItems.length,
-      latestMonthRon: Math.round(latestMonthRon * 100) / 100,
+      totalEur: Math.round(totalEur * 100) / 100,
+      totalUsd: Math.round(totalUsd * 100) / 100,
+      totalRonAll: Math.round(totalRonAll * 100) / 100,
     };
-  }, [allExternalItems, availableMonths]);
+  }, [allExternalItems]);
 
   const filteredItems = useMemo(() => {
     const q = normalizeText(search.trim());
     return allExternalItems.filter((item) => {
-      if (directionFilter !== "all" && item.direction !== directionFilter) {
-        return false;
-      }
-      if (monthFilter !== "all" && item.monthKey !== monthFilter) {
-        return false;
-      }
-      if (currencyFilter !== "all" && item.currency !== currencyFilter) {
-        return false;
-      }
+      if (monthFilter !== "all" && item.monthKey !== monthFilter) return false;
+      if (currencyFilter !== "all" && item.currency !== currencyFilter) return false;
       if (q) {
         const hay = normalizeText(
           `${item.supplierName} ${item.supplierCUI} ${item.invoiceNumber} ${item.fileName} ${item.notes} ${item.itemsText}`
@@ -371,7 +278,7 @@ export default function ExternalInvoices() {
       }
       return true;
     });
-  }, [allExternalItems, directionFilter, monthFilter, currencyFilter, search]);
+  }, [allExternalItems, monthFilter, currencyFilter, search]);
 
   const monthGroups = useMemo<ExternalMonthGroup[]>(() => {
     const byMonth = new Map<string, EnrichedExternalInvoice[]>();
@@ -394,45 +301,30 @@ export default function ExternalInvoices() {
         return b.id - a.id;
       });
 
-      const curMap = new Map<string, { currency: string; total: number; count: number }>();
-      let totalRonIn = 0;
-      let totalRonOut = 0;
-
+      const curMap = new Map<string, number>();
+      let totalRon = 0;
       for (const it of items) {
-        const curEntry = curMap.get(it.currency);
-        if (!curEntry) {
-          curMap.set(it.currency, {
-            currency: it.currency,
-            total: it.total,
-            count: 1,
-          });
-        } else {
-          curEntry.total += it.total;
-          curEntry.count += 1;
-        }
-        if (it.direction === "out") totalRonOut += it.totalRon;
-        else totalRonIn += it.totalRon;
+        curMap.set(it.currency, (curMap.get(it.currency) || 0) + it.total);
+        totalRon += it.totalRon;
       }
 
       return {
         monthKey,
         monthLabel:
           monthKey === "0000-00"
-            ? "Fără dată emisă"
+            ? "Fără dată"
             : formatStatementMonthLabel(monthKey),
         items,
-        byCurrency: Array.from(curMap.values()).map((c) => ({
-          ...c,
-          total: Math.round(c.total * 100) / 100,
+        byCurrency: Array.from(curMap.entries()).map(([currency, total]) => ({
+          currency,
+          total: Math.round(total * 100) / 100,
         })),
-        totalRonIn: Math.round(totalRonIn * 100) / 100,
-        totalRonOut: Math.round(totalRonOut * 100) / 100,
+        totalRon: Math.round(totalRon * 100) / 100,
       };
     });
   }, [filteredItems]);
 
   const hasActiveFilters =
-    directionFilter !== "all" ||
     monthFilter !== "all" ||
     currencyFilter !== "all" ||
     search.trim().length > 0;
@@ -451,11 +343,8 @@ export default function ExternalInvoices() {
 
   const handlePageDrop = (e: React.DragEvent) => {
     e.preventDefault();
-    setIsDragging(false);
     const files = Array.from(e.dataTransfer.files || []);
-    if (files.length > 0) {
-      openImportModal(files);
-    }
+    if (files.length > 0) openImportModal(files);
   };
 
   const downloadMonthZip = useCallback(
@@ -503,9 +392,8 @@ export default function ExternalInvoices() {
         a.click();
         a.remove();
         URL.revokeObjectURL(url);
-        toast.success(`Arhiva ZIP pentru ${formatStatementMonthLabel(monthKey)} a fost descărcată!`);
       } catch (err: any) {
-        toast.error(err?.message || "Nu s-a putut genera arhiva ZIP lunară.");
+        toast.error(err?.message || "Eroare la descărcarea arhivei ZIP.");
       } finally {
         setDownloadingMonthZip(null);
       }
@@ -523,13 +411,13 @@ export default function ExternalInvoices() {
       String(editingInv.totalVAT || "0").replace(",", ".")
     );
     if (isNaN(cleanTotal) || cleanTotal <= 0) {
-      toast.error("Completează o valoare totală validă.");
+      toast.error("Completează o valoare validă.");
       return;
     }
 
     updateMutation.mutate({
       id: editingInv.id,
-      supplierName: String(editingInv.supplierName || "").trim() || "Furnizor extern",
+      supplierName: String(editingInv.supplierName || "").trim() || "Furnizor",
       supplierCUI: String(editingInv.supplierCUI || "").trim(),
       invoiceNumber: String(editingInv.invoiceNumber || "").trim(),
       issueDate: editingInv.issueDateIso || undefined,
@@ -544,217 +432,108 @@ export default function ExternalInvoices() {
 
   return (
     <div
-      onDragOver={(e) => {
-        e.preventDefault();
-        if (!showImportModal) setIsDragging(true);
-      }}
-      onDragLeave={(e) => {
-        if (e.currentTarget === e.target) setIsDragging(false);
-      }}
+      onDragOver={(e) => e.preventDefault()}
       onDrop={handlePageDrop}
-      className="max-w-[1440px] mx-auto px-3 sm:px-5 py-4 sm:py-5 space-y-4 min-w-0"
+      className="p-3 sm:p-5 max-w-full space-y-4 min-w-0"
     >
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 min-w-0">
-        <div className="flex items-start sm:items-center gap-3 min-w-0">
-          <div className="w-10 h-10 rounded-2xl bg-violet-600/12 dark:bg-violet-500/20 border border-violet-500/20 flex items-center justify-center shrink-0">
-            <Globe className="w-5 h-5 text-violet-600 dark:text-violet-400" />
-          </div>
-          <div className="min-w-0">
-            <div className="flex items-center gap-2 flex-wrap">
-              <h1 className="text-[22px] sm:text-[25px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-[-0.024em] leading-tight">
-                Facturi Externe
-              </h1>
-              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-violet-500/10 text-violet-700 dark:text-violet-300 border border-violet-500/20">
-                <span>Non-SPV · UE / Non-UE</span>
+      {/* Header — Clean, identical to Facturi Emise */}
+      <div className="flex items-center justify-between gap-4 flex-wrap px-0.5">
+        <div>
+          <h1 className="text-[22px] sm:text-[26px] font-bold tracking-[-0.026em] text-[#1d1d1f] dark:text-[#f5f5f7] leading-tight">
+            Facturi Externe
+          </h1>
+          <p className="text-[12.5px] text-[#6e6e73] dark:text-[#98989d] mt-0.5 tabular-nums">
+            <strong className="text-[#1d1d1f] dark:text-white font-semibold">
+              {counts.total}
+            </strong>{" "}
+            documente
+            {filteredItems.length !== counts.total && (
+              <span className="ml-1.5 text-[#1d1d1f] dark:text-white font-medium">
+                ({filteredItems.length} afișate)
               </span>
-            </div>
-            <p className="text-[12.5px] text-[#6e6e73] dark:text-[#98989d] mt-0.5 tabular-nums">
-              Facturi externe, abonamente software și documente în valută ·{" "}
-              <strong className="text-[#1d1d1f] dark:text-[#f5f5f7] font-semibold">
-                {counts.total}
-              </strong>{" "}
-              {counts.total === 1 ? "document" : "documente"} · vizibile automat în Portalul Contabil
-            </p>
-          </div>
+            )}
+          </p>
         </div>
 
-        <div className="flex items-center gap-2 flex-wrap shrink-0">
-          <Link href="/setari?tab=accountant">
-            <span className="apple-btn-glass h-9 px-3.5 rounded-full inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer whitespace-nowrap">
-              <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-              <span>Portal Contabil</span>
-              <ExternalLink className="w-3 h-3 text-[#8e8e93] shrink-0" />
-            </span>
-          </Link>
-
+        <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={() => openImportModal()}
-            className="apple-btn-prominent flex items-center justify-center gap-1.5 h-9 px-4 rounded-full text-white text-[12.5px] font-semibold cursor-pointer whitespace-nowrap"
+            className="apple-btn-prominent flex items-center justify-center gap-1.5 h-9 px-4 rounded-full text-white text-[13px] font-semibold transition-all shrink-0 cursor-pointer"
           >
-            <Plus className="w-3.5 h-3.5 shrink-0" />
-            <span>Importă factură externă</span>
+            <Plus className="w-4 h-4" />
+            <span>Factură Externă</span>
           </button>
         </div>
       </div>
 
-      {/* KPI Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 min-w-0">
-        {/* Card 1: Total Facturi Externe */}
-        <div className="apple-surface px-4 py-3.5 min-w-0">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11.5px] font-semibold text-[#6e6e73] dark:text-[#98989d] truncate">
-              Documente Externe
-            </span>
-            <span className="w-7 h-7 rounded-xl bg-violet-500/10 dark:bg-violet-500/20 flex items-center justify-center shrink-0">
-              <FileText className="w-3.5 h-3.5 text-violet-600 dark:text-violet-400" />
-            </span>
-          </div>
-          <div className="text-[22px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-[-0.02em] mt-1 tabular-nums">
+      {/* KPI Cards — Clean typography, zero colored icons, zero filler text */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 tabular-nums">
+        <div className="apple-surface px-4 py-3.5 flex flex-col justify-between gap-2">
+          <span className="text-[12.5px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
+            Total facturi
+          </span>
+          <span className="text-[24px] font-bold text-[#1d1d1f] dark:text-white tracking-[-0.028em] leading-none">
             {counts.total}
-          </div>
-          <div className="text-[11.5px] text-[#6e6e73] dark:text-[#98989d] mt-0.5 tabular-nums truncate">
-            {availableMonths.length}{" "}
-            {availableMonths.length === 1 ? "lună contabilă" : "luni contabile"} ·{" "}
-            {counts.inCount} primite
-            {counts.outCount > 0 ? ` · ${counts.outCount} emise` : ""}
-          </div>
+          </span>
         </div>
 
-        {/* Card 2: Total Cheltuieli Externe (echiv. RON BNR) */}
-        <div className="apple-surface px-4 py-3.5 min-w-0">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11.5px] font-semibold text-[#6e6e73] dark:text-[#98989d] truncate">
-              Cheltuieli Externe (Echiv. BNR)
-            </span>
-            <span className="w-7 h-7 rounded-xl bg-[#0071e3]/10 dark:bg-[#0a84ff]/20 flex items-center justify-center shrink-0">
-              <Coins className="w-3.5 h-3.5 text-[#0071e3] dark:text-[#0a84ff]" />
-            </span>
-          </div>
-          <div className="text-[20px] sm:text-[22px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-[-0.02em] mt-1 tabular-nums truncate">
-            {formatMoney(counts.totalInRon, "RON")}
-          </div>
-          <div className="text-[11.5px] text-[#6e6e73] dark:text-[#98989d] mt-0.5 tabular-nums truncate">
-            {counts.currencyBreakdownIn.length > 0
-              ? counts.currencyBreakdownIn
-                  .map((c) => formatMoney(c.sum, c.currency))
-                  .join(" · ")
-              : "Conversie automată la cursul BNR"}
-          </div>
-        </div>
-
-        {/* Card 3: Ultima lună activă */}
-        <div className="apple-surface px-4 py-3.5 min-w-0">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11.5px] font-semibold text-[#6e6e73] dark:text-[#98989d] truncate">
-              {counts.latestMonth
-                ? `Luna ${formatStatementMonthLabel(counts.latestMonth)}`
-                : "Evidență Lunară"}
-            </span>
-            <span className="w-7 h-7 rounded-xl bg-amber-500/12 dark:bg-amber-500/20 flex items-center justify-center shrink-0">
-              <Calendar className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
-            </span>
-          </div>
-          <div className="text-[20px] sm:text-[22px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-[-0.02em] mt-1 tabular-nums truncate">
-            {counts.latestMonth ? formatMoney(counts.latestMonthRon, "RON") : "0,00 RON"}
-          </div>
-          <div className="text-[11.5px] text-[#6e6e73] dark:text-[#98989d] mt-0.5 tabular-nums truncate">
-            {counts.latestMonth
-              ? `${counts.latestMonthCount} ${
-                  counts.latestMonthCount === 1 ? "factură încărcată" : "facturi încărcate"
-                }`
-              : "Grupate automat pe luni contabile"}
-          </div>
-        </div>
-
-        {/* Card 4: Furnizori Externi & Portal Contabil */}
-        <div className="apple-surface px-4 py-3.5 min-w-0">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11.5px] font-semibold text-[#6e6e73] dark:text-[#98989d] truncate">
-              Furnizori Externi
-            </span>
-            <span className="w-7 h-7 rounded-xl bg-emerald-500/12 dark:bg-emerald-500/20 flex items-center justify-center shrink-0">
-              <Building2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-            </span>
-          </div>
-          <div className="text-[22px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-[-0.02em] mt-1 tabular-nums">
+        <div className="apple-surface px-4 py-3.5 flex flex-col justify-between gap-2">
+          <span className="text-[12.5px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
+            Furnizori
+          </span>
+          <span className="text-[24px] font-bold text-[#1d1d1f] dark:text-white tracking-[-0.028em] leading-none">
             {counts.suppliersCount}
-          </div>
-          <div className="text-[11.5px] text-emerald-700 dark:text-emerald-400 font-medium mt-0.5 truncate">
-            Sincronizat cu tabul Facturi Externe (Contabil)
-          </div>
+          </span>
+        </div>
+
+        <div className="apple-surface px-4 py-3.5 flex flex-col justify-between gap-2">
+          <span className="text-[12.5px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
+            Valoare EUR
+          </span>
+          <span className="text-[20px] font-bold text-[#1d1d1f] dark:text-white tracking-[-0.024em] leading-none truncate">
+            {formatMoney(counts.totalEur, "EUR")}
+          </span>
+        </div>
+
+        <div className="apple-surface px-4 py-3.5 flex flex-col justify-between gap-2">
+          <span className="text-[12.5px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
+            Valoare totală (RON)
+          </span>
+          <span className="text-[20px] font-bold text-[#1d1d1f] dark:text-white tracking-[-0.024em] leading-none truncate">
+            {formatMoney(counts.totalRonAll, "RON")}
+          </span>
         </div>
       </div>
 
-      {/* Filter Bar */}
-      <div className="apple-surface p-3 min-w-0">
-        <div className="flex flex-col xl:flex-row xl:items-center gap-2.5 min-w-0">
-          {/* Direction pills + Currency pills */}
-          <div className="flex items-center gap-1.5 flex-wrap min-w-0">
-            {(
-              [
-                { id: "all", label: `Toate (${counts.total})` },
-                { id: "in", label: `Cheltuieli (${counts.inCount})` },
-                ...(counts.outCount > 0
-                  ? [{ id: "out", label: `Emise (${counts.outCount})` }]
-                  : []),
-              ] as Array<{ id: "all" | "in" | "out"; label: string }>
-            ).map((tab) => {
-              const active = directionFilter === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setDirectionFilter(tab.id)}
-                  style={
-                    active
-                      ? { backgroundColor: "var(--tenant-theme-color, #0071e3)" }
-                      : undefined
-                  }
-                  className={`h-[34px] px-3 rounded-full text-[12px] font-semibold transition-all cursor-pointer tabular-nums whitespace-nowrap ${
-                    active
-                      ? "text-white shadow-sm"
-                      : "apple-pill-control text-[#3a3a3c] dark:text-[#ebebf5]"
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              );
-            })}
-
-            {availableCurrencies.length > 1 && (
-              <div className="h-4 w-px bg-black/[0.08] dark:bg-white/[0.12] mx-1 hidden sm:block" />
-            )}
-
-            {availableCurrencies.length > 1 &&
-              ["all", ...availableCurrencies].map((cur) => {
-                const active = currencyFilter === cur;
-                return (
-                  <button
-                    key={cur}
-                    type="button"
-                    onClick={() => setCurrencyFilter(cur)}
-                    className={`h-[34px] px-2.5 rounded-full text-[11.5px] font-semibold transition-all cursor-pointer tabular-nums whitespace-nowrap ${
-                      active
-                        ? "bg-[#1d1d1f] text-white dark:bg-white dark:text-[#1d1d1f]"
-                        : "apple-pill-control text-[#6e6e73] dark:text-[#98989d]"
-                    }`}
-                  >
-                    {cur === "all" ? "Toate valutele" : cur}
-                  </button>
-                );
-              })}
+      {/* Single-Row Unified Toolbar */}
+      <div className="apple-surface px-3 py-2.5">
+        <div className="flex flex-wrap xl:flex-nowrap items-center gap-2 w-full min-w-0">
+          <div className="apple-segmented max-w-full overflow-x-auto no-scrollbar shrink-0">
+            {[
+              { id: "all", label: "Toate" },
+              { id: "EUR", label: "EUR" },
+              { id: "USD", label: "USD" },
+              { id: "RON", label: "RON" },
+            ].map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                data-active={currencyFilter === c.id}
+                onClick={() => setCurrencyFilter(c.id)}
+                className="apple-segmented-item px-3 shrink-0"
+              >
+                {c.label}
+              </button>
+            ))}
           </div>
 
-          {/* Month Select + Search */}
           <div className="xl:ml-auto flex flex-wrap sm:flex-nowrap items-center gap-2 w-full xl:w-auto xl:flex-1 justify-end min-w-0">
             <Select value={monthFilter} onValueChange={setMonthFilter}>
               <SelectTrigger
                 data-filtered={monthFilter !== "all"}
-                className="apple-pill-control h-[34px] w-auto min-w-[150px] max-w-full px-3 shrink-0"
+                className="apple-pill-control h-[34px] w-auto min-w-[150px] px-3 shrink-0"
               >
-                <Calendar className="w-3.5 h-3.5 text-[#6e6e73] dark:text-[#98989d] shrink-0 mr-1.5" />
                 <SelectValue placeholder="Toate lunile" />
               </SelectTrigger>
               <SelectContent>
@@ -767,12 +546,12 @@ export default function ExternalInvoices() {
               </SelectContent>
             </Select>
 
-            <div className="relative flex-1 min-w-0 sm:min-w-[180px] max-w-full sm:max-w-[300px]">
+            <div className="relative flex-1 min-w-[140px] max-w-full sm:max-w-[260px]">
               <Search className="w-3.5 h-3.5 text-[#8e8e93] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Caută furnizor, VAT, nr. factură..."
+                placeholder="Caută furnizor, factură..."
                 style={{ paddingLeft: 34, paddingRight: search ? 32 : 14 }}
                 className="apple-pill-control rounded-full w-full h-[34px] outline-none text-[16px] sm:text-[13px] text-[#1d1d1f] dark:text-white placeholder:text-[#8e8e93]"
               />
@@ -781,7 +560,7 @@ export default function ExternalInvoices() {
                   type="button"
                   onClick={() => setSearch("")}
                   aria-label="Șterge căutarea"
-                  className="absolute right-2 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full flex items-center justify-center hover:bg-black/[0.06] dark:hover:bg-white/[0.12] cursor-pointer"
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full flex items-center justify-center hover:bg-black/[0.07] dark:hover:bg-white/[0.12] cursor-pointer"
                 >
                   <X className="w-3 h-3 text-[#6e6e73] dark:text-[#98989d]" />
                 </button>
@@ -792,7 +571,6 @@ export default function ExternalInvoices() {
               <button
                 type="button"
                 onClick={() => {
-                  setDirectionFilter("all");
                   setMonthFilter("all");
                   setCurrencyFilter("all");
                   setSearch("");
@@ -808,53 +586,58 @@ export default function ExternalInvoices() {
         </div>
       </div>
 
-      {/* Main Content: Month-Grouped List or Dropzone */}
+      {/* Table / Month Groups */}
       {isLoading ? (
-        <div className="apple-surface py-16 flex items-center justify-center">
+        <div className="apple-surface py-14 flex items-center justify-center">
           <Loader2 className="w-6 h-6 animate-spin text-[#6e6e73]" />
         </div>
       ) : filteredItems.length === 0 ? (
-        <div
-          onClick={() => openImportModal()}
-          className={`apple-surface p-10 sm:p-14 text-center space-y-3 border border-dashed transition-all cursor-pointer ${
-            isDragging
-              ? "border-[#0071e3] bg-[#0071e3]/[0.05] dark:border-[#0a84ff]"
-              : "border-black/[0.10] dark:border-white/[0.12]"
-          }`}
-        >
-          <div className="w-12 h-12 rounded-2xl bg-violet-500/10 dark:bg-violet-500/20 flex items-center justify-center mx-auto">
-            <Globe className="w-6 h-6 text-violet-600 dark:text-violet-400" />
+        <div className="apple-surface overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="bg-[#fafafa] dark:bg-white/[0.025] border-b border-black/[0.05] dark:border-white/[0.07]">
+                  <th className="text-center w-12 px-3 py-3 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d]">
+                    Nr.
+                  </th>
+                  <th className="text-left px-4 py-3 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d]">
+                    Factură
+                  </th>
+                  <th className="text-left px-4 py-3 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d]">
+                    Furnizor
+                  </th>
+                  <th className="text-left px-4 py-3 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d]">
+                    Dată
+                  </th>
+                  <th className="text-right px-4 py-3 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d]">
+                    Valoare
+                  </th>
+                  <th className="text-right px-4 py-3 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d]">
+                    Acțiuni
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td
+                    colSpan={6}
+                    className="text-center py-12 text-[#6e6e73] dark:text-[#98989d] text-[13px]"
+                  >
+                    {counts.total === 0
+                      ? "Nicio factură externă încă. Apasă pe «Factură Externă»."
+                      : "Niciun rezultat pentru filtrele selectate."}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
           </div>
-          <div>
-            <h3 className="text-[15px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">
-              {hasActiveFilters
-                ? "Nicio factură externă nu corespunde filtrelor selectate"
-                : "Nicio factură externă încărcată încă"}
-            </h3>
-            <p className="text-[12.5px] text-[#6e6e73] dark:text-[#98989d] max-w-lg mx-auto mt-1">
-              Trage aici PDF-urile sau imaginile facturilor externe (Google, Meta, OpenAI, Cloudflare, Hetzner, AWS sau furnizori din UE / Non-UE). Sumele în valută sunt convertite automat la cursul BNR și trimise în Portalul Contabil.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              openImportModal();
-            }}
-            className="apple-btn-prominent inline-flex items-center gap-1.5 h-9 px-5 rounded-full text-white text-[12.5px] font-semibold cursor-pointer"
-          >
-            <Upload className="w-3.5 h-3.5" />
-            <span>Importă factură externă</span>
-          </button>
         </div>
       ) : (
         <div className="space-y-3.5 min-w-0">
           {monthGroups.map((group) => {
             const isCollapsed = Boolean(collapsedMonths[group.monthKey]);
-            const monthTotalRon = group.totalRonIn + group.totalRonOut;
             return (
               <div key={group.monthKey} className="apple-surface overflow-hidden min-w-0">
-                {/* Month Header */}
                 <div
                   role="button"
                   tabIndex={0}
@@ -865,46 +648,30 @@ export default function ExternalInvoices() {
                       toggleMonthCollapse(group.monthKey);
                     }
                   }}
-                  className="px-4 py-3 bg-[#fafafa]/90 dark:bg-white/[0.025] border-b border-black/[0.05] dark:border-white/[0.07] flex items-center justify-between gap-3 flex-wrap cursor-pointer hover:bg-[#f2f4f7]/80 dark:hover:bg-white/[0.04] transition-colors select-none"
+                  className="px-4 py-3 bg-[#fafafa] dark:bg-white/[0.025] border-b border-black/[0.05] dark:border-white/[0.07] flex items-center justify-between gap-3 flex-wrap cursor-pointer hover:bg-[#f2f4f7]/80 dark:hover:bg-white/[0.04] transition-colors select-none"
                 >
-                  <div className="flex items-center gap-2.5 min-w-0 flex-wrap">
-                    <span className="w-8 h-8 rounded-[10px] bg-violet-500/12 dark:bg-violet-500/20 flex items-center justify-center shrink-0">
-                      <Calendar className="w-4 h-4 text-violet-600 dark:text-violet-400" />
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-[14.5px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-[-0.015em]">
+                      {group.monthLabel}
                     </span>
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-[15px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-[-0.015em]">
-                        {group.monthLabel}
-                      </span>
-                      <span className="px-2.5 py-0.5 rounded-full text-[11.5px] font-semibold bg-black/[0.05] dark:bg-white/[0.09] text-[#3a3a3c] dark:text-[#ebebf5] tabular-nums">
-                        {group.items.length}{" "}
-                        {group.items.length === 1 ? "factură" : "facturi"}
-                      </span>
-                    </div>
+                    <span className="px-2 py-0.5 rounded-full text-[11.5px] font-medium bg-black/[0.05] dark:bg-white/[0.09] text-[#3a3a3c] dark:text-[#ebebf5] tabular-nums">
+                      {group.items.length}
+                    </span>
                   </div>
 
-                  <div className="flex items-center gap-2 flex-wrap ml-auto">
+                  <div className="flex items-center gap-2 flex-wrap ml-auto tabular-nums">
                     {group.byCurrency.map((c) => (
-                      <div
+                      <span
                         key={c.currency}
-                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white dark:bg-[#2c2c2e] border border-black/[0.06] dark:border-white/[0.09] text-[11.5px] tabular-nums"
+                        className="px-2.5 py-0.5 rounded-full bg-white dark:bg-[#2c2c2e] border border-black/[0.06] dark:border-white/[0.09] text-[11.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]"
                       >
-                        <span className="font-semibold text-[#6e6e73] dark:text-[#98989d]">
-                          {c.currency}:
-                        </span>
-                        <strong className="font-bold text-[#1d1d1f] dark:text-[#f5f5f7]">
-                          {formatMoney(c.total, c.currency)}
-                        </strong>
-                      </div>
+                        {formatMoney(c.total, c.currency)}
+                      </span>
                     ))}
 
-                    <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/10 dark:bg-emerald-500/18 border border-emerald-500/20 text-[11.5px] tabular-nums">
-                      <span className="font-medium text-emerald-800 dark:text-emerald-300">
-                        Echiv. BNR:
-                      </span>
-                      <strong className="font-bold text-emerald-700 dark:text-emerald-300">
-                        {formatMoney(monthTotalRon, "RON")}
-                      </strong>
-                    </div>
+                    <span className="text-[12px] font-semibold text-[#6e6e73] dark:text-[#98989d]">
+                      ≈ {formatMoney(group.totalRon, "RON")}
+                    </span>
 
                     <button
                       type="button"
@@ -913,15 +680,14 @@ export default function ExternalInvoices() {
                         downloadMonthZip(group.monthKey, group.items);
                       }}
                       disabled={downloadingMonthZip === group.monthKey}
-                      className="apple-btn-glass h-8 px-3 rounded-full inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer disabled:opacity-50"
-                      title={`Descarcă toate facturile externe din ${group.monthLabel} într-un ZIP`}
+                      className="apple-btn-glass h-7 px-2.5 rounded-full inline-flex items-center gap-1 text-[11.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer disabled:opacity-50"
                     >
                       {downloadingMonthZip === group.monthKey ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <Loader2 className="w-3 h-3 animate-spin" />
                       ) : (
-                        <Package className="w-3.5 h-3.5 text-violet-600 dark:text-violet-400" />
+                        <Download className="w-3 h-3" />
                       )}
-                      <span>ZIP lună</span>
+                      <span>ZIP</span>
                     </button>
 
                     <ChevronDown
@@ -934,36 +700,31 @@ export default function ExternalInvoices() {
 
                 {!isCollapsed && (
                   <div className="overflow-x-auto">
-                    <table className="w-full text-left border-collapse">
-                      <thead className="bg-[#fafafa]/50 dark:bg-white/[0.015] border-b border-black/[0.05] dark:border-white/[0.07]">
-                        <tr>
-                          <th className="px-3 py-2.5 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] w-10 text-center">
+                    <table className="w-full text-sm">
+                      <thead>
+                        <tr className="bg-[#fafafa]/60 dark:bg-white/[0.015] border-b border-black/[0.05] dark:border-white/[0.07]">
+                          <th className="text-center w-12 px-3 py-2.5 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d]">
                             Nr.
                           </th>
-                          <th className="px-3.5 py-2.5 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] whitespace-nowrap">
-                            Dată & Factură
+                          <th className="text-left px-4 py-2.5 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] whitespace-nowrap">
+                            Factură
                           </th>
-                          <th className="px-3.5 py-2.5 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d]">
-                            Furnizor / Partener
+                          <th className="text-left px-4 py-2.5 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d]">
+                            Furnizor
                           </th>
-                          <th className="px-3.5 py-2.5 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d]">
-                            Fișier original
+                          <th className="text-left px-4 py-2.5 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] whitespace-nowrap">
+                            Dată
                           </th>
-                          <th className="px-3.5 py-2.5 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] text-right whitespace-nowrap">
-                            Valoare valută
+                          <th className="text-right px-4 py-2.5 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] whitespace-nowrap">
+                            Valoare
                           </th>
-                          <th className="px-3.5 py-2.5 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] text-right whitespace-nowrap">
-                            Echiv. RON (BNR)
-                          </th>
-                          <th className="px-3.5 py-2.5 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] text-right whitespace-nowrap">
+                          <th className="text-right px-4 py-2.5 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] whitespace-nowrap">
                             Acțiuni
                           </th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-black/[0.045] dark:divide-white/[0.06]">
                         {group.items.map((inv, idx) => {
-                          const isXml =
-                            String(inv.fileType || "").toLowerCase() === "xml";
                           const pdfEndpoint = `/api/pdf/archive/${inv.id}`;
                           return (
                             <tr
@@ -974,88 +735,44 @@ export default function ExternalInvoices() {
                               <td className="px-3 py-3 text-center text-[12px] text-[#8e8e93] tabular-nums">
                                 {idx + 1}
                               </td>
-                              <td className="px-3.5 py-3 whitespace-nowrap tabular-nums">
-                                <div className="flex items-center gap-1.5">
-                                  <span className="text-[13.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">
-                                    {formatDateRo(inv.issueDateIso)}
-                                  </span>
-                                  {inv.direction === "out" ? (
-                                    <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/12 text-emerald-700 dark:text-emerald-300">
-                                      <ArrowUpRight className="w-2.5 h-2.5" />
-                                      Emisă
-                                    </span>
-                                  ) : (
-                                    <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-violet-500/12 text-violet-700 dark:text-violet-300">
-                                      <ArrowDownLeft className="w-2.5 h-2.5" />
-                                      Cheltuială
-                                    </span>
-                                  )}
+                              <td className="px-4 py-3 whitespace-nowrap tabular-nums">
+                                <div className="text-[13.5px] font-semibold text-[#1d1d1f] dark:text-white">
+                                  {inv.invoiceNumber}
                                 </div>
-                                <div className="text-[11.5px] text-[#6e6e73] dark:text-[#98989d] mt-0.5">
-                                  #{inv.invoiceNumber}
+                                <div
+                                  className="text-[11.5px] text-[#6e6e73] dark:text-[#98989d] max-w-[180px] truncate"
+                                  title={inv.fileName}
+                                >
+                                  {inv.fileName}
                                 </div>
                               </td>
 
-                              <td className="px-3.5 py-3 max-w-[260px]">
-                                <div className="text-[13.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] truncate">
+                              <td className="px-4 py-3 max-w-[260px]">
+                                <div className="text-[13.5px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] truncate">
                                   {inv.supplierName}
                                 </div>
-                                {inv.supplierCUI && (
-                                  <div className="text-[11.5px] text-[#6e6e73] dark:text-[#98989d] tabular-nums truncate mt-0.5">
-                                    VAT / CUI: {inv.supplierCUI}
-                                  </div>
-                                )}
-                              </td>
-
-                              <td className="px-3.5 py-3 max-w-[220px]">
-                                <div className="flex items-center gap-2 min-w-0">
-                                  {isXml ? (
-                                    <FileCode2 className="w-4 h-4 text-violet-600 dark:text-violet-400 shrink-0" />
-                                  ) : (
-                                    <FileText className="w-4 h-4 text-[#0071e3] dark:text-[#0a84ff] shrink-0" />
-                                  )}
-                                  <div className="min-w-0">
-                                    <div
-                                      className="text-[13px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] truncate"
-                                      title={inv.fileName}
-                                    >
-                                      {inv.fileName}
-                                    </div>
-                                    <div className="text-[11px] text-[#8e8e93] tabular-nums truncate">
-                                      {(inv.fileType || "pdf").toUpperCase()}
-                                      {inv.fileSize
-                                        ? ` · ${formatFileSize(inv.fileSize)}`
-                                        : ""}
-                                      {inv.notes ? ` · ${inv.notes}` : ""}
-                                    </div>
-                                  </div>
+                                <div className="text-[11.5px] text-[#6e6e73] dark:text-[#98989d] tabular-nums truncate">
+                                  {inv.supplierCUI || "—"}
                                 </div>
                               </td>
 
-                              <td className="px-3.5 py-3 text-right whitespace-nowrap tabular-nums">
-                                <div className="text-[13.5px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7]">
+                              <td className="px-4 py-3 whitespace-nowrap tabular-nums text-[13px] text-[#1d1d1f] dark:text-[#ebebf5]">
+                                {formatDateRo(inv.issueDateIso)}
+                              </td>
+
+                              <td className="px-4 py-3 text-right whitespace-nowrap tabular-nums">
+                                <div className="text-[13.5px] font-bold text-[#1d1d1f] dark:text-white">
                                   {formatMoney(inv.total, inv.currency)}
                                 </div>
-                                {inv.totalVAT > 0 && (
-                                  <div className="text-[11px] text-[#6e6e73] dark:text-[#98989d]">
-                                    TVA: {formatMoney(inv.totalVAT, inv.currency)}
-                                  </div>
-                                )}
-                              </td>
-
-                              <td className="px-3.5 py-3 text-right whitespace-nowrap tabular-nums">
-                                <div className="text-[13.5px] font-semibold text-emerald-700 dark:text-emerald-400">
-                                  {formatMoney(inv.totalRon, "RON")}
-                                </div>
                                 {inv.currency !== "RON" && (
-                                  <div className="text-[11px] text-[#8e8e93]">
-                                    1 {inv.currency} = {inv.fxRate.toFixed(4)} RON
+                                  <div className="text-[11.5px] text-[#6e6e73] dark:text-[#98989d]">
+                                    ≈ {formatMoney(inv.totalRon, "RON")}
                                   </div>
                                 )}
                               </td>
 
                               <td
-                                className="px-3.5 py-3 text-right whitespace-nowrap"
+                                className="px-4 py-3 text-right whitespace-nowrap"
                                 onClick={(e) => e.stopPropagation()}
                               >
                                 <div className="inline-flex items-center justify-end gap-1">
@@ -1064,13 +781,13 @@ export default function ExternalInvoices() {
                                     onClick={() =>
                                       setPreviewDoc({
                                         isOpen: true,
-                                        title: `${inv.supplierName} — #${inv.invoiceNumber}`,
+                                        title: `${inv.supplierName} — ${inv.invoiceNumber}`,
                                         pdfUrl: pdfEndpoint,
                                         filename: inv.fileName,
                                       })
                                     }
-                                    title="Previzualizează documentul"
-                                    aria-label="Previzualizează documentul"
+                                    title="Vizualizează"
+                                    aria-label="Vizualizează"
                                     className="w-8 h-8 rounded-full inline-flex items-center justify-center text-[#3a3a3c] dark:text-[#ebebf5] hover:bg-black/[0.06] dark:hover:bg-white/[0.10] transition-colors cursor-pointer"
                                   >
                                     <Eye className="w-3.5 h-3.5" />
@@ -1080,8 +797,8 @@ export default function ExternalInvoices() {
                                     href={`${pdfEndpoint}?download=1`}
                                     target="_blank"
                                     rel="noreferrer"
-                                    title="Descarcă fișierul original"
-                                    aria-label="Descarcă fișierul original"
+                                    title="Descarcă"
+                                    aria-label="Descarcă"
                                     className="w-8 h-8 rounded-full inline-flex items-center justify-center text-[#3a3a3c] dark:text-[#ebebf5] hover:bg-black/[0.06] dark:hover:bg-white/[0.10] transition-colors"
                                   >
                                     <Download className="w-3.5 h-3.5" />
@@ -1104,8 +821,8 @@ export default function ExternalInvoices() {
                                         notes: inv.notes,
                                       })
                                     }
-                                    title="Editează factura externă"
-                                    aria-label="Editează factura externă"
+                                    title="Editează"
+                                    aria-label="Editează"
                                     className="w-8 h-8 rounded-full inline-flex items-center justify-center text-[#3a3a3c] dark:text-[#ebebf5] hover:bg-black/[0.06] dark:hover:bg-white/[0.10] transition-colors cursor-pointer"
                                   >
                                     <Pencil className="w-3.5 h-3.5" />
@@ -1114,9 +831,9 @@ export default function ExternalInvoices() {
                                   <button
                                     type="button"
                                     onClick={() => setDeleteTarget(inv)}
-                                    title="Șterge factura externă"
-                                    aria-label="Șterge factura externă"
-                                    className="w-8 h-8 rounded-full inline-flex items-center justify-center text-red-600 dark:text-red-400 hover:bg-red-500/10 transition-colors cursor-pointer"
+                                    title="Șterge"
+                                    aria-label="Șterge"
+                                    className="w-8 h-8 rounded-full inline-flex items-center justify-center text-[#ff3b30] dark:text-[#ff453a] hover:bg-red-500/10 transition-colors cursor-pointer"
                                   >
                                     <Trash2 className="w-3.5 h-3.5" />
                                   </button>
@@ -1135,7 +852,6 @@ export default function ExternalInvoices() {
         </div>
       )}
 
-      {/* Import Modal */}
       <ExternalInvoiceImportModal
         open={showImportModal}
         initialFiles={droppedFiles}
@@ -1143,12 +859,9 @@ export default function ExternalInvoices() {
           setShowImportModal(false);
           setDroppedFiles(undefined);
         }}
-        onSuccess={() => {
-          refetch();
-        }}
+        onSuccess={() => refetch()}
       />
 
-      {/* PDF / Document Preview Modal */}
       <DocumentModalPreview
         isOpen={previewDoc.isOpen}
         onClose={() => setPreviewDoc((prev) => ({ ...prev, isOpen: false }))}
@@ -1157,7 +870,6 @@ export default function ExternalInvoices() {
         filename={previewDoc.filename}
       />
 
-      {/* Edit Metadata Modal */}
       {editingInv && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 dark:bg-black/70 backdrop-blur-sm p-3 sm:p-5 overscroll-contain"
@@ -1169,11 +881,11 @@ export default function ExternalInvoices() {
         >
           <form
             onSubmit={handleSaveEdit}
-            className="w-full max-w-lg bg-white dark:bg-[#1c1c1e] rounded-[24px] border border-black/[0.08] dark:border-white/[0.10] shadow-2xl overflow-hidden"
+            className="w-full max-w-lg bg-white dark:bg-[#1c1c1e] rounded-[22px] border border-black/[0.08] dark:border-white/[0.10] shadow-2xl overflow-hidden"
           >
             <div className="px-5 py-4 border-b border-black/[0.06] dark:border-white/[0.08] flex items-center justify-between">
               <h2 className="text-[16px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7]">
-                Editează Factura Externă
+                Editează Factura
               </h2>
               <button
                 type="button"
@@ -1188,7 +900,7 @@ export default function ExternalInvoices() {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-[11.5px] font-semibold text-[#6e6e73] dark:text-[#98989d] mb-1">
-                    Furnizor / Partener
+                    Furnizor
                   </label>
                   <input
                     value={editingInv.supplierName}
@@ -1201,7 +913,7 @@ export default function ExternalInvoices() {
                 </div>
                 <div>
                   <label className="block text-[11.5px] font-semibold text-[#6e6e73] dark:text-[#98989d] mb-1">
-                    VAT ID / CUI
+                    CUI / VAT
                   </label>
                   <input
                     value={editingInv.supplierCUI}
@@ -1213,7 +925,7 @@ export default function ExternalInvoices() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-[11.5px] font-semibold text-[#6e6e73] dark:text-[#98989d] mb-1">
                     Nr. Factură
@@ -1239,24 +951,6 @@ export default function ExternalInvoices() {
                     className="w-full h-9 px-3 rounded-xl border border-black/[0.10] dark:border-white/[0.12] bg-[#f5f5f7]/60 dark:bg-[#2c2c2e] text-[16px] sm:text-[13px] text-[#1d1d1f] dark:text-white outline-none tabular-nums"
                   />
                 </div>
-                <div>
-                  <label className="block text-[11.5px] font-semibold text-[#6e6e73] dark:text-[#98989d] mb-1">
-                    Tip Document
-                  </label>
-                  <select
-                    value={editingInv.direction}
-                    onChange={(e) =>
-                      setEditingInv({
-                        ...editingInv,
-                        direction: e.target.value === "out" ? "out" : "in",
-                      })
-                    }
-                    className="w-full h-9 px-3 rounded-xl border border-black/[0.10] dark:border-white/[0.12] bg-[#f5f5f7]/60 dark:bg-[#2c2c2e] text-[16px] sm:text-[13px] text-[#1d1d1f] dark:text-white outline-none"
-                  >
-                    <option value="in">Cheltuială / Primită</option>
-                    <option value="out">Venit / Emisă</option>
-                  </select>
-                </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -1271,18 +965,16 @@ export default function ExternalInvoices() {
                     }
                     className="w-full h-9 px-3 rounded-xl border border-black/[0.10] dark:border-white/[0.12] bg-[#f5f5f7]/60 dark:bg-[#2c2c2e] text-[16px] sm:text-[13px] text-[#1d1d1f] dark:text-white outline-none"
                   >
-                    {["EUR", "USD", "GBP", "CHF", "RON", "PLN", "HUF", "MDL"].map(
-                      (c) => (
-                        <option key={c} value={c}>
-                          {c}
-                        </option>
-                      )
-                    )}
+                    {["EUR", "USD", "GBP", "CHF", "RON"].map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
                   </select>
                 </div>
                 <div>
                   <label className="block text-[11.5px] font-semibold text-[#6e6e73] dark:text-[#98989d] mb-1">
-                    Total (cu TVA)
+                    Total
                   </label>
                   <input
                     type="number"
@@ -1297,7 +989,7 @@ export default function ExternalInvoices() {
                 </div>
                 <div>
                   <label className="block text-[11.5px] font-semibold text-[#6e6e73] dark:text-[#98989d] mb-1">
-                    Din care TVA
+                    TVA
                   </label>
                   <input
                     type="number"
@@ -1309,20 +1001,6 @@ export default function ExternalInvoices() {
                     className="w-full h-9 px-3 rounded-xl border border-black/[0.10] dark:border-white/[0.12] bg-[#f5f5f7]/60 dark:bg-[#2c2c2e] text-[16px] sm:text-[13px] text-[#1d1d1f] dark:text-white outline-none tabular-nums"
                   />
                 </div>
-              </div>
-
-              <div>
-                <label className="block text-[11.5px] font-semibold text-[#6e6e73] dark:text-[#98989d] mb-1">
-                  Observații / Abonament
-                </label>
-                <input
-                  value={editingInv.notes}
-                  onChange={(e) =>
-                    setEditingInv({ ...editingInv, notes: e.target.value })
-                  }
-                  placeholder="Ex: Abonament lunar cloud / licențe..."
-                  className="w-full h-9 px-3 rounded-xl border border-black/[0.10] dark:border-white/[0.12] bg-[#f5f5f7]/60 dark:bg-[#2c2c2e] text-[16px] sm:text-[13px] text-[#1d1d1f] dark:text-white outline-none"
-                />
               </div>
             </div>
 
@@ -1350,7 +1028,6 @@ export default function ExternalInvoices() {
         </div>
       )}
 
-      {/* Delete Confirmation AlertDialog (zero native browser confirm) */}
       <AlertDialog
         open={Boolean(deleteTarget)}
         onOpenChange={(open) => {
@@ -1359,13 +1036,13 @@ export default function ExternalInvoices() {
       >
         <AlertDialogContent className="rounded-[22px]">
           <AlertDialogHeader>
-            <AlertDialogTitle>Ștergi factura externă?</AlertDialogTitle>
+            <AlertDialogTitle>Ștergi factura?</AlertDialogTitle>
             <AlertDialogDescription>
               Factura{" "}
               <strong>
-                #{deleteTarget?.invoiceNumber} ({deleteTarget?.supplierName})
+                {deleteTarget?.invoiceNumber} ({deleteTarget?.supplierName})
               </strong>{" "}
-              va fi eliminată din evidența lunară și din Portalul Contabil.
+              va fi ștearsă definitiv.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -1383,7 +1060,7 @@ export default function ExternalInvoices() {
               }}
               className="bg-red-600 hover:bg-red-700 text-white rounded-full"
             >
-              {deleteMutation.isPending ? "Se șterge..." : "Șterge factura"}
+              {deleteMutation.isPending ? "Se șterge..." : "Șterge"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
