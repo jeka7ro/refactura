@@ -1112,6 +1112,190 @@ export function registerPdfRoute(app: any) {
     }
   });
 
+  // POST /api/pdf/emitted-preview — Stateless live PDF preview (0 DB writes, 0 emails, 0 SPV)
+  router.post("/emitted-preview", async (req: Request, res: Response) => {
+    try {
+      const tenantId = resolveRequestTenant(req);
+      const db = await getDb();
+      if (!db) {
+        res.status(500).json({ error: "DB unavailable" });
+        return;
+      }
+
+      const { tenants, clients } = await import("../drizzle/schema");
+      const body = req.body || {};
+
+      const [tenant] = await db
+        .select()
+        .from(tenants)
+        .where(eq(tenants.id, tenantId));
+
+      let settings: any = {};
+      try {
+        settings = JSON.parse(tenant?.settings || "{}");
+      } catch {}
+
+      let clientRecord: any = null;
+      const parsedClientId = Number(body.clientId);
+      if (Number.isInteger(parsedClientId) && parsedClientId > 0) {
+        const [c] = await db
+          .select()
+          .from(clients)
+          .where(and(eq(clients.id, parsedClientId), eq(clients.tenantId, tenantId)));
+        clientRecord = c || null;
+      }
+
+      const rawNum = String(body.number || "CIORNA").trim();
+      const rawSer = String(body.series || "").trim();
+      const cleanDisplayNum = rawNum.toUpperCase().startsWith(rawSer.toUpperCase())
+        ? rawNum
+        : `${rawSer} ${rawNum}`.trim();
+      const filename = `Previzualizare_${cleanDisplayNum.replace(/[^A-Za-z0-9._-]/g, "_")}.pdf`;
+
+      res.setHeader("Content-Type", "application/pdf");
+      res.setHeader(
+        "Content-Disposition",
+        `inline; filename="${safeHeaderFilename(filename)}"`
+      );
+
+      const logoBase64 = settings.logoBase64 || undefined;
+      const logoHasBackground = Boolean(settings.logoHasBackground);
+      const logoBgColor = settings.logoBgColor || "#0f172a";
+      const themeColor =
+        settings.themeColor ||
+        (settings.theme && THEME_MAP[settings.theme]) ||
+        "#2563eb";
+
+      const invCurrency = String(body.currency || "RON").toUpperCase();
+      let targetIBAN = String(body.companyIBAN || "").trim();
+      let targetBank = String(body.companyBank || "").trim();
+
+      if (!targetIBAN) {
+        if (settings.bankAccounts && Array.isArray(settings.bankAccounts)) {
+          const matchingAcc = settings.bankAccounts.find(
+            (a: any) => String(a.currency || "RON").toUpperCase() === invCurrency
+          );
+          if (matchingAcc && matchingAcc.iban) {
+            targetIBAN = matchingAcc.iban;
+            targetBank = matchingAcc.bank || "";
+          }
+        }
+        if (!targetIBAN && invCurrency === "EUR" && settings.ibanEur) {
+          targetIBAN = settings.ibanEur;
+          targetBank = settings.bankEur || "";
+        }
+        if (!targetIBAN) {
+          targetIBAN = settings.iban || "";
+          targetBank = settings.bank || "";
+        }
+      }
+
+      const effectiveClientCountry =
+        String(body.clientCountry || clientRecord?.country || "RO").trim();
+      const effectiveClientCui =
+        String(body.clientCUI || clientRecord?.cui || "").trim();
+      const isForeign = isNonRomanianClient(effectiveClientCountry, effectiveClientCui);
+
+      const inputLines: any[] = Array.isArray(body.lines) ? body.lines : [];
+      const translatedLines = await Promise.all(
+        inputLines.map(async (l: any) => {
+          const qty = parseFloat(String(l.quantity ?? "1")) || 0;
+          const uPrice = parseFloat(String(l.unitPrice ?? "0")) || 0;
+          const vatR =
+            l.vatRate !== undefined && l.vatRate !== null && String(l.vatRate).trim() !== ""
+              ? parseFloat(String(l.vatRate))
+              : 21;
+          const lineNet = Math.round(qty * uPrice * 100) / 100;
+          const desc = String(l.description || "");
+          return {
+            description: desc,
+            translatedDescription:
+              isForeign && desc.trim()
+                ? await translateProductDescription(desc)
+                : undefined,
+            quantity: qty,
+            unitPrice: uPrice,
+            unit: String(l.unit || "buc"),
+            vatRate: vatR,
+            total: lineNet,
+          };
+        })
+      );
+
+      const linesSum = translatedLines.reduce(
+        (s, l) => s + Math.round(l.quantity * l.unitPrice * 100) / 100,
+        0
+      );
+      const linesVat = translatedLines.reduce(
+        (s, l) =>
+          s +
+          Math.round(
+            Math.round(l.quantity * l.unitPrice * 100) / 100 * (l.vatRate / 100) * 100
+          ) /
+            100,
+        0
+      );
+      const calcTotal = Math.round((linesSum + linesVat) * 100) / 100;
+
+      const pdfStream = generateReInvoicePDF({
+        tenantId,
+        number: cleanDisplayNum,
+        date: String(body.issueDate || body.date || new Date().toISOString().split("T")[0]),
+        dueDate: String(body.dueDate || ""),
+        clientName: String(body.clientName || clientRecord?.name || "Client"),
+        clientCUI: effectiveClientCui,
+        clientAddress: String(body.clientAddress || clientRecord?.address || ""),
+        clientCity: String(body.clientCity || clientRecord?.city || ""),
+        clientCounty: String(clientRecord?.county || ""),
+        clientCountry: effectiveClientCountry,
+        clientTva: clientRecord?.tva,
+        clientEmail: String(body.clientEmail || clientRecord?.email || ""),
+        clientPhone: String(body.clientPhone || clientRecord?.phone || ""),
+        companyName: tenant?.name || "",
+        companyCUI: tenant?.cui || "",
+        companyAddress: tenant?.address || "",
+        companyCity: settings.city || "",
+        companyCounty: settings.county || "",
+        companyCountry: settings.country || "RO",
+        companyEmail: tenant?.email || "",
+        companyPhone: tenant?.phone || "",
+        companyIBAN: targetIBAN,
+        companyBank: targetBank,
+        logoBase64,
+        logoHasBackground,
+        logoBgColor,
+        logoSubtitle:
+          Number(tenantId) === 1
+            ? settings.logoSubtitle || "www.getapp.ro"
+            : settings.logoSubtitle || undefined,
+        themeColor,
+        template:
+          settings.invoiceTemplate === "modern"
+            ? "classic"
+            : settings.invoiceTemplate || "classic",
+        lines: translatedLines,
+        subtotal: Math.round(linesSum * 100) / 100,
+        totalVAT: Math.round(linesVat * 100) / 100,
+        total: calcTotal,
+        currency: invCurrency,
+        notes: body.notes ? String(body.notes) : undefined,
+      });
+
+      pdfStream.on("error", (err: any) => {
+        if (!res.headersSent) res.status(500).json({ error: err.message });
+      });
+      res.on("close", () => {
+        try {
+          pdfStream.destroy?.();
+        } catch {}
+      });
+      pdfStream.pipe(res);
+    } catch (e: any) {
+      console.error("[PDF Emitted Preview Route] Error:", e.message);
+      if (!res.headersSent) res.status(500).json({ error: e.message });
+    }
+  });
+
   // ─── Randare PDF NIR (folosit de GET /nir/:id și POST /nir-preview) ─────────
   const renderNirPdf = async (req: Request, res: Response, d: any) => {
     let doc: any = null;

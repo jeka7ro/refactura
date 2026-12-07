@@ -20,6 +20,9 @@ import {
   Lock,
   RotateCcw,
   QrCode,
+  Download,
+  X,
+  RefreshCw,
 } from "lucide-react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
@@ -29,6 +32,11 @@ import { Switch } from "@/components/ui/switch";
 import { InvoiceCurrencyCalculator } from "@/components/InvoiceCurrencyCalculator";
 import { BnrInvoiceRateToggle } from "@/components/BnrInvoiceRateToggle";
 import { ContractInvoiceToggle } from "@/components/ContractInvoiceToggle";
+import {
+  adaptRecurringDescriptionMonth,
+  canonicalizeRecurringProductKey,
+  computeDynamicClientProductPrice,
+} from "@shared/clientRecurringProducts";
 
 const EU_COUNTRIES = new Set([
   "AT", "BE", "BG", "CY", "CZ", "DE", "DK", "EE", "ES", "FI",
@@ -84,6 +92,8 @@ interface Line {
   nirLineId?: number;
   total?: number;
   lineOrder?: number;
+  baseForeignCurrency?: "EUR" | "USD" | "GBP" | null;
+  baseForeignPrice?: number | null;
 }
 
 const defaultLine = (): Line => ({
@@ -228,11 +238,47 @@ export default function EmitInvoice() {
   }, [bnrRateQuery, bnrData, issueDate, currency]);
 
   const [invoiceBnrRate, setInvoiceBnrRate] = useState<number | null>(null);
+  const [bnrRefOverride, setBnrRefOverride] = useState<{
+    rate: number;
+    currency: string;
+  } | null>(null);
   const effectiveInvoiceBnrRate =
     invoiceBnrRate ||
     currentBnrRateForInvoice ||
     (bnrData?.rates?.[currency] ?? (currency === "EUR" ? 5.3370 : currency === "USD" ? 4.7571 : 1));
   const effectiveBnrRateDate = bnrRateQuery?.date || issueDate;
+
+  const bnrRatesForIssueDate = useMemo(() => {
+    const resolveCur = (cur: "EUR" | "USD" | "GBP", fallback: number) => {
+      if (
+        bnrRefOverride &&
+        bnrRefOverride.currency.toUpperCase() === cur &&
+        bnrRefOverride.rate > 0
+      ) {
+        return bnrRefOverride.rate;
+      }
+      if (!bnrData) return fallback;
+      let r = bnrData.rates?.[cur] || fallback;
+      if (issueDate && Array.isArray(bnrData.history) && bnrData.history.length > 0) {
+        let matched = bnrData.history.find((h: any) => h.date === issueDate);
+        if (!matched) {
+          const sortedPrior = [...bnrData.history]
+            .filter((h: any) => h.date <= issueDate)
+            .sort((a: any, b: any) => b.date.localeCompare(a.date));
+          if (sortedPrior.length > 0) matched = sortedPrior[0];
+        }
+        if (matched && (matched as any)[cur]) {
+          r = Number((matched as any)[cur]);
+        }
+      }
+      return r;
+    };
+    return {
+      EUR: resolveCur("EUR", 5.3370),
+      USD: resolveCur("USD", 4.7571),
+      GBP: resolveCur("GBP", 6.3104),
+    } as Record<string, number | undefined>;
+  }, [bnrData, issueDate, bnrRefOverride]);
 
   const [appliedQrExchangeRate, setAppliedQrExchangeRate] = useState<number | null>(null);
   const [qrPricePerUser, setQrPricePerUser] = useState<string>("3.50");
@@ -250,6 +296,9 @@ export default function EmitInvoice() {
   const [activeLineId, setActiveLineId] = useState<string>("");
   const initializedSourceRef = useRef<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [isPreviewLoading, setIsPreviewLoading] = useState(false);
+  const [previewPdfUrl, setPreviewPdfUrl] = useState<string | null>(null);
+  const [showAllCatalogProducts, setShowAllCatalogProducts] = useState(false);
   const [showOptional, setShowOptional] = useState(false);
   const [showCodes, setShowCodes] = useState(false);
 
@@ -274,6 +323,22 @@ export default function EmitInvoice() {
     onlyClients: true,
   });
   const { data: productsData } = trpc.products.list.useQuery();
+  const hasClientFilter = Boolean(
+    selectedClientId ||
+      clientCUI.trim().replace(/^RO/i, "").length >= 3 ||
+      clientName.trim().length >= 3
+  );
+  const { data: clientProductsData } = trpc.emittedInvoice.clientProducts.useQuery(
+    {
+      clientId: selectedClientId ? parseInt(selectedClientId, 10) : undefined,
+      clientCUI: clientCUI.trim() || undefined,
+      clientName: clientName.trim() || undefined,
+    },
+    {
+      enabled: hasClientFilter,
+      staleTime: 30 * 1000,
+    }
+  );
   const { data: seriesListData = [] } = trpc.emittedInvoice.seriesList.useQuery();
   const { data: nextNumber, isFetching: nextNumberLoading } =
     trpc.emittedInvoice.nextNumber.useQuery(
@@ -1052,11 +1117,200 @@ export default function EmitInvoice() {
   const updateLine = useCallback(
     (id: string, field: keyof Line, value: any) => {
       setLines(prev =>
-        prev.map(l => (l.id === id ? { ...l, [field]: value } : l))
+        prev.map(l => {
+          if (l.id !== id) return l;
+          if (field === "unitPrice") {
+            return {
+              ...l,
+              unitPrice: value,
+              baseForeignCurrency: null,
+              baseForeignPrice: null,
+            };
+          }
+          return { ...l, [field]: value };
+        })
       );
     },
     []
   );
+
+  // Reset scope to per-client products whenever client changes
+  useEffect(() => {
+    setShowAllCatalogProducts(false);
+    setProductPage(1);
+  }, [selectedClientId, clientCUI, clientName]);
+
+  // Keep foreign-indexed lines & recurring month names synced when issueDate, currency, or BNR rate changes
+  useEffect(() => {
+    setLines(prev => {
+      let changed = false;
+      const next = prev.map(l => {
+        let nextDesc = l.description;
+        let nextPrice = l.unitPrice;
+        if (l.description && l.description.trim()) {
+          const adapted = adaptRecurringDescriptionMonth(l.description, issueDate);
+          if (adapted.hadMonthPattern && adapted.updatedDescription !== l.description) {
+            nextDesc = adapted.updatedDescription;
+            changed = true;
+          }
+        }
+        if (l.baseForeignCurrency && l.baseForeignPrice && l.baseForeignPrice > 0) {
+          const dyn = computeDynamicClientProductPrice({
+            candidate: {
+              lastUnitPrice: parseFloat(String(l.unitPrice)) || 0,
+              lastInvoiceCurrency: currency,
+              baseForeignCurrency: l.baseForeignCurrency,
+              baseForeignPrice: l.baseForeignPrice,
+            },
+            targetCurrency: currency,
+            ratesToRon: bnrRatesForIssueDate,
+          });
+          if (Math.abs((parseFloat(String(l.unitPrice)) || 0) - dyn.unitPrice) >= 0.005) {
+            nextPrice = dyn.unitPrice;
+            changed = true;
+          }
+        }
+        return nextDesc !== l.description || nextPrice !== l.unitPrice
+          ? { ...l, description: nextDesc, unitPrice: nextPrice }
+          : l;
+      });
+      return changed ? next : prev;
+    });
+  }, [issueDate, currency, bnrRatesForIssueDate]);
+
+  const ensureBnrRateNoteInMentiuni = useCallback(
+    (fCur: string, appliedRate: number) => {
+      if (currency !== "RON" || !appliedRate || appliedRate <= 0) return;
+      const parts = (issueDate || "").split("-");
+      const dateStr =
+        parts.length === 3 ? `${parts[2]}.${parts[1]}.${parts[0]}` : issueDate;
+      const bnrLine = `Factură emisă la cursul BNR${dateStr ? ` la data de ${dateStr}` : ""}: 1 ${fCur} = ${appliedRate.toFixed(4)} RON.`;
+      const bnrLineRegex = /^(?:Curs BNR|Factură (?:emisă|calculată) la cursul BNR)[^\n]*\n?/m;
+      setMentiuni(prev => {
+        const cur = prev || "";
+        if (bnrLineRegex.test(cur)) {
+          return cur.replace(bnrLineRegex, `${bnrLine}\n`).trimEnd();
+        }
+        return cur.trim() ? `${bnrLine}\n${cur.trim()}` : bnrLine;
+      });
+    },
+    [currency, issueDate]
+  );
+
+  const enrichedClientProducts = useMemo(() => {
+    const raw = clientProductsData?.products || [];
+    return raw.map((item: any) => {
+      const adapted = adaptRecurringDescriptionMonth(item.rawDescription, issueDate);
+      const dynamicPrice = computeDynamicClientProductPrice({
+        candidate: item,
+        targetCurrency: currency,
+        ratesToRon: bnrRatesForIssueDate,
+      });
+      return {
+        ...item,
+        adaptedDescription: adapted.updatedDescription,
+        hadMonthPattern: adapted.hadMonthPattern,
+        dynamicPrice,
+      };
+    });
+  }, [clientProductsData?.products, issueDate, currency, bnrRatesForIssueDate]);
+
+  const filteredClientProducts = useMemo(() => {
+    const q = (catalogQuery || "").trim().toLowerCase();
+    if (!q) return enrichedClientProducts;
+    return enrichedClientProducts.filter(
+      (item: any) =>
+        item.adaptedDescription.toLowerCase().includes(q) ||
+        item.rawDescription.toLowerCase().includes(q) ||
+        (item.unit && item.unit.toLowerCase().includes(q))
+    );
+  }, [enrichedClientProducts, catalogQuery]);
+
+  const handleSelectClientProduct = (lineId: string, item: any) => {
+    setLines(prev =>
+      prev.map(l => {
+        if (l.id !== lineId) return l;
+        const chosenVat = isReverseCharge
+          ? 0
+          : item.vatRate !== undefined && item.vatRate !== null && !isNaN(Number(item.vatRate))
+            ? Number(item.vatRate)
+            : 21;
+        return {
+          ...l,
+          description: item.adaptedDescription,
+          unit: item.unit || "buc",
+          quantity: item.defaultQuantity || 1,
+          unitPrice: item.dynamicPrice.unitPrice,
+          vatRate: chosenVat,
+          devizCode: item.devizCode || l.devizCode,
+          devizType: item.devizType || l.devizType,
+          baseForeignCurrency: item.baseForeignCurrency || null,
+          baseForeignPrice: item.baseForeignPrice || null,
+        };
+      })
+    );
+    if (
+      item.dynamicPrice?.recalculatedFromForeign &&
+      item.dynamicPrice?.foreignCurrency &&
+      item.dynamicPrice?.appliedRate
+    ) {
+      ensureBnrRateNoteInMentiuni(
+        item.dynamicPrice.foreignCurrency,
+        item.dynamicPrice.appliedRate
+      );
+    }
+    setFocusedLineId(null);
+  };
+
+  const handleApplyLatestClientLines = () => {
+    const latest = clientProductsData?.latestInvoice;
+    if (!latest || !Array.isArray(latest.lines) || latest.lines.length === 0) return;
+
+    const targetCur =
+      latest.currency && ["RON", "EUR", "USD", "GBP"].includes(latest.currency)
+        ? (latest.currency as Currency)
+        : currency;
+    if (targetCur !== currency) {
+      setCurrency(targetCur);
+    }
+
+    let firstForeignRate: { cur: string; rate: number } | null = null;
+    const builtLines: Line[] = latest.lines.map((item: any, i: number) => {
+      const adapted = adaptRecurringDescriptionMonth(item.rawDescription, issueDate);
+      const dyn = computeDynamicClientProductPrice({
+        candidate: item,
+        targetCurrency: targetCur,
+        ratesToRon: bnrRatesForIssueDate,
+      });
+      if (!firstForeignRate && dyn.recalculatedFromForeign && dyn.foreignCurrency && dyn.appliedRate) {
+        firstForeignRate = { cur: dyn.foreignCurrency, rate: dyn.appliedRate };
+      }
+      return {
+        id: crypto.randomUUID(),
+        description: adapted.updatedDescription,
+        quantity: item.defaultQuantity || 1,
+        unit: item.unit || "buc",
+        unitPrice: dyn.unitPrice,
+        vatRate: isReverseCharge ? 0 : (Number.isFinite(Number(item.vatRate)) ? Number(item.vatRate) : 21),
+        devizCode: item.devizCode || undefined,
+        devizType: item.devizType || undefined,
+        lineOrder: i,
+        baseForeignCurrency: item.baseForeignCurrency || null,
+        baseForeignPrice: item.baseForeignPrice || null,
+      };
+    });
+
+    setLines(builtLines);
+    if (firstForeignRate && targetCur === "RON") {
+      ensureBnrRateNoteInMentiuni(
+        (firstForeignRate as { cur: string; rate: number }).cur,
+        (firstForeignRate as { cur: string; rate: number }).rate
+      );
+    }
+    toast.success(
+      `S-au preluat ${builtLines.length} ${builtLines.length === 1 ? "linie" : "linii"} pentru ${clientName || "client"}, actualizate la luna și cursul BNR curent.`
+    );
+  };
 
   const [productPage, setProductPage] = useState(1);
   const PRODUCTS_PER_PAGE = 10;
@@ -1087,6 +1341,15 @@ export default function EmitInvoice() {
   const matchingProducts = filteredSavedProducts;
 
   const handleSelectProduct = (lineId: string, p: any) => {
+    const adaptedName = adaptRecurringDescriptionMonth(p.name || "", issueDate).updatedDescription;
+    const matchedClientItem = enrichedClientProducts.find(
+      (ci: any) => canonicalizeRecurringProductKey(ci.rawDescription) === canonicalizeRecurringProductKey(p.name || "")
+    );
+    if (matchedClientItem) {
+      handleSelectClientProduct(lineId, matchedClientItem);
+      return;
+    }
+
     setLines(prev =>
       prev.map(l => {
         if (l.id === lineId) {
@@ -1102,10 +1365,12 @@ export default function EmitInvoice() {
             : 21;
           return {
             ...l,
-            description: p.name,
+            description: adaptedName,
             unit: p.unit || "buc",
             unitPrice: parseFloat(p.defaultPrice) || parseFloat(String(l.unitPrice)) || 0,
             vatRate: chosenVat,
+            baseForeignCurrency: null,
+            baseForeignPrice: null,
           };
         }
         return l;
@@ -1197,6 +1462,100 @@ export default function EmitInvoice() {
   ]
     .filter(Boolean)
     .join("\n");
+
+  useEffect(() => {
+    return () => {
+      if (previewPdfUrl) {
+        URL.revokeObjectURL(previewPdfUrl);
+      }
+    };
+  }, [previewPdfUrl]);
+
+  const closePreviewModal = useCallback(() => {
+    setPreviewPdfUrl(prev => {
+      if (prev) URL.revokeObjectURL(prev);
+      return null;
+    });
+  }, []);
+
+  const handlePreviewPdf = async () => {
+    if (!clientName.trim() && lines.every(l => !l.description.trim())) {
+      toast.error("Completați clientul sau cel puțin o linie pentru a genera previzualizarea PDF.");
+      return;
+    }
+
+    setIsPreviewLoading(true);
+    try {
+      const detectedCountry =
+        clientCountry ||
+        (clientCUI.trim().match(/^([A-Za-z]{2})/)?.[1]?.toUpperCase() || "RO");
+      let finalClientCui = clientCUI.trim().toUpperCase();
+      const clientObj: any = clientsData?.find((c: any) => String(c.id) === selectedClientId);
+      const isClientVatPayer = clientObj?.tva === 1 || clientObj?.tva === true;
+      if (detectedCountry === "RO" && (isClientVatPayer || totalVAT > 0)) {
+        const cleanDigits = finalClientCui.replace(/^RO/i, "");
+        if (/^\d+$/.test(cleanDigits)) {
+          finalClientCui = `RO${cleanDigits}`;
+        }
+      }
+
+      const token = localStorage.getItem("authToken");
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+      };
+      if (token) {
+        headers.Authorization = `Bearer ${token}`;
+      }
+
+      const res = await fetch("/api/pdf/emitted-preview", {
+        method: "POST",
+        headers,
+        credentials: "include",
+        body: JSON.stringify({
+          number: fullInvoiceNumber || `${series || "FACT"}-CIORNA`,
+          series: series.trim() || undefined,
+          companyIBAN: selectedIban || undefined,
+          companyBank: selectedBank || undefined,
+          clientId: selectedClientId ? parseInt(selectedClientId, 10) : undefined,
+          clientName: clientName.trim() || "Client",
+          clientCUI: finalClientCui || undefined,
+          clientRegCom: clientRegCom.trim() || undefined,
+          clientAddress: clientAddress.trim() || undefined,
+          clientCity: clientCity.trim() || undefined,
+          clientCountry: detectedCountry.slice(0, 2).toUpperCase(),
+          clientEmail: clientEmail.trim() || undefined,
+          clientPhone: clientPhone.trim() || undefined,
+          issueDate,
+          dueDate,
+          currency,
+          notes: notesForSave,
+          lines: lines.map(l => ({
+            description: l.description,
+            quantity: parseFloat(String(l.quantity)) || 0,
+            unitPrice: parseFloat(String(l.unitPrice)) || 0,
+            unit: l.unit || "buc",
+            vatRate: parseFloat(String(l.vatRate)) || 0,
+          })),
+        }),
+      });
+
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({}));
+        throw new Error(errBody?.error || `Eroare previzualizare (${res.status})`);
+      }
+
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      setPreviewPdfUrl(prev => {
+        if (prev) URL.revokeObjectURL(prev);
+        return url;
+      });
+    } catch (err: any) {
+      toast.error(cleanErrorMessage(err, "Nu s-a putut genera previzualizarea PDF."));
+    } finally {
+      setIsPreviewLoading(false);
+    }
+  };
 
   const handleSave = async (status: "draft" | "sent" = "draft") => {
     if (isSpvValidated) {
@@ -1804,6 +2163,20 @@ export default function EmitInvoice() {
             Linii factură
           </h3>
           <div className="flex items-center gap-2 flex-wrap">
+            {clientProductsData?.latestInvoice?.lines &&
+              clientProductsData.latestInvoice.lines.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleApplyLatestClientLines}
+                  className="flex items-center gap-1.5 px-3.5 h-8 rounded-full bg-[#0071e3]/10 hover:bg-[#0071e3]/16 text-[#0071e3] dark:text-[#409cff] border border-[#0071e3]/20 text-[12.5px] font-semibold transition-colors cursor-pointer"
+                  title={`Preia automat liniile din ultima factură (${clientProductsData.latestInvoice.invoiceNumber}), actualizate la luna și cursul BNR curent`}
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>
+                    Preia liniile lunare ({clientProductsData.latestInvoice.lines.length})
+                  </span>
+                </button>
+              )}
             <InvoiceCurrencyCalculator
               currentCurrency={currency}
               activeExchangeRate={effectiveInvoiceBnrRate}
@@ -1994,100 +2367,227 @@ export default function EmitInvoice() {
                     }}
                     className="absolute top-11 left-0 z-50 w-[580px] max-w-[92vw] sm:min-w-[480px] bg-white dark:bg-[#1c1c1e] border border-black/[0.08] dark:border-white/[0.10] shadow-2xl rounded-2xl overflow-hidden flex flex-col"
                   >
-                    {filteredSavedProducts.length > 0 && (
+                    {hasClientFilter &&
+                      enrichedClientProducts.length > 0 &&
+                      !showAllCatalogProducts ? (
                       <div className="flex flex-col">
-                        <div className="px-3.5 py-2 bg-[#f2f2f7] dark:bg-[#2c2c2e] text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] flex items-center justify-between border-b border-black/[0.06] dark:border-white/[0.08] select-none">
-                          <span className="flex items-center gap-1.5">
-                            <span className="font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">Produsele tale salvate ({filteredSavedProducts.length})</span>
-                            {totalProductPages > 1 && (
-                              <span className="text-[#8e8e93] font-normal text-[11px] tabular-nums">
-                                (pag. {productPage}/{totalProductPages})
-                              </span>
-                            )}
+                        <div className="px-3.5 py-2 bg-[#f2f2f7] dark:bg-[#2c2c2e] text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] flex items-center justify-between gap-2 border-b border-black/[0.06] dark:border-white/[0.08] select-none flex-wrap">
+                          <span className="flex items-center gap-1.5 min-w-0">
+                            <span className="font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] truncate">
+                              Produse pentru {clientName || "client"} ({filteredClientProducts.length})
+                            </span>
                           </span>
-                          <span className="text-[11px] text-[#0071e3] dark:text-[#409cff] font-normal">
-                            completează automat U.M. și prețul
-                          </span>
+                          <button
+                            type="button"
+                            onMouseDown={e => {
+                              e.preventDefault();
+                              setShowAllCatalogProducts(true);
+                              setProductPage(1);
+                            }}
+                            className="text-[11px] font-semibold text-[#0071e3] dark:text-[#409cff] hover:underline cursor-pointer shrink-0"
+                          >
+                            Vezi tot catalogul ({filteredSavedProducts.length})
+                          </button>
                         </div>
 
-                        {/* Lista de produse (câte 10 pe pagină), cu text întreg fără trunchiere */}
-                        <div className="divide-y divide-black/[0.045] dark:divide-white/[0.06] max-h-80 overflow-y-auto">
-                          {paginatedProducts.map((p: any) => (
+                        {filteredClientProducts.length === 0 ? (
+                          <div className="p-3.5 text-[12.5px] text-[#6e6e73] dark:text-[#98989d] flex items-center justify-between gap-2">
+                            <span>Niciun produs al acestui client nu corespunde căutării.</span>
                             <button
-                              key={`prod-${p.id}`}
                               type="button"
                               onMouseDown={e => {
                                 e.preventDefault();
-                                handleSelectProduct(line.id, p);
+                                setShowAllCatalogProducts(true);
                               }}
-                              className="apple-card-btn w-full text-left px-3.5 py-2.5 hover:bg-[#f2f2f7] dark:hover:bg-[#2c2c2e] transition-colors flex items-center justify-between gap-3 group cursor-pointer"
+                              className="text-[#0071e3] dark:text-[#409cff] font-semibold hover:underline cursor-pointer shrink-0"
                             >
-                              <div className="flex-1 min-w-0">
-                                <div className="text-[13px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] whitespace-normal break-words leading-snug">
-                                  {p.name}
-                                </div>
-                                <div className="flex items-center gap-2 mt-1 text-[11.5px] text-[#6e6e73] dark:text-[#98989d] flex-wrap tabular-nums">
-                                  <span className="inline-flex items-center px-1.5 py-0.5 rounded-md text-[10.5px] font-medium bg-[#0071e3]/10 text-[#0071e3] dark:text-[#409cff] border border-[#0071e3]/20">
-                                    U.M: {p.unit || "buc"}
-                                  </span>
-                                  <span className="font-medium text-[#1d1d1f] dark:text-[#f5f5f7]">
-                                    Preț: {p.defaultPrice} {currency}
-                                  </span>
-                                  {p.defaultVatRate !== undefined && (
-                                    <span>
-                                      TVA: {p.defaultVatRate}%
-                                    </span>
-                                  )}
-                                  {p.category && (
-                                    <span className="text-[11px] text-[#8e8e93]">
-                                      [{p.category}]
-                                    </span>
-                                  )}
-                                </div>
-                              </div>
-                              <span className="text-[11.5px] text-[#0071e3] dark:text-[#409cff] font-semibold whitespace-nowrap px-2.5 py-1 rounded-full bg-[#0071e3]/10 border border-[#0071e3]/20 group-hover:bg-[#0071e3] group-hover:text-white transition-colors shrink-0">
-                                Selectează &rarr;
-                              </span>
+                              Caută în tot catalogul
                             </button>
-                          ))}
-                        </div>
-
-                        {/* Bara de paginare câte 10 cu Precedenta și Următoarea */}
-                        {filteredSavedProducts.length > PRODUCTS_PER_PAGE && (
-                          <div className="px-3.5 py-2 bg-[#fafafa] dark:bg-white/[0.025] border-t border-black/[0.06] dark:border-white/[0.08] flex items-center justify-between text-xs text-[#6e6e73] dark:text-[#98989d] select-none tabular-nums">
-                            <span className="font-medium text-[11.5px]">
-                              Afișare {(productPage - 1) * PRODUCTS_PER_PAGE + 1} – {Math.min(productPage * PRODUCTS_PER_PAGE, filteredSavedProducts.length)} din {filteredSavedProducts.length}
-                            </span>
-                            <div className="flex items-center gap-1.5">
+                          </div>
+                        ) : (
+                          <div className="divide-y divide-black/[0.045] dark:divide-white/[0.06] max-h-80 overflow-y-auto">
+                            {filteredClientProducts.map((cp: any) => (
                               <button
+                                key={`cprod-${cp.key}`}
                                 type="button"
-                                disabled={productPage <= 1}
                                 onMouseDown={e => {
                                   e.preventDefault();
-                                  setProductPage(p => Math.max(1, p - 1));
+                                  handleSelectClientProduct(line.id, cp);
                                 }}
-                                className="px-2.5 h-7 rounded-full apple-btn-glass font-medium text-[11.5px] text-[#1d1d1f] dark:text-[#f5f5f7] disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                                className="apple-card-btn w-full text-left px-3.5 py-2.5 hover:bg-[#f2f2f7] dark:hover:bg-[#2c2c2e] transition-colors flex items-center justify-between gap-3 group cursor-pointer"
                               >
-                                ← Precedenta
+                                <div className="flex-1 min-w-0">
+                                  <div className="text-[13px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] whitespace-normal break-words leading-snug">
+                                    {cp.adaptedDescription}
+                                  </div>
+                                  <div className="flex items-center gap-2 mt-1 text-[11.5px] text-[#6e6e73] dark:text-[#98989d] flex-wrap tabular-nums">
+                                    <span className="inline-flex items-center px-1.5 py-0.5 rounded-md text-[10.5px] font-medium bg-[#0071e3]/10 text-[#0071e3] dark:text-[#409cff] border border-[#0071e3]/20">
+                                      Cant: {cp.defaultQuantity} {cp.unit || "buc"}
+                                    </span>
+                                    {cp.dynamicPrice.recalculatedFromForeign &&
+                                    cp.dynamicPrice.foreignUnitPrice &&
+                                    cp.dynamicPrice.foreignCurrency ? (
+                                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20">
+                                        {cp.dynamicPrice.foreignUnitPrice.toLocaleString("ro-RO", {
+                                          minimumFractionDigits: 2,
+                                          maximumFractionDigits: 2,
+                                        })}{" "}
+                                        {cp.dynamicPrice.foreignCurrency}
+                                        {cp.dynamicPrice.appliedRate && cp.dynamicPrice.appliedRate !== 1
+                                          ? ` × ${cp.dynamicPrice.appliedRate.toFixed(4)} = `
+                                          : " → "}
+                                        {cp.dynamicPrice.unitPrice.toLocaleString("ro-RO", {
+                                          minimumFractionDigits: 2,
+                                          maximumFractionDigits: 2,
+                                        })}{" "}
+                                        {currency}
+                                      </span>
+                                    ) : (
+                                      <span className="font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">
+                                        Preț:{" "}
+                                        {cp.dynamicPrice.unitPrice.toLocaleString("ro-RO", {
+                                          minimumFractionDigits: 2,
+                                          maximumFractionDigits: 2,
+                                        })}{" "}
+                                        {currency}
+                                      </span>
+                                    )}
+                                    <span>TVA: {isReverseCharge ? 0 : cp.vatRate}%</span>
+                                    {cp.lastInvoiceNumber && (
+                                      <span className="text-[11px] text-[#8e8e93]">
+                                        din {cp.lastInvoiceNumber}
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+                                <span className="text-[11.5px] text-[#0071e3] dark:text-[#409cff] font-semibold whitespace-nowrap px-2.5 py-1 rounded-full bg-[#0071e3]/10 border border-[#0071e3]/20 group-hover:bg-[#0071e3] group-hover:text-white transition-colors shrink-0">
+                                  Selectează &rarr;
+                                </span>
                               </button>
-                              <span className="px-1.5 text-[11.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">
-                                {productPage} / {totalProductPages}
-                              </span>
-                              <button
-                                type="button"
-                                disabled={productPage >= totalProductPages}
-                                onMouseDown={e => {
-                                  e.preventDefault();
-                                  setProductPage(p => Math.min(totalProductPages, p + 1));
-                                }}
-                                className="px-2.5 h-7 rounded-full apple-btn-glass font-medium text-[11.5px] text-[#1d1d1f] dark:text-[#f5f5f7] disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
-                              >
-                                Următoarea →
-                              </button>
-                            </div>
+                            ))}
                           </div>
                         )}
                       </div>
+                    ) : (
+                      filteredSavedProducts.length > 0 && (
+                        <div className="flex flex-col">
+                          <div className="px-3.5 py-2 bg-[#f2f2f7] dark:bg-[#2c2c2e] text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] flex items-center justify-between gap-2 border-b border-black/[0.06] dark:border-white/[0.08] select-none flex-wrap">
+                            <span className="flex items-center gap-1.5">
+                              <span className="font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">
+                                Toate produsele salvate ({filteredSavedProducts.length})
+                              </span>
+                              {totalProductPages > 1 && (
+                                <span className="text-[#8e8e93] font-normal text-[11px] tabular-nums">
+                                  (pag. {productPage}/{totalProductPages})
+                                </span>
+                              )}
+                            </span>
+                            {hasClientFilter && enrichedClientProducts.length > 0 ? (
+                              <button
+                                type="button"
+                                onMouseDown={e => {
+                                  e.preventDefault();
+                                  setShowAllCatalogProducts(false);
+                                }}
+                                className="text-[11px] font-semibold text-[#0071e3] dark:text-[#409cff] hover:underline cursor-pointer shrink-0"
+                              >
+                                Doar produsele clientului ({enrichedClientProducts.length})
+                              </button>
+                            ) : (
+                              <span className="text-[11px] text-[#0071e3] dark:text-[#409cff] font-normal">
+                                completează automat U.M. și luna curentă
+                              </span>
+                            )}
+                          </div>
+
+                          {/* Lista de produse (câte 10 pe pagină), cu text întreg fără trunchiere */}
+                          <div className="divide-y divide-black/[0.045] dark:divide-white/[0.06] max-h-80 overflow-y-auto">
+                            {paginatedProducts.map((p: any) => {
+                              const adaptedCatalogName = adaptRecurringDescriptionMonth(
+                                p.name || "",
+                                issueDate
+                              ).updatedDescription;
+                              return (
+                                <button
+                                  key={`prod-${p.id}`}
+                                  type="button"
+                                  onMouseDown={e => {
+                                    e.preventDefault();
+                                    handleSelectProduct(line.id, p);
+                                  }}
+                                  className="apple-card-btn w-full text-left px-3.5 py-2.5 hover:bg-[#f2f2f7] dark:hover:bg-[#2c2c2e] transition-colors flex items-center justify-between gap-3 group cursor-pointer"
+                                >
+                                  <div className="flex-1 min-w-0">
+                                    <div className="text-[13px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] whitespace-normal break-words leading-snug">
+                                      {adaptedCatalogName}
+                                    </div>
+                                    <div className="flex items-center gap-2 mt-1 text-[11.5px] text-[#6e6e73] dark:text-[#98989d] flex-wrap tabular-nums">
+                                      <span className="inline-flex items-center px-1.5 py-0.5 rounded-md text-[10.5px] font-medium bg-[#0071e3]/10 text-[#0071e3] dark:text-[#409cff] border border-[#0071e3]/20">
+                                        U.M: {p.unit || "buc"}
+                                      </span>
+                                      <span className="font-medium text-[#1d1d1f] dark:text-[#f5f5f7]">
+                                        Preț salvat: {p.defaultPrice} {currency}
+                                      </span>
+                                      {p.defaultVatRate !== undefined && (
+                                        <span>TVA: {p.defaultVatRate}%</span>
+                                      )}
+                                      {p.category && (
+                                        <span className="text-[11px] text-[#8e8e93]">
+                                          [{p.category}]
+                                        </span>
+                                      )}
+                                    </div>
+                                  </div>
+                                  <span className="text-[11.5px] text-[#0071e3] dark:text-[#409cff] font-semibold whitespace-nowrap px-2.5 py-1 rounded-full bg-[#0071e3]/10 border border-[#0071e3]/20 group-hover:bg-[#0071e3] group-hover:text-white transition-colors shrink-0">
+                                    Selectează &rarr;
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+
+                          {/* Bara de paginare câte 10 cu Precedenta și Următoarea */}
+                          {filteredSavedProducts.length > PRODUCTS_PER_PAGE && (
+                            <div className="px-3.5 py-2 bg-[#fafafa] dark:bg-white/[0.025] border-t border-black/[0.06] dark:border-white/[0.08] flex items-center justify-between text-xs text-[#6e6e73] dark:text-[#98989d] select-none tabular-nums">
+                              <span className="font-medium text-[11.5px]">
+                                Afișare {(productPage - 1) * PRODUCTS_PER_PAGE + 1} –{" "}
+                                {Math.min(
+                                  productPage * PRODUCTS_PER_PAGE,
+                                  filteredSavedProducts.length
+                                )}{" "}
+                                din {filteredSavedProducts.length}
+                              </span>
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={productPage <= 1}
+                                  onMouseDown={e => {
+                                    e.preventDefault();
+                                    setProductPage(p => Math.max(1, p - 1));
+                                  }}
+                                  className="px-2.5 h-7 rounded-full apple-btn-glass font-medium text-[11.5px] text-[#1d1d1f] dark:text-[#f5f5f7] disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                                >
+                                  ← Precedenta
+                                </button>
+                                <span className="px-1.5 text-[11.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">
+                                  {productPage} / {totalProductPages}
+                                </span>
+                                <button
+                                  type="button"
+                                  disabled={productPage >= totalProductPages}
+                                  onMouseDown={e => {
+                                    e.preventDefault();
+                                    setProductPage(p => Math.min(totalProductPages, p + 1));
+                                  }}
+                                  className="px-2.5 h-7 rounded-full apple-btn-glass font-medium text-[11.5px] text-[#1d1d1f] dark:text-[#f5f5f7] disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                                >
+                                  Următoarea →
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )
                     )}
 
                     {catalogData?.items && catalogData.items.length > 0 && (
@@ -2466,7 +2966,12 @@ export default function EmitInvoice() {
               totalVAT={totalVAT}
               notes={mentiuni}
               onNotesChange={setMentiuni}
-              onRateChange={(rate) => setInvoiceBnrRate(rate)}
+              onRateChange={(rate, refCur) => {
+                setInvoiceBnrRate(rate);
+                if (refCur) {
+                  setBnrRefOverride({ rate, currency: refCur });
+                }
+              }}
             />
 
             <span className="hidden sm:inline-block w-px h-4 bg-black/[0.08] dark:bg-white/[0.10]" />
@@ -2690,6 +3195,20 @@ export default function EmitInvoice() {
               <>
                 <button
                   type="button"
+                  onClick={handlePreviewPdf}
+                  disabled={isPreviewLoading || saving}
+                  title="Previzualizează PDF-ul facturii fără a salva și fără a trimite nimic"
+                  className="flex items-center gap-1.5 px-5 h-10 rounded-full apple-btn-glass text-[#1d1d1f] dark:text-[#f5f5f7] text-[13.5px] font-semibold transition-colors disabled:opacity-60 whitespace-nowrap cursor-pointer"
+                >
+                  {isPreviewLoading ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Eye className="w-4 h-4 text-[#0071e3] dark:text-[#409cff]" />
+                  )}
+                  Previzualizare
+                </button>
+                <button
+                  type="button"
                   onClick={() => handleSave("draft")}
                   disabled={saving}
                   className="flex items-center gap-1.5 px-6 h-10 rounded-full apple-btn-glass text-[#1d1d1f] dark:text-[#f5f5f7] text-[13.5px] font-semibold transition-colors disabled:opacity-60 whitespace-nowrap cursor-pointer"
@@ -2719,6 +3238,55 @@ export default function EmitInvoice() {
           </div>
         </div>
       </div>
+
+      {/* Modal Previzualizare PDF (0 salvare în DB, 0 email, 0 SPV) */}
+      {previewPdfUrl && (
+        <div
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-2 sm:p-5 overscroll-contain"
+          onClick={closePreviewModal}
+        >
+          <div
+            className="w-full max-w-5xl h-[90vh] bg-white dark:bg-[#1c1c1e] border border-black/[0.08] dark:border-white/[0.10] rounded-2xl shadow-2xl flex flex-col overflow-hidden"
+            onClick={e => e.stopPropagation()}
+          >
+            <div className="px-4 py-3 border-b border-black/[0.06] dark:border-white/[0.08] flex items-center justify-between gap-3 flex-wrap bg-[#fafafa] dark:bg-[#242426]">
+              <div className="flex items-center gap-2.5 min-w-0 flex-wrap">
+                <span className="text-[14px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] truncate">
+                  Previzualizare Factură {fullInvoiceNumber || series}
+                </span>
+                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20">
+                  Nesalvată · Nu trimite email
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <a
+                  href={previewPdfUrl}
+                  download={`Previzualizare_${(fullInvoiceNumber || series || "Factura").replace(/[^A-Za-z0-9._-]/g, "_")}.pdf`}
+                  className="inline-flex items-center gap-1.5 px-3.5 h-8 rounded-full apple-btn-glass text-[#1d1d1f] dark:text-[#f5f5f7] text-[12.5px] font-semibold cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Descarcă PDF</span>
+                </a>
+                <button
+                  type="button"
+                  onClick={closePreviewModal}
+                  className="inline-flex items-center gap-1.5 px-3.5 h-8 rounded-full apple-btn-glass text-[#1d1d1f] dark:text-[#f5f5f7] text-[12.5px] font-semibold cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  <span>Continuă editarea</span>
+                </button>
+              </div>
+            </div>
+            <div className="flex-1 bg-[#e5e5ea] dark:bg-[#121214] p-2 sm:p-3 overflow-hidden">
+              <iframe
+                src={previewPdfUrl}
+                title="Previzualizare Factură PDF"
+                className="w-full h-full rounded-xl bg-white border border-black/[0.06]"
+              />
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -1,5 +1,19 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-07 10:55 — Produse recurente memorate per client + actualizare automată lună/an și curs BNR la zi + Previzualizare PDF nesalvată (`clientRecurringProducts.ts`, `EmitInvoice.tsx`, `routers.ts`, `pdfRoute.ts`)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  1. **Memorare și filtrare produse per client + actualizare automată a lunii/anului în denumire (`shared/clientRecurringProducts.ts`, `server/routers.ts` `emittedInvoice.clientProducts`, `client/src/pages/EmitInvoice.tsx`):**
+     - La alegerea unui client în `EmitInvoice.tsx`, lista din `Denumire produs sau serviciu` afișează inițial **doar produsele/serviciile facturate anterior acelui client** (deduplicate între luni), cu opțiunea `Vezi tot catalogul` la un click și butonul rapid `Preia liniile lunare (N)` pentru clienții cu mai multe linii recurente.
+     - Denumirile lunare (în română sau engleză, ex. `Noiembrie 2026`, `abonament Noiembrie`, `November 2026`) se actualizează automat la luna și anul din `Data emiterii` (ex. `Decembrie 2026` / `December 2026`), fără a atinge datele de contract `DD.MM.YYYY`.
+  2. **Recalculare automată a prețului la cursul BNR al zilei curente (fără preț vechi rămas din luna trecută):**
+     - Din facturile anterioare ale clientului emise în RON la curs BNR (ex. `5 EUR`, `10 EUR`, `40 EUR`, `100 EUR`, `200 EUR`, `300 EUR`), sistemul deduce baza valutară contractuală și recalculează automat `Preț (fără TVA)` la cursul BNR valabil la `Data emiterii` curente (afișând explicit `10,00 EUR × 5,3489 = 53,49 RON`), actualizând automat și mențiunea BNR pe factură. La schimbarea datei emiterii sau a cursului BNR, liniile indexate în valută se recalculează live.
+  3. **Buton «Previzualizare» PDF 100% fără salvare și fără trimitere (`POST /api/pdf/emitted-preview` în `server/pdfRoute.ts`, `server/fileAuth.ts`, `EmitInvoice.tsx`):**
+     - Adăugat butonul `Previzualizare` lângă `Salvează Ciornă` și `Emite Factura`, care generează în memorie PDF-ul identic cu factura finală și îl afișează în fereastră modală (0 scrieri în baza de date, 0 consum de număr, 0 email trimis, 0 SPV).
+- **Fișiere:** `shared/clientRecurringProducts.ts`, `server/{routers.ts,pdfRoute.ts,fileAuth.ts,externalAndStatements.test.ts}`, `client/src/pages/EmitInvoice.tsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npx vitest run` (`11/11` passed), `npm run build` (`0` erori) și verificare live Playwright pe `/facturi-emise-nou/new` + `POST /api/pdf/emitted-preview` (`200 OK`, `%PDF-`, `0` modificări în DB), fără `git push`.
+
 ### 2026-12-07 10:42 — Blocare completă trimitere email la salvarea ca Ciornă (`draft`) + dezactivare auto-bifare silențioasă `Trimite pe Email` (`EmitInvoice.tsx`, `routers.ts`, `emailService.ts`, `EmittedInvoiceDetail.tsx`)
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

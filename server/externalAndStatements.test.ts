@@ -18,6 +18,13 @@ import {
   canSendEmittedInvoiceEmail,
   sendInvoiceEmail,
 } from "./emailService";
+import {
+  adaptRecurringDescriptionMonth,
+  canonicalizeRecurringProductKey,
+  extractHistoricalBnrRateFromNotes,
+  inferCleanForeignBasePrice,
+  computeDynamicClientProductPrice,
+} from "../shared/clientRecurringProducts";
 import iconv from "iconv-lite";
 
 describe("External Non-SPV Invoice & Bank Statement Parsers", () => {
@@ -211,5 +218,61 @@ describe("External Non-SPV Invoice & Bank Statement Parsers", () => {
     });
     expect(draftSendAttempt.success).toBe(false);
     expect(draftSendAttempt.error).toContain("Ciornă");
+  });
+
+  it("adapts recurring client product months without altering contract dates and recalculates EUR-indexed RON prices at today BNR rate", () => {
+    // 1. Romanian month + year + contract date preserved untouched
+    const hangan = adaptRecurringDescriptionMonth(
+      "Servicii ecrane digitale - Noiembrie 2026 - Contract Nr. 10 din data de 10.10.2026",
+      "2026-12-07"
+    );
+    expect(hangan.hadMonthPattern).toBe(true);
+    expect(hangan.updatedDescription).toBe(
+      "Servicii ecrane digitale - Decembrie 2026 - Contract Nr. 10 din data de 10.10.2026"
+    );
+
+    // 2. Standalone Romanian month without year gets target month + year
+    const wood = adaptRecurringDescriptionMonth(
+      "Servicii digitale platforma Rowood si www.facturaspv.ro - abonament Noiembrie",
+      "2026-12-07"
+    );
+    expect(wood.updatedDescription).toBe(
+      "Servicii digitale platforma Rowood si www.facturaspv.ro - abonament Decembrie 2026"
+    );
+
+    // 3. English month (including "Octomber" typo) updates to English month + year
+    const davide = adaptRecurringDescriptionMonth(
+      "ERP Software Subscription – Octomber 2026",
+      "2026-12-07"
+    );
+    expect(davide.updatedDescription).toBe("ERP Software Subscription – December 2026");
+
+    // 4. Canonical deduplication across months
+    expect(canonicalizeRecurringProductKey("Servicii ecrane digitale - Octombrie")).toBe(
+      canonicalizeRecurringProductKey("Servicii ecrane digitale - Decembrie 2026")
+    );
+
+    // 5. Exact EUR base inference + live recalculation at new BNR rate
+    const parsedBnr = extractHistoricalBnrRateFromNotes(
+      "Factură emisă la cursul BNR la data de 05.11.2026: 1 EUR = 5.3398 RON."
+    );
+    expect(parsedBnr).toEqual({ foreignCurrency: "EUR", rate: 5.3398 });
+    expect(inferCleanForeignBasePrice(53.40, 5.3398)).toBe(10);
+    expect(inferCleanForeignBasePrice(26.70, 5.3398)).toBe(5);
+    expect(inferCleanForeignBasePrice(213.59, 5.3398)).toBe(40);
+    expect(inferCleanForeignBasePrice(1067.96, 5.3398)).toBe(200);
+
+    const recalculated = computeDynamicClientProductPrice({
+      candidate: {
+        lastUnitPrice: 53.40,
+        lastInvoiceCurrency: "RON",
+        baseForeignCurrency: "EUR",
+        baseForeignPrice: 10,
+      },
+      targetCurrency: "RON",
+      ratesToRon: { EUR: 5.3489 },
+    });
+    expect(recalculated.recalculatedFromForeign).toBe(true);
+    expect(recalculated.unitPrice).toBe(53.49);
   });
 });

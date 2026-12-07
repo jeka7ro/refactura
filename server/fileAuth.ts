@@ -277,8 +277,11 @@ export async function requirePdfAccess(
     const hasExplicitTenantQuery =
       Number.isFinite(requestedTenantId) && requestedTenantId > 0;
 
-    // Previzualizare NIR nesalvat: doar autentificare (documentul nu există încă în DB)
-    if (req.method === "POST" && req.path === "/nir-preview") {
+    // Previzualizare NIR / Factură nesalvată: doar autentificare (documentul nu există încă în DB)
+    if (
+      req.method === "POST" &&
+      (req.path === "/nir-preview" || req.path === "/emitted-preview")
+    ) {
       const auth = await authenticateFileRequest(req);
       if (!auth) {
         res.status(401).json({ error: "Neautentificat. Autentifică-te din nou." });

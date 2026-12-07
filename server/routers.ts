@@ -4061,6 +4061,174 @@ export const appRouter = router({
         return `${cleanSeries}-${String(nextNum).padStart(4, "0")}`;
       }),
 
+    clientProducts: protectedProcedure
+      .input(
+        z.object({
+          clientId: z.number().optional(),
+          clientCUI: z.string().optional(),
+          clientName: z.string().optional(),
+        })
+      )
+      .query(async ({ input, ctx }) => {
+        const tenantId = tenantOf(ctx);
+        const db = await getDb();
+        if (!db) return { products: [], latestInvoice: null };
+        const { emittedInvoices, emittedInvoiceLines } = await import("../drizzle/schema");
+        const {
+          canonicalizeRecurringProductKey,
+          extractHistoricalBnrRateFromNotes,
+          inferCleanForeignBasePrice,
+        } = await import("../shared/clientRecurringProducts");
+        const { eq, desc, inArray } = await import("drizzle-orm");
+
+        const normCui = String(input.clientCUI || "")
+          .trim()
+          .toUpperCase()
+          .replace(/^RO/i, "")
+          .replace(/[^A-Z0-9]/g, "");
+        const normName = String(input.clientName || "")
+          .trim()
+          .toLowerCase()
+          .replace(/^s\.?c\.?\s+/i, "")
+          .replace(/\s+s\.?r\.?l\.?$/i, "")
+          .trim();
+
+        if (!input.clientId && !normCui && !normName) {
+          return { products: [], latestInvoice: null };
+        }
+
+        const allTenantInvoices = await db
+          .select()
+          .from(emittedInvoices)
+          .where(eq(emittedInvoices.tenantId, tenantId))
+          .orderBy(desc(emittedInvoices.issueDate), desc(emittedInvoices.id));
+
+        const matchingInvoices = allTenantInvoices.filter((inv: any) => {
+          if (inv.status === "cancelled") return false;
+          if (parseFloat(String(inv.total || "0")) < 0) return false;
+          if (input.clientId && inv.clientId && Number(inv.clientId) === Number(input.clientId)) {
+            return true;
+          }
+          const invCui = String(inv.clientCUI || "")
+            .trim()
+            .toUpperCase()
+            .replace(/^RO/i, "")
+            .replace(/[^A-Z0-9]/g, "");
+          if (normCui && invCui && invCui === normCui) {
+            return true;
+          }
+          const invName = String(inv.clientName || "")
+            .trim()
+            .toLowerCase()
+            .replace(/^s\.?c\.?\s+/i, "")
+            .replace(/\s+s\.?r\.?l\.?$/i, "")
+            .trim();
+          if (normName && invName && invName === normName) {
+            return true;
+          }
+          return false;
+        });
+
+        if (matchingInvoices.length === 0) {
+          return { products: [], latestInvoice: null };
+        }
+
+        const invIds = matchingInvoices.slice(0, 60).map((i: any) => i.id);
+        const allLines = await db
+          .select()
+          .from(emittedInvoiceLines)
+          .where(inArray(emittedInvoiceLines.emittedInvoiceId, invIds));
+
+        const linesByInvoiceId = new Map<number, any[]>();
+        for (const l of allLines) {
+          const arr = linesByInvoiceId.get(l.emittedInvoiceId) || [];
+          arr.push(l);
+          linesByInvoiceId.set(l.emittedInvoiceId, arr);
+        }
+        for (const arr of Array.from(linesByInvoiceId.values())) {
+          arr.sort((a, b) => (a.lineOrder ?? 0) - (b.lineOrder ?? 0));
+        }
+
+        const seenKeys = new Set<string>();
+        const products: any[] = [];
+        let latestInvoice: any = null;
+
+        for (const inv of matchingInvoices) {
+          const invLines = linesByInvoiceId.get(inv.id) || [];
+          if (invLines.length === 0) continue;
+
+          const bnrInfo = extractHistoricalBnrRateFromNotes(inv.notes);
+          const invCur = String(inv.currency || "RON").toUpperCase();
+
+          const mappedInvLines: any[] = [];
+          for (const line of invLines) {
+            const descText = String(line.description || "").trim();
+            if (!descText) continue;
+            const qty = parseFloat(String(line.quantity || "1")) || 1;
+            if (qty <= 0) continue;
+            const unitPrice = parseFloat(String(line.unitPrice || "0")) || 0;
+            const vatRate =
+              line.vatRate !== undefined && line.vatRate !== null && String(line.vatRate).trim() !== ""
+                ? parseFloat(String(line.vatRate))
+                : 21;
+
+            let baseForeignCurrency: "EUR" | "USD" | "GBP" | null = null;
+            let baseForeignPrice: number | null = null;
+            let historicalRate: number | null = null;
+
+            if (invCur === "RON" && bnrInfo && unitPrice > 0) {
+              const inferred = inferCleanForeignBasePrice(unitPrice, bnrInfo.rate);
+              if (inferred && inferred > 0) {
+                baseForeignCurrency = bnrInfo.foreignCurrency;
+                baseForeignPrice = inferred;
+                historicalRate = bnrInfo.rate;
+              }
+            } else if ((invCur === "EUR" || invCur === "USD" || invCur === "GBP") && unitPrice > 0) {
+              baseForeignCurrency = invCur as "EUR" | "USD" | "GBP";
+              baseForeignPrice = unitPrice;
+              historicalRate = bnrInfo?.rate ?? null;
+            }
+
+            const key = canonicalizeRecurringProductKey(descText);
+            const candidate = {
+              key,
+              rawDescription: descText,
+              unit: line.unit || "buc",
+              defaultQuantity: qty,
+              vatRate,
+              devizCode: line.devizCode || null,
+              devizType: line.devizType || null,
+              lastUnitPrice: unitPrice,
+              lastInvoiceCurrency: invCur,
+              lastIssueDate: inv.issueDate || "",
+              lastInvoiceNumber: inv.number || "",
+              baseForeignCurrency,
+              baseForeignPrice,
+              historicalRate,
+            };
+
+            mappedInvLines.push(candidate);
+
+            if (key && !seenKeys.has(key)) {
+              seenKeys.add(key);
+              products.push(candidate);
+            }
+          }
+
+          if (!latestInvoice && mappedInvLines.length > 0) {
+            latestInvoice = {
+              invoiceNumber: inv.number || "",
+              issueDate: inv.issueDate || "",
+              currency: invCur,
+              bnrForeignCurrency: bnrInfo?.foreignCurrency || null,
+              lines: mappedInvLines,
+            };
+          }
+        }
+
+        return { products, latestInvoice };
+      }),
+
     create: protectedProcedure
       .input(
         z.object({
