@@ -13,6 +13,11 @@ import {
   readStoredFileBuffer,
   deleteStoredFile,
 } from "./fileStore";
+import {
+  isPureDraftInvoice,
+  canSendEmittedInvoiceEmail,
+  sendInvoiceEmail,
+} from "./emailService";
 import iconv from "iconv-lite";
 
 describe("External Non-SPV Invoice & Bank Statement Parsers", () => {
@@ -173,5 +178,38 @@ describe("External Non-SPV Invoice & Bank Statement Parsers", () => {
     } finally {
       await deleteStoredFile({ tenantId: 999999, fileUrl: testUrl });
     }
+  });
+
+  it("strictly blocks sending emails for draft invoices across all email guards", async () => {
+    expect(isPureDraftInvoice({ status: "draft", spvIndex: null, spvStatus: "nesincronizat" })).toBe(true);
+    expect(isPureDraftInvoice({ status: "draft", spvIndex: "5512345", spvStatus: "validat" })).toBe(false);
+    expect(isPureDraftInvoice({ status: "sent", spvIndex: null, spvStatus: "nesincronizat" })).toBe(false);
+
+    expect(
+      canSendEmittedInvoiceEmail({
+        status: "draft",
+        clientEmail: "client@exemplu.ro",
+        sendEmailToClient: true,
+      }).allowed
+    ).toBe(false);
+
+    expect(
+      canSendEmittedInvoiceEmail({
+        status: "sent",
+        clientEmail: "client@exemplu.ro",
+        sendEmailToClient: true,
+      }).allowed
+    ).toBe(true);
+
+    const draftSendAttempt = await sendInvoiceEmail({
+      invoiceStatus: "draft",
+      toEmail: "client@exemplu.ro",
+      invoiceNumber: "FACT-DRAFT-1",
+      total: 100,
+      pdfBuffer: Buffer.from("%PDF-1.4\n%%EOF", "latin1"),
+      filename: "FACT-DRAFT-1.pdf",
+    });
+    expect(draftSendAttempt.success).toBe(false);
+    expect(draftSendAttempt.error).toContain("Ciornă");
   });
 });

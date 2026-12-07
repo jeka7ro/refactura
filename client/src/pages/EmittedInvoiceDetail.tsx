@@ -232,6 +232,16 @@ export default function EmittedInvoiceDetail() {
       invoice.spvStatus === "eroare");
 
   const openSendEmailModal = (prefillRecipient?: string) => {
+    if (
+      status === "draft" &&
+      !isSpvValidated &&
+      invoice.spvStatus !== "in_procesare"
+    ) {
+      toast.error(
+        "Această factură este salvată doar ca Ciornă. Apăsați «Editează Factura» → «Emite Factura» înainte de a o trimite pe email clientului."
+      );
+      return;
+    }
     setEmailRecipient(prefillRecipient ?? (invoice.clientEmail || ""));
     const match = (invoice.notes || "").match(
       /(?:delegat|reprezentant|persoan[aă] de contact)\s*:\s*([^\n\r(]+)/i

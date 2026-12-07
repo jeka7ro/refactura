@@ -4512,13 +4512,15 @@ export const appRouter = router({
 
         let emailSent = false;
         let emailError: string | undefined;
+        const isDraftCreate = !invoiceData.status || invoiceData.status === "draft";
 
-        if (sendEmailToClient && invoiceData.clientEmail) {
+        if (!isDraftCreate && sendEmailToClient && invoiceData.clientEmail) {
           try {
             const { generateEmittedInvoicePdfBuffer, sendInvoiceEmail, extractRepresentativeName } = await import("./emailService");
             const { buffer, filename, tenant, tenantLogoBase64, tenantBrevoApiKey, isForeign } = await generateEmittedInvoicePdfBuffer(invoiceId, tenantOf(ctx));
             const repName = representativeName?.trim() || extractRepresentativeName(invoiceData.notes);
             const emailRes = await sendInvoiceEmail({
+              invoiceStatus: invoiceData.status,
               apiKey: tenantBrevoApiKey,
               toEmail: invoiceData.clientEmail,
               toName: invoiceData.clientName,
@@ -4625,6 +4627,8 @@ export const appRouter = router({
             )
             .optional(),
           devizNotes: z.string().optional(),
+          sendEmailToClient: z.boolean().default(false).optional(),
+          representativeName: z.string().optional(),
         })
       )
       .mutation(async ({ input, ctx }) => {
@@ -4655,7 +4659,7 @@ export const appRouter = router({
           );
         }
 
-        const { id, lines, createDeviz, ...data } = input;
+        const { id, lines, createDeviz, sendEmailToClient, representativeName, ...data } = input;
         const updateData: any = {};
         if (data.subtotal !== undefined)
           updateData.subtotal = String(data.subtotal);
@@ -5013,7 +5017,87 @@ export const appRouter = router({
             }
           }
         }
-        return { success: true };
+
+        let emailSent = false;
+        let emailError: string | undefined;
+        const targetEmailOnEmit = (data.clientEmail ?? existing.clientEmail ?? "").trim();
+
+        // Trimite email DOAR la emiterea efectivă a unei ciorne (tranziție draft -> sent), niciodată la salvarea ca ciornă
+        if (
+          existing.status === "draft" &&
+          data.status &&
+          data.status !== "draft" &&
+          sendEmailToClient &&
+          targetEmailOnEmit &&
+          targetEmailOnEmit.includes("@")
+        ) {
+          try {
+            const {
+              generateEmittedInvoicePdfBuffer,
+              sendInvoiceEmail,
+              extractRepresentativeName,
+            } = await import("./emailService");
+            const {
+              buffer,
+              filename,
+              invoice: updatedInv,
+              tenant,
+              tenantLogoBase64,
+              tenantBrevoApiKey,
+              isForeign,
+            } = await generateEmittedInvoicePdfBuffer(id, tenantOf(ctx));
+            const repName =
+              representativeName?.trim() ||
+              extractRepresentativeName(updatedInv.notes);
+            const emailRes = await sendInvoiceEmail({
+              invoiceStatus: data.status,
+              apiKey: tenantBrevoApiKey,
+              toEmail: targetEmailOnEmit,
+              toName: updatedInv.clientName,
+              representativeName: repName,
+              invoiceNumber: updatedInv.number,
+              invoiceDate: updatedInv.issueDate,
+              dueDate: updatedInv.dueDate || undefined,
+              total: parseFloat(updatedInv.total || "0"),
+              currency: updatedInv.currency || "RON",
+              pdfBuffer: buffer,
+              filename,
+              companyName: tenant?.name,
+              companyEmail: tenant?.email,
+              companyIBAN: updatedInv.companyIBAN || undefined,
+              companyBank: updatedInv.companyBank || undefined,
+              tenantLogoBase64,
+              isForeign,
+              clientCountry: updatedInv.clientCountry,
+            });
+            emailSent = emailRes.success;
+            emailError = emailRes.error;
+
+            try {
+              const { emailLogs } = await import("../drizzle/schema");
+              await db.insert(emailLogs).values({
+                tenantId: tenantOf(ctx),
+                invoiceId: id,
+                invoiceNumber: updatedInv.number,
+                recipientEmail: targetEmailOnEmit,
+                recipientName: updatedInv.clientName,
+                subject: `Factura fiscală ${updatedInv.number} - ${tenant?.name || "Companie"}`,
+                status: emailRes.success ? "trimis" : "eroare",
+                messageId: emailRes.messageId || null,
+                error: emailRes.error || null,
+                htmlContent: emailRes.htmlContent || null,
+                sentAt: new Date(),
+              });
+            } catch (logErr) {
+              console.error("Failed to insert emailLog on draft emission:", logErr);
+            }
+          } catch (e: any) {
+            console.error("Failed to send email on draft emission:", e);
+            emailError = e.message;
+          }
+        }
+
+        return { success: true, emailSent, emailError };
       }),
 
     delete: protectedProcedure
@@ -5435,11 +5519,17 @@ export const appRouter = router({
       )
       .mutation(async ({ input, ctx }) => {
         if (!ctx.user?.tenantId) throw new Error("No tenant");
-        const { generateEmittedInvoicePdfBuffer, sendInvoiceEmail, extractRepresentativeName } = await import("./emailService");
+        const { generateEmittedInvoicePdfBuffer, sendInvoiceEmail, extractRepresentativeName, isPureDraftInvoice } = await import("./emailService");
         const { buffer, filename, invoice, tenant, tenantLogoBase64, representativeName: repFromInv, tenantBrevoApiKey, isForeign } = await generateEmittedInvoicePdfBuffer(input.invoiceId, tenantOf(ctx));
 
         if (invoice.tenantId !== (tenantOf(ctx))) {
           throw new Error("Nu aveți acces la această factură");
+        }
+
+        if (isPureDraftInvoice(invoice)) {
+          throw new Error(
+            "Această factură este salvată doar ca Ciornă și nu poate fi trimisă pe email clientului. Deschideți ciorna și apăsați «Emite Factura» înainte de trimitere."
+          );
         }
 
         const targetEmail = (input.recipientEmail || invoice.clientEmail || "").trim();
@@ -5770,8 +5860,14 @@ export const appRouter = router({
           throw new Error("Adresă de email invalidă");
         }
 
-        const { generateEmittedInvoicePdfBuffer, sendInvoiceEmail, extractRepresentativeName } = await import("./emailService");
+        const { generateEmittedInvoicePdfBuffer, sendInvoiceEmail, extractRepresentativeName, isPureDraftInvoice } = await import("./emailService");
         const { buffer, filename, invoice, tenant, tenantLogoBase64, representativeName: repFromInv, tenantBrevoApiKey, isForeign, clientCountry } = await generateEmittedInvoicePdfBuffer(log.invoiceId, tenantOf(ctx));
+
+        if (isPureDraftInvoice(invoice)) {
+          throw new Error(
+            "Factura asociată este în stadiul de Ciornă și nu poate fi trimisă pe email clientului înainte de emitere."
+          );
+        }
 
         const rawNum = (invoice.number || `FACT-${invoice.id}`).trim();
         const rawSer = (invoice.series || "").trim();

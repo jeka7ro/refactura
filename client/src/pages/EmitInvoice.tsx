@@ -317,27 +317,32 @@ export default function EmitInvoice() {
 
   const createMutation = trpc.emittedInvoice.create.useMutation({
     onSuccess: async (data, variables) => {
-      // Consume stock for items added from NIR
-      const stockLines = variables.lines
-        .filter((l: any) => l.nirLineId)
-        .map((l: any) => ({ nirLineId: l.nirLineId, qty: l.quantity }));
-      
-      if (stockLines.length > 0) {
-        try {
-          await consumeLineMutation.mutateAsync({ lines: stockLines });
-        } catch (e) {
-          console.error("Failed to consume stock", e);
-          toast.warning("Factura a fost emisă, dar actualizarea stocului NIR a întâmpinat o eroare.");
+      const isDraftSave = !variables.status || variables.status === "draft";
+      if (!isDraftSave) {
+        // Consume stock for items added from NIR only when actually emitting
+        const stockLines = variables.lines
+          .filter((l: any) => l.nirLineId)
+          .map((l: any) => ({ nirLineId: l.nirLineId, qty: l.quantity }));
+
+        if (stockLines.length > 0) {
+          try {
+            await consumeLineMutation.mutateAsync({ lines: stockLines });
+          } catch (e) {
+            console.error("Failed to consume stock", e);
+            toast.warning("Factura a fost emisă, dar actualizarea stocului NIR a întâmpinat o eroare.");
+          }
         }
       }
 
       utils.emittedInvoice.list.invalidate();
-      if ((data as any)?.emailSent) {
-        toast.success(`Factura a fost creată și trimisă cu succes pe email la ${clientEmail.trim()}!`);
+      if (isDraftSave) {
+        toast.success("Ciorna a fost salvată! Nu s-a trimis niciun email către client.");
+      } else if ((data as any)?.emailSent) {
+        toast.success(`Factura a fost emisă și trimisă cu succes pe email la ${clientEmail.trim()}!`);
       } else if ((data as any)?.emailError) {
-        toast.warning(`Factura a fost creată, dar trimiterea pe email a eșuat: ${(data as any).emailError}`);
+        toast.warning(`Factura a fost emisă, dar trimiterea pe email a eșuat: ${(data as any).emailError}`);
       } else {
-        toast.success("Factura a fost creată cu succes!");
+        toast.success("Factura a fost emisă cu succes!");
       }
       navigate("/facturi-emise-nou");
     },
@@ -496,9 +501,6 @@ export default function EmitInvoice() {
           (match.cui?.trim().match(/^([A-Za-z]{2})/)?.[1]?.toUpperCase() || "RO");
         setClientCountry(invCountry);
         setClientEmail(match.email || "");
-        if (match.email && match.email.includes("@")) {
-          setSendEmailToClient(true);
-        }
         setClientPhone(match.phone || "");
         if (match.currency && (match.currency === "RON" || match.currency === "EUR" || match.currency === "USD")) {
           setCurrency(match.currency as Currency);
@@ -735,9 +737,6 @@ export default function EmitInvoice() {
       c.country && c.country !== "RO" ? c.country : (cuiCountry || c.country || "RO");
     setClientCountry(resolvedCountry);
     setClientEmail(c.email || "");
-    if (c.email && c.email.includes("@")) {
-      setSendEmailToClient(true);
-    }
     setClientPhone(c.phone || "");
     if (c.address || c.city || code || (resolvedCountry && resolvedCountry !== "RO")) {
       setShowAdvancedClientInfo(true);
@@ -1212,7 +1211,9 @@ export default function EmitInvoice() {
       toast.error("Toate liniile trebuie să aibă descriere");
       return;
     }
-    if (sendEmailToClient && (!clientEmail || !clientEmail.trim() || !clientEmail.includes("@"))) {
+    const isDraftSave = status === "draft";
+    const shouldSendEmailNow = !isDraftSave && sendEmailToClient;
+    if (shouldSendEmailNow && (!clientEmail || !clientEmail.trim() || !clientEmail.includes("@"))) {
       toast.error("Vă rugăm să introduceți o adresă de email validă pentru client pentru a putea trimite factura pe email.");
       setShowAdvancedClientInfo(true);
       return;
@@ -1272,7 +1273,7 @@ export default function EmitInvoice() {
         createDeviz,
         customDevizLines: qrDevizNominal.length > 0 ? qrDevizNominal : undefined,
         devizNotes: qrDevizNominal.length > 0 ? "Anexă deviz nominal Smart QR Pontaj" : undefined,
-        sendEmailToClient,
+        sendEmailToClient: shouldSendEmailNow,
         representativeName: delegat.trim() || undefined,
         lines: lines.map((l, i) => ({
           description: l.description,
@@ -1288,7 +1289,7 @@ export default function EmitInvoice() {
       };
 
       if (editId) {
-        await updateMutation.mutateAsync({ id: parseInt(editId), ...payload });
+        const updateRes: any = await updateMutation.mutateAsync({ id: parseInt(editId), ...payload });
         // Sincronizăm devizul linked dacă există
         if (linkedDevizForEdit?.deviz?.id) {
           const devizLines = lines.map(l => ({
@@ -1310,7 +1311,19 @@ export default function EmitInvoice() {
           });
         }
         await utils.emittedInvoice.list.invalidate();
-        toast.success("Factura a fost actualizată!");
+        if (isDraftSave) {
+          toast.success("Ciorna a fost actualizată! Nu s-a trimis niciun email către client.");
+        } else if (updateRes?.emailSent) {
+          toast.success(`Factura a fost emisă și trimisă cu succes pe email la ${clientEmail.trim()}!`);
+        } else if (updateRes?.emailError) {
+          toast.warning(`Factura a fost emisă, dar trimiterea pe email a eșuat: ${updateRes.emailError}`);
+        } else {
+          toast.success(
+            originalInvoice?.status === "draft"
+              ? "Factura a fost emisă cu succes!"
+              : "Factura a fost actualizată!"
+          );
+        }
         navigate("/facturi-emise-nou");
       } else {
         await createMutation.mutateAsync(payload);
@@ -2510,6 +2523,11 @@ export default function EmitInvoice() {
                 <span className="text-[12.5px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] whitespace-nowrap">
                   Trimite pe Email
                 </span>
+                {sendEmailToClient && (
+                  <span className="text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d] whitespace-nowrap">
+                    (doar la Emitere)
+                  </span>
+                )}
                 <Switch
                   checked={sendEmailToClient}
                   onCheckedChange={checked => {

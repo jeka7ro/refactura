@@ -18,6 +18,7 @@ export default function SpvDeadlineBanner({ invoices, onFilterUrgent }: SpvDeadl
       // cele anulate, arhivate sau externe
       if (
         inv.status === "cancelled" ||
+        inv.status === "draft" ||
         inv._source === "archive" ||
         isSpvTransmitted(inv.spvStatus, inv.spvIndex, inv.spvSentAt)
       ) {

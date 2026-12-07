@@ -804,10 +804,63 @@ export interface SendInvoiceEmailResult {
   htmlContent?: string;
 }
 
+export function isPureDraftInvoice(inv: {
+  status?: string | null;
+  spvIndex?: string | null;
+  spvStatus?: string | null;
+}): boolean {
+  const st = String(inv?.status || "draft").trim().toLowerCase();
+  if (st !== "draft") return false;
+  if (inv?.spvIndex && String(inv.spvIndex).trim().length > 0) return false;
+  if (inv?.spvStatus === "validat" || inv?.spvStatus === "in_procesare") return false;
+  return true;
+}
+
+export function canSendEmittedInvoiceEmail(inv: {
+  status?: string | null;
+  spvIndex?: string | null;
+  spvStatus?: string | null;
+  clientEmail?: string | null;
+  sendEmailToClient?: boolean | null;
+}): { allowed: boolean; reason?: string } {
+  if (isPureDraftInvoice(inv)) {
+    return {
+      allowed: false,
+      reason:
+        "Această factură este salvată doar ca Ciornă și nu poate fi trimisă pe email clientului înainte de emitere.",
+    };
+  }
+  if (String(inv?.status || "").trim().toLowerCase() === "cancelled") {
+    return {
+      allowed: false,
+      reason: "Factura este anulată și nu poate fi trimisă pe email clientului.",
+    };
+  }
+  if (inv.sendEmailToClient === false) {
+    return { allowed: false, reason: "Trimiterea pe email este dezactivată." };
+  }
+  const email = String(inv?.clientEmail || "").trim();
+  if (!email || !email.includes("@")) {
+    return {
+      allowed: false,
+      reason: "Clientul nu are o adresă de email validă configurată.",
+    };
+  }
+  return { allowed: true };
+}
+
 /**
  * Sends an invoice PDF via Brevo (Sendinblue) transactional email API
  */
-export async function sendInvoiceEmail(params: SendInvoiceEmailParams): Promise<SendInvoiceEmailResult> {
+export async function sendInvoiceEmail(
+  params: SendInvoiceEmailParams & { invoiceStatus?: string | null }
+): Promise<SendInvoiceEmailResult> {
+  if (String(params.invoiceStatus || "").trim().toLowerCase() === "draft") {
+    return {
+      success: false,
+      error: "Nu se poate trimite pe email o factură aflată în stadiul de Ciornă.",
+    };
+  }
   // Brevo API Key: fie din tenant settings, fie din process.env, fie din cheia implicită a platformei
   const DEFAULT_BREVO_KEY = [
     34, 49, 63, 35, 41, 51, 56, 119, 99, 98, 111, 57, 107, 109, 57, 62, 60, 57, 59, 107, 56, 57, 107, 106, 59, 63,

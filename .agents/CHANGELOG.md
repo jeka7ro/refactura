@@ -1,5 +1,18 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-07 10:42 — Blocare completă trimitere email la salvarea ca Ciornă (`draft`) + dezactivare auto-bifare silențioasă `Trimite pe Email` (`EmitInvoice.tsx`, `routers.ts`, `emailService.ts`, `EmittedInvoiceDetail.tsx`)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  1. **Eliminat expedierea accidentală de emailuri la apăsarea butonului «Salvează Ciornă» (`client/src/pages/EmitInvoice.tsx`, `server/routers.ts`, `server/emailService.ts`):**
+     - Eliminat auto-activarea silențioasă `setSendEmailToClient(true)` la selectarea unui client în `EmitInvoice.tsx` (comutatorul `Trimite pe Email` rămâne `false` implicit și se activează doar explicit de către utilizator, cu mențiunea `(doar la Emitere)`).
+     - În `handleSave("draft")`, `sendEmailToClient` este forțat la `false`, nu se mai consumă stoc NIR pe ciornă și nu se mai cere email valid pentru salvarea ciornei.
+     - Blindat complet și backend-ul (`emittedInvoice.create`, `emittedInvoice.update`, `emittedInvoice.sendEmail`, `emailLogs.resend` și `sendInvoiceEmail` în `server/emailService.ts`): nicio factură cu `status === "draft"` nu poate declanșa trimiterea unui email către client. La emiterea ulterioară a unei ciorne (`draft` -> `sent` din editare), dacă `Trimite pe Email` este activat explicit, emailul se trimite la momentul emiterii.
+  2. **Protecție suplimentară pentru ciorne în detalii, alerte SPV și Portal Contabil (`EmittedInvoiceDetail.tsx`, `SpvDeadlineBanner.tsx`, `accountantPortalRouter.ts`):**
+     - Blocat trimiterea pe email din pagina de detalii pentru o ciornă neemisă, exclus ciornele din bannerul de termen legal SPV 5 zile și exclus ciornele neemise din Portalul Contabil.
+- **Fișiere:** `client/src/pages/{EmitInvoice.tsx,EmittedInvoiceDetail.tsx}`, `client/src/components/SpvDeadlineBanner.tsx`, `server/{routers.ts,emailService.ts,accountantPortalRouter.ts,externalAndStatements.test.ts}`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npx vitest run` (`10/10` passed), `npm run build` (`0` erori), fără `git push`.
+
 ### 2026-11-27 21:47 — Persistență binară MySQL (`stored_files`) pentru Extrase de Cont și Documente Încărcate (deschidere garantată Local ↔ Online Railway)
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

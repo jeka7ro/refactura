@@ -607,6 +607,14 @@ export const accountantPortalRouter = router({
 
       for (const inv of emittedRows) {
         if (inv.status === "cancelled") continue;
+        if (
+          inv.status === "draft" &&
+          !inv.spvIndex &&
+          inv.spvStatus !== "validat" &&
+          inv.spvStatus !== "in_procesare"
+        ) {
+          continue;
+        }
         const num = formatEmittedDisplayNumber(inv.series, inv.number, inv.id);
         const spvIdx = String(inv.spvIndex || "").trim();
         const partnerKey = normPartnerDedupKey(inv.clientCUI, inv.clientName);
@@ -644,6 +652,14 @@ export const accountantPortalRouter = router({
 
       for (const inv of reInvoiceRows) {
         if (inv.status === "cancelled") continue;
+        if (
+          inv.status === "draft" &&
+          !inv.spvIndex &&
+          inv.spvStatus !== "validat" &&
+          inv.spvStatus !== "in_procesare"
+        ) {
+          continue;
+        }
         const num = String(inv.number || "").trim() || `REF-${inv.id}`;
         const spvIdx = String(inv.spvIndex || "").trim();
         const partnerKey = normPartnerDedupKey(inv.clientCUI, inv.clientName);
