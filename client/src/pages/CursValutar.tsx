@@ -59,8 +59,7 @@ const VAT_RATES = [
 export default function CursValutar() {
   const { data: bnrData, isFetching, refetch } =
     trpc.system.getBnrRates.useQuery(undefined, {
-      staleTime: 5 * 60 * 1000,
-      refetchInterval: 15 * 60 * 1000,
+      staleTime: 60 * 60 * 1000,
     });
 
   // Rates fallback map

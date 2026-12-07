@@ -61,7 +61,6 @@ import {
 } from "recharts";
 import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/_core/hooks/useAuth";
-import { LiveAutoSyncControl } from "@/components/LiveAutoSyncControl";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -869,12 +868,6 @@ export default function Dashboard() {
               </button>
             ))}
           </div>
-
-          <LiveAutoSyncControl
-            onRefresh={handleRefresh}
-            isRefreshing={isRefreshing}
-            storageKey="dashboard_auto_sync"
-          />
 
           {/* Refresh Button */}
           <button

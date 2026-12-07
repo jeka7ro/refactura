@@ -1,5 +1,20 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-07 13:06 — Eliminare timer auto-refresh la 5 minute (`Auto 5m`), oprire polling în fundal și eliminare transfer `LONGTEXT` (`rawXml`, `htmlContent`) + sourcemaps `12.7 MB`
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  1. **Eliminat complet cronometrul `Auto (5m)` și polling-ul automat la 5 minute (`client/src/components/LiveAutoSyncControl.tsx`, `Dashboard.tsx`, `SpvHub.tsx`, `AllInvoices.tsx`, `NIRList.tsx`):**
+     - Eliminat `setInterval` și numărătoarea inversă `Auto (5m)` din `LiveAutoSyncControl.tsx`, păstrând doar un buton manual curat `Actualizează` pe paginile `Facturi` și `NIR` (0 cereri automate în fundal) și eliminând dublura de pe `Dashboard` și `SPV Hub` (unde existau deja butoanele dedicate `Actualizează` și `Sync SPV`).
+  2. **Oprit re-descărcarea automată la schimbarea tabului/ferestrei și polling-ul BNR la 15 minute (`client/src/main.tsx`, `BnrExchangeRateHeader.tsx`, `InvoiceCurrencyCalculator.tsx`, `CursValutar.tsx`):**
+     - Configurat `QueryClient` cu `refetchOnWindowFocus: false` și `staleTime: 60_000`, plus eliminat `refetchInterval: 15 * 60 * 1000` pe cursul BNR (`staleTime: 60 * 60 * 1000`, BNR publicând cursul o singură dată pe zi).
+  3. **Eliminat transferul coloanelor `LONGTEXT` (`rawXml` = `28.64 MB` în DB, `htmlContent`) din interogările de listare (`server/db.ts`, `server/routers.ts`, `server/accountantPortalRouter.ts`):**
+     - Exclus `rawXml` din `getInvoiceArchiveList`, `getReInvoicesByTenant`, `invoices.list`, `invoices.listEmise`, `emittedInvoice.list`, `clients` profil, `spvLogs.list`, `spvMessages.list`, `nir.list` și `accountantPortal.getData`, precum și `htmlContent` din `emailLogs.list` / `emailLogs.getByInvoiceId` (păstrând `rawXml` și `htmlContent` intacte pe rutele individuale `getById`, PDF, SAGA XML și preview email). Pe cel mai mare tenant (`1.051` facturi), răspunsul `getInvoiceArchiveList` a scăzut de la `~16,6 MB` la `854,9 KB` (`-95%` egress per listare).
+  4. **Eliminat consumul inutil de spațiu pe disc la build și din loguri debug (`vite.config.ts`, `.gitignore`):**
+     - Dezactivat `build.sourcemap` (`false`, economisind `12,67 MB` de fișiere `.js.map` la fiecare build/deploy în `dist/public/assets/`), dezactivat `vitePluginManusDebugCollector` (0 trafic POST `/__manus__/logs` și 0 fișiere `.manus-logs/*.log`) și adăugat `.manus-logs/` în `.gitignore`.
+- **Fișiere:** `client/src/components/{LiveAutoSyncControl.tsx,BnrExchangeRateHeader.tsx,InvoiceCurrencyCalculator.tsx}`, `client/src/main.tsx`, `client/src/pages/{Dashboard.tsx,SpvHub.tsx,CursValutar.tsx}`, `server/{db.ts,routers.ts,accountantPortalRouter.ts}`, `vite.config.ts`, `.gitignore`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npx vitest run` (`11/11` passed), `npm run build` (`0` erori, `0` fișiere `.map` în `dist/public/assets`) și verificare live Playwright pe `/facturi-primite`, `/dashboard`, `/nir`, `/spv` (`Auto (5m) = 0`, `overflow = 0` pe `1440px`/`390px`/`320px`), fără `git push`.
+
 ### 2026-12-07 11:02 — Suport `.trycloudflare.com` în `allowedHosts` Vite pentru testare temporară prin Cloudflare Quick Tunnel (`vite.config.ts`, `server/_core/vite.ts`)
 - **Autor:** Antigravity
 - **Ce s-a făcut:** Adăugat `.trycloudflare.com` în `server.allowedHosts` (`vite.config.ts` și `server/_core/vite.ts`), păstrând `fs.strict: true` și `deny: ["**/.*"]`, pentru acces temporar securizat HTTPS prin Cloudflare Quick Tunnel către `localhost:3000`.

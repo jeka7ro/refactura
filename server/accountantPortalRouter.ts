@@ -3,8 +3,15 @@ import * as crypto from "crypto";
 import { publicProcedure, router } from "./_core/trpc";
 import { TRPCError } from "@trpc/server";
 import { getDb } from "./db";
-import { eq, and, desc, or, isNotNull, ne, sql } from "drizzle-orm";
+import { eq, and, desc, or, isNotNull, ne, sql, getTableColumns } from "drizzle-orm";
 import * as schema from "../drizzle/schema";
+
+const { rawXml: _omitPortalArchiveXml, ...portalArchiveListCols } =
+  getTableColumns(schema.invoiceArchive);
+const { rawXml: _omitPortalEmittedXml, ...portalEmittedListCols } =
+  getTableColumns(schema.emittedInvoices);
+const { rawXml: _omitPortalReInvoiceXml, ...portalReInvoicesListCols } =
+  getTableColumns(schema.reInvoices);
 import { getEffectiveJwtSecret } from "./session";
 
 function getPortalHmacSecret(): string {
@@ -474,7 +481,7 @@ export const accountantPortalRouter = router({
 
       // 1. Preluăm facturile primite (direction = 'in')
       const invoices = await db
-        .select()
+        .select(portalArchiveListCols)
         .from(schema.invoiceArchive)
         .where(
           and(
@@ -578,19 +585,19 @@ export const accountantPortalRouter = router({
 
       // 3. Preluăm facturile emise (emittedInvoices + reInvoices + invoiceArchive direction='out')
       const emittedRows = await db
-        .select()
+        .select(portalEmittedListCols)
         .from(schema.emittedInvoices)
         .where(eq(schema.emittedInvoices.tenantId, tenant.id))
         .orderBy(desc(schema.emittedInvoices.createdAt));
 
       const reInvoiceRows = await db
-        .select()
+        .select(portalReInvoicesListCols)
         .from(schema.reInvoices)
         .where(eq(schema.reInvoices.tenantId, tenant.id))
         .orderBy(desc(schema.reInvoices.createdAt));
 
       const outArchiveRows = await db
-        .select()
+        .select(portalArchiveListCols)
         .from(schema.invoiceArchive)
         .where(
           and(

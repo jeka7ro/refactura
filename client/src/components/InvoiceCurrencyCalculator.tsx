@@ -152,8 +152,7 @@ export function InvoiceCurrencyCalculator({
   }, [lines, activeLineIndex, selectedLineId, open]);
 
   const { data: bnrData } = trpc.system.getBnrRates.useQuery(undefined, {
-    staleTime: 5 * 60 * 1000,
-    refetchInterval: 15 * 60 * 1000,
+    staleTime: 60 * 60 * 1000,
   });
 
   const bnrDate = bnrData?.formattedDate || new Date().toLocaleDateString("ro-RO");

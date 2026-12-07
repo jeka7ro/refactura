@@ -51,12 +51,11 @@ export function BnrExchangeRateHeader() {
     }
   };
 
-  // Poll every 15 minutes, stale after 5 minutes
+  // BNR publishes rates once daily after 13:00 — cache for 1h without background polling
   const { data, isFetching, refetch } = trpc.system.getBnrRates.useQuery(
     undefined,
     {
-      refetchInterval: 15 * 60 * 1000,
-      staleTime: 5 * 60 * 1000,
+      staleTime: 60 * 60 * 1000,
     }
   );
 

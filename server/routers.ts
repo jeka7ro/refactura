@@ -68,7 +68,7 @@ import {
 import { authenticateAccount, createAccount, getAccountByEmail } from "./auth";
 import { authRouter } from "./auth-routers";
 import { createSessionToken } from "./session";
-import { eq, desc, and, or, like, notLike, inArray } from "drizzle-orm";
+import { eq, desc, and, or, like, notLike, inArray, getTableColumns } from "drizzle-orm";
 import {
   invoiceArchive,
   invoiceArchiveLines,
@@ -76,8 +76,19 @@ import {
   integrations,
   emittedInvoices,
   emittedInvoiceLines,
+  reInvoices,
+  emailLogs,
 } from "../drizzle/schema";
 import { sql } from "drizzle-orm";
+
+const { rawXml: _omitRouterArchiveXml, ...archiveListCols } =
+  getTableColumns(invoiceArchive);
+const { rawXml: _omitRouterEmittedXml, ...emittedListCols } =
+  getTableColumns(emittedInvoices);
+const { rawXml: _omitRouterReInvoiceXml, ...reInvoiceListCols } =
+  getTableColumns(reInvoices);
+const { htmlContent: _omitRouterEmailHtml, ...emailLogsListCols } =
+  getTableColumns(emailLogs);
 import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
@@ -1449,7 +1460,7 @@ export const appRouter = router({
       const db = await getDb();
       if (!db) return [];
       const res = await db
-        .select()
+        .select(archiveListCols)
         .from(invoiceArchive)
         .where(
           and(
@@ -1483,7 +1494,7 @@ export const appRouter = router({
       const db = await getDb();
       if (!db) return [];
       const res = await db
-        .select()
+        .select(archiveListCols)
         .from(invoiceArchive)
         .where(
           and(
@@ -2608,7 +2619,7 @@ export const appRouter = router({
 
         // Facturi emise către client (atât din modulul nou de Facturi Emise cât și din Re-Facturi)
         const emitted = await db
-          .select()
+          .select(emittedListCols)
           .from(emittedInvoices)
           .where(
             and(
@@ -2626,7 +2637,7 @@ export const appRouter = router({
           .orderBy(desc(emittedInvoices.issueDate), desc(emittedInvoices.id));
 
         const reinv = await db
-          .select()
+          .select(reInvoiceListCols)
           .from(reInvoices)
           .where(
             and(
@@ -2645,7 +2656,7 @@ export const appRouter = router({
 
         // Also fetch from invoiceArchive where direction = 'out' (e.g. WOODR invoices emitted via SPV)
         const archiveOut = await db
-          .select()
+          .select(archiveListCols)
           .from(invoiceArchive)
           .where(
             and(
@@ -2706,7 +2717,7 @@ export const appRouter = router({
         let receivedInvoices: any[] = [];
         if (client.cui || client.name) {
           receivedInvoices = await db
-            .select()
+            .select(archiveListCols)
             .from(invoiceArchive)
             .where(
               and(
@@ -3794,7 +3805,7 @@ export const appRouter = router({
       const db = await getDb();
       if (!db) throw new Error("No DB");
       const rows = await db
-        .select()
+        .select(emittedListCols)
         .from(emittedInvoices)
         .where(eq(emittedInvoices.tenantId, (tenantOf(ctx))))
         .orderBy(desc(emittedInvoices.createdAt));
@@ -5780,7 +5791,7 @@ export const appRouter = router({
 
       const rows = await db
         .select({
-          log: emailLogs,
+          log: emailLogsListCols,
           invNumber: emittedInvoices.number,
           invSeries: emittedInvoices.series,
         })
@@ -5816,7 +5827,7 @@ export const appRouter = router({
         const { eq, and, desc } = await import("drizzle-orm");
 
         return db
-          .select()
+          .select(emailLogsListCols)
           .from(emailLogs)
           .where(
             and(
@@ -6101,21 +6112,21 @@ export const appRouter = router({
 
       // 1. Fetch Emitted Invoices
       const emitted = await db
-        .select()
+        .select(emittedListCols)
         .from(emittedInvoices)
         .where(eq(emittedInvoices.tenantId, (tenantOf(ctx))))
         .orderBy(desc(emittedInvoices.createdAt));
 
       // 2. Fetch Re-Invoices
       const reInvs = await db
-        .select()
+        .select(reInvoiceListCols)
         .from(reInvoices)
         .where(eq(reInvoices.tenantId, (tenantOf(ctx))))
         .orderBy(desc(reInvoices.createdAt));
 
       // 3. Fetch Received (Archive)
       const archive = await db
-        .select()
+        .select(archiveListCols)
         .from(invoiceArchive)
         .where(
           and(
@@ -6316,10 +6327,35 @@ export const appRouter = router({
         );
         const rows = savedRows || [];
 
-        // 5. Asociază cu facturile locale (invoiceArchive, emittedInvoices, reInvoices)
-        const archives = await db.select().from(invoiceArchive).where(eq(invoiceArchive.tenantId, tenantId));
-        const emitted = await db.select().from(emittedInvoices).where(eq(emittedInvoices.tenantId, tenantId));
-        const reinvs = await db.select().from(reInvoices).where(eq(reInvoices.tenantId, tenantId));
+        // 5. Asociază cu facturile locale (invoiceArchive, emittedInvoices, reInvoices) — fără LONGTEXT rawXml
+        const archives = await db
+          .select({
+            id: invoiceArchive.id,
+            spvIndex: invoiceArchive.spvIndex,
+            fileName: invoiceArchive.fileName,
+            invoiceNumber: invoiceArchive.invoiceNumber,
+            supplierName: invoiceArchive.supplierName,
+          })
+          .from(invoiceArchive)
+          .where(eq(invoiceArchive.tenantId, tenantId));
+        const emitted = await db
+          .select({
+            id: emittedInvoices.id,
+            spvIndex: emittedInvoices.spvIndex,
+            number: emittedInvoices.number,
+            clientName: emittedInvoices.clientName,
+          })
+          .from(emittedInvoices)
+          .where(eq(emittedInvoices.tenantId, tenantId));
+        const reinvs = await db
+          .select({
+            id: reInvoices.id,
+            spvIndex: reInvoices.spvIndex,
+            number: reInvoices.number,
+            clientName: reInvoices.clientName,
+          })
+          .from(reInvoices)
+          .where(eq(reInvoices.tenantId, tenantId));
 
         const archiveBySpv = new Map();
         for (const a of archives) {
@@ -6816,7 +6852,7 @@ export const appRouter = router({
       // Preload invoiceArchive for spvIndex & invoiceDate
       const archiveIds = nirs.map(n => n.invoiceArchiveId).filter(Boolean) as number[];
       const archives = archiveIds.length > 0
-        ? await db.select().from(invoiceArchive).where(and(eq(invoiceArchive.tenantId, tenantId), inArray(invoiceArchive.id, archiveIds)))
+        ? await db.select(archiveListCols).from(invoiceArchive).where(and(eq(invoiceArchive.tenantId, tenantId), inArray(invoiceArchive.id, archiveIds)))
         : [];
       const archiveMap = new Map<number, any>();
       archives.forEach(a => archiveMap.set(a.id, a));
@@ -6825,7 +6861,7 @@ export const appRouter = router({
       const missingArchiveNirs = nirs.filter(n => !n.invoiceArchiveId && n.invoiceNumber);
       const invoiceNums = Array.from(new Set(missingArchiveNirs.map(n => n.invoiceNumber as string)));
       const archivesByNum = invoiceNums.length > 0
-        ? await db.select().from(invoiceArchive).where(and(eq(invoiceArchive.tenantId, tenantId), inArray(invoiceArchive.invoiceNumber, invoiceNums)))
+        ? await db.select(archiveListCols).from(invoiceArchive).where(and(eq(invoiceArchive.tenantId, tenantId), inArray(invoiceArchive.invoiceNumber, invoiceNums)))
         : [];
       const archiveNumMap = new Map<string, any>();
       archivesByNum.forEach(a => {

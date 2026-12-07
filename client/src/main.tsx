@@ -13,7 +13,14 @@ import { installAuthCookieSync } from "./lib/authCookie";
 // Necesar pentru ca PDF-urile (/api/pdf/...) să fie autentificate
 installAuthCookieSync();
 
-const queryClient = new QueryClient();
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      refetchOnWindowFocus: false,
+      staleTime: 60 * 1000,
+    },
+  },
+});
 
 // Aplică tema salvată imediat la startup (înainte de primul render)
 const savedTheme = localStorage.getItem("app-theme") ?? "blue";

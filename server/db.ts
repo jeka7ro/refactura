@@ -1,4 +1,4 @@
-import { eq, and, or, like, desc, sql, count, isNull, inArray } from "drizzle-orm";
+import { eq, and, or, like, desc, sql, count, isNull, inArray, getTableColumns } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
 import {
   InsertUser,
@@ -1406,11 +1406,16 @@ export async function createReInvoice(data: {
   return { id: reInvoiceId, number: header.number };
 }
 
+const { rawXml: _omitReInvoiceRawXml, ...reInvoicesListColumns } =
+  getTableColumns(reInvoices);
+const { rawXml: _omitInvoiceArchiveRawXml, ...invoiceArchiveListColumns } =
+  getTableColumns(invoiceArchive);
+
 export async function getReInvoicesByTenant(tenantId: number) {
   const db = await getDb();
   if (!db) return _memReInvoices.filter(r => r.tenantId === tenantId);
   const items = await db
-    .select()
+    .select(reInvoicesListColumns)
     .from(reInvoices)
     .where(eq(reInvoices.tenantId, tenantId))
     .orderBy(desc(reInvoices.createdAt));
@@ -1628,7 +1633,7 @@ export async function getInvoiceArchiveList(
   }
 
   const items = await db
-    .select()
+    .select(invoiceArchiveListColumns)
     .from(invoiceArchive)
     .where(and(...conditions))
     .orderBy(desc(invoiceArchive.createdAt))
