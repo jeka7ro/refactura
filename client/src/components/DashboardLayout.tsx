@@ -130,6 +130,7 @@ const navItems: NavItem[] = [
     subItems: [
       { href: "/facturi", label: "Evidență Facturi", icon: FileText },
       { href: "/facturi-emise-nou", label: "Facturi Emise", icon: FileOutput },
+      { href: "/facturi-externe", label: "Facturi Externe", icon: Globe },
       { href: "/devize", label: "Devize de Lucrări", icon: FileText },
       { href: "/re-facturi", label: "Re-Facturi", icon: FileOutput },
       { href: "/arhiva-facturi", label: "Arhivă Facturi", icon: Archive },

@@ -9,7 +9,6 @@ import {
   Search,
   ChevronLeft,
   ChevronRight,
-  Plus,
   RefreshCw,
   Loader2,
   Send,
@@ -36,7 +35,6 @@ import { normalizeText, cleanErrorMessage } from "@/lib/utils";
 import { useTableSort } from "@/hooks/useTableSort";
 import { toast } from "sonner";
 import SpvDeadlineBadge from "@/components/SpvDeadlineBadge";
-import ExternalInvoiceImportModal from "@/components/ExternalInvoiceImportModal";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -229,7 +227,6 @@ export default function AllInvoices() {
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const [isBulkDeleting, setIsBulkDeleting] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
-  const [showExternalImportModal, setShowExternalImportModal] = useState(false);
   const { data: bnrRatesData } = trpc.system.getBnrRates.useQuery(undefined, {
     staleTime: 10 * 60 * 1000,
   });
@@ -973,17 +970,6 @@ export default function AllInvoices() {
               )}
             </p>
           </div>
-        </div>
-
-        <div className="flex items-center gap-2 flex-wrap">
-          <button
-            type="button"
-            onClick={() => setShowExternalImportModal(true)}
-            className="apple-btn-prominent flex items-center justify-center gap-1.5 h-9 px-4 rounded-full text-white text-[12.5px] font-semibold cursor-pointer"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Factură externă</span>
-          </button>
         </div>
       </div>
 
@@ -2359,16 +2345,6 @@ export default function AllInvoices() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-
-      <ExternalInvoiceImportModal
-        open={showExternalImportModal}
-        onClose={() => setShowExternalImportModal(false)}
-        onSuccess={() => {
-          r1();
-          r2();
-          r3();
-        }}
-      />
     </div>
   );
 }

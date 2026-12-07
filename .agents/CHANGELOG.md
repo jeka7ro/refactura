@@ -1,5 +1,17 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-07 18:17 — Pagină dedicată `Facturi Externe` (`/facturi-externe`) în meniul `Facturi`, grupată pe luni contabile, cu mutarea butonului de import din `Evidență Facturi`
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  1. **Creat sub-pagina dedicată «Facturi Externe» (`/facturi-externe` în `client/src/pages/ExternalInvoices.tsx`):**
+     - Grupare automată pe **luni contabile** (`YYYY-MM`, cea mai nouă lună sus, secțiuni pliabile + descărcare `ZIP lună`, la fel ca la `Extrase de Cont`), cu totaluri pe fiecare valută (`EUR`, `USD`, `GBP` etc.) și echivalent `RON` calculat la cursul istoric BNR al datei emiterii.
+     - Zonă drag & drop pentru PDF/XML/imagini + butonul principal **Importă factură externă** (`ExternalInvoiceImportModal`), carduri KPI dedicate, filtre după direcție (`Toate` / `Cheltuieli` / `Emise`), valută, lună și căutare, plus previzualizare PDF în modal, descărcare fișier original, editare metadate și ștergere cu `AlertDialog` (0 alerte native de browser), păstrând sincronizarea automată cu Dashboard-ul, SAGA și tabul `Facturi Externe` din `Portalul Contabil`.
+  2. **Integrare în meniul `Facturi` și curățarea antetului din `Evidență Facturi` (`DashboardLayout.tsx`, `App.tsx`, `AllInvoices.tsx`):**
+     - Adăugat `Facturi Externe` (`/facturi-externe`) în sub-meniul `Facturi` imediat sub `Facturi Emise` și eliminat butonul `+ Factură externă` din colțul dreapta-sus al paginii `Evidență Facturi` (`AllInvoices.tsx`).
+- **Fișiere:** `client/src/pages/ExternalInvoices.tsx` (nou), `client/src/pages/AllInvoices.tsx`, `client/src/components/DashboardLayout.tsx`, `client/src/App.tsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npx vitest run` (`11/11` passed), `npm run build` (`0` erori) și verificare live Playwright Desktop + Mobil (`1440px`, `430px`, `390px`, `375px`, `320px`, Light + Dark Mode, `overflow = 0`), fără `git push`.
+
 ### 2026-12-07 14:00 — Eliminare buton `Actualizează` de lângă `Factură externă` în pagina Facturi (`AllInvoices.tsx`)
 - **Autor:** Antigravity
 - **Ce s-a făcut:** Eliminat butonul `Actualizează` (`LiveAutoSyncControl`) din colțul dreapta-sus al paginii `Facturi` (`client/src/pages/AllInvoices.tsx`), păstrând doar `Factură externă` sus și butonul `Sync` existent în bara de căutare/filtrare.

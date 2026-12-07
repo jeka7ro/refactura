@@ -73,6 +73,7 @@ import EmailLogs from "@/pages/EmailLogs";
 import SagaModule from "@/pages/SagaModule";
 import SagaSyncPage from "@/pages/SagaSyncPage";
 import BankStatements from "@/pages/BankStatements";
+import ExternalInvoices from "@/pages/ExternalInvoices";
 
 import CookieBanner from "@/components/CookieBanner";
 import Terms from "@/pages/legal/Terms";
@@ -177,6 +178,11 @@ function Router() {
       <Route path="/extrase-cont">
         <DashboardLayout>
           <BankStatements />
+        </DashboardLayout>
+      </Route>
+      <Route path="/facturi-externe">
+        <DashboardLayout>
+          <ExternalInvoices />
         </DashboardLayout>
       </Route>
       <Route path="/email-logs">
