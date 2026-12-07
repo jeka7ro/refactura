@@ -1,5 +1,12 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-07 14:00 — Eliminare buton `Actualizează` de lângă `Factură externă` în pagina Facturi (`AllInvoices.tsx`)
+- **Autor:** Antigravity
+- **Ce s-a făcut:** Eliminat butonul `Actualizează` (`LiveAutoSyncControl`) din colțul dreapta-sus al paginii `Facturi` (`client/src/pages/AllInvoices.tsx`), păstrând doar `Factură externă` sus și butonul `Sync` existent în bara de căutare/filtrare.
+- **Fișiere:** `client/src/pages/AllInvoices.tsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npm run build` (`0` erori) și verificare live pe `/facturi-primite`, fără `git push`.
+
 ### 2026-12-07 13:06 — Eliminare timer auto-refresh la 5 minute (`Auto 5m`), oprire polling în fundal și eliminare transfer `LONGTEXT` (`rawXml`, `htmlContent`) + sourcemaps `12.7 MB`
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

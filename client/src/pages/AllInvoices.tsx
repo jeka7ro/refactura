@@ -36,7 +36,6 @@ import { normalizeText, cleanErrorMessage } from "@/lib/utils";
 import { useTableSort } from "@/hooks/useTableSort";
 import { toast } from "sonner";
 import SpvDeadlineBadge from "@/components/SpvDeadlineBadge";
-import { LiveAutoSyncControl } from "@/components/LiveAutoSyncControl";
 import ExternalInvoiceImportModal from "@/components/ExternalInvoiceImportModal";
 import {
   DropdownMenu,
@@ -985,13 +984,6 @@ export default function AllInvoices() {
             <Plus className="w-3.5 h-3.5" />
             <span>Factură externă</span>
           </button>
-          <LiveAutoSyncControl
-            onRefresh={async () => {
-              await Promise.all([r1(), r2(), r3()]);
-            }}
-            isRefreshing={isLoading || syncOblio.isPending || syncSpvManual.isPending}
-            storageKey="invoices_auto_sync"
-          />
         </div>
       </div>
 
