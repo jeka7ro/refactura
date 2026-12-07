@@ -13,6 +13,7 @@ export async function setupVite(app: Express, server: Server) {
     server: {
       middlewareMode: true,
       hmr: { server },
+      allowedHosts: [".trycloudflare.com", "localhost", "127.0.0.1"],
       headers: {
         "Cache-Control": "no-store",
       },

@@ -1,5 +1,12 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-07 11:02 — Suport `.trycloudflare.com` în `allowedHosts` Vite pentru testare temporară prin Cloudflare Quick Tunnel (`vite.config.ts`, `server/_core/vite.ts`)
+- **Autor:** Antigravity
+- **Ce s-a făcut:** Adăugat `.trycloudflare.com` în `server.allowedHosts` (`vite.config.ts` și `server/_core/vite.ts`), păstrând `fs.strict: true` și `deny: ["**/.*"]`, pentru acces temporar securizat HTTPS prin Cloudflare Quick Tunnel către `localhost:3000`.
+- **Fișiere:** `vite.config.ts`, `server/_core/vite.ts`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori) și tunel activ spre `http://localhost:3000`.
+
 ### 2026-12-07 10:55 — Produse recurente memorate per client + actualizare automată lună/an și curs BNR la zi + Previzualizare PDF nesalvată (`clientRecurringProducts.ts`, `EmitInvoice.tsx`, `routers.ts`, `pdfRoute.ts`)
 - **Autor:** Antigravity
 - **Ce s-a făcut:**
