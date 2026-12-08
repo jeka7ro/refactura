@@ -1219,8 +1219,37 @@ export async function syncOpenBankingConnection(
           (cleanAccIban ? detectBankFromIban(cleanAccIban) : null) ||
           String(acc.aspspName || conn.aspspName || "Bancă PSD2");
 
-        // Filter out transactions already present in manually uploaded PDF statements
-        const filteredByMonth = new Map<string, MappedPsd2Transaction[]>();
+        // Clean up any legacy monthly-lumped PSD2 containers (psd2-<tid>-<uid>-YYYY-MM) before writing daily statements
+        const legacyMonthlyPrefix = `psd2-${tenantId}-${uid.slice(0, 40)}-`;
+        const [legacyRows]: any = await db.execute(sql`
+          SELECT id, fileKey
+          FROM bankStatements
+          WHERE tenantId = ${tenantId}
+            AND fileKey LIKE ${`${legacyMonthlyPrefix}%`}
+        `);
+        const legacyMonthlyIds = (legacyRows || [])
+          .filter((r: any) => /^psd2-\d+-.+-\d{4}-\d{2}$/.test(String(r.fileKey || "")))
+          .map((r: any) => Number(r.id))
+          .filter(Boolean);
+        if (legacyMonthlyIds.length > 0) {
+          await rollbackReconciliationsForStatements(db, tenantId, legacyMonthlyIds);
+          await db
+            .delete(bankStatements)
+            .where(
+              and(
+                eq(bankStatements.tenantId, tenantId),
+                inArray(bankStatements.id, legacyMonthlyIds)
+              )
+            );
+          for (const lid of legacyMonthlyIds) {
+            await db.execute(
+              sql`DELETE FROM bankStatementTransactions WHERE tenantId = ${tenantId} AND statementId = ${lid}`
+            );
+          }
+        }
+
+        // Filter out transactions already present in manually uploaded PDF statements, grouping 1 statement per banking day (YYYY-MM-DD)
+        const filteredByDay = new Map<string, MappedPsd2Transaction[]>();
         for (const mtx of mappedTxs) {
           const amtStr = mtx.amount.toFixed(2);
           const isDupOfManual =
@@ -1237,27 +1266,33 @@ export async function syncOpenBankingConnection(
             continue;
           }
 
-          const monthKey = mtx.txDate.slice(0, 7);
-          const bucket = filteredByMonth.get(monthKey) || [];
+          const dayKey = mtx.txDate; // YYYY-MM-DD (1 extras individual per zi cu mișcări, identic cu extrasele bancare zilnice)
+          const bucket = filteredByDay.get(dayKey) || [];
           bucket.push(mtx);
-          filteredByMonth.set(monthKey, bucket);
+          filteredByDay.set(dayKey, bucket);
         }
 
-        // Upsert 1 PSD2 statement container per (accountUid, YYYY-MM) + its transactions
+        const sortedDays = Array.from(filteredByDay.keys()).sort();
+        const latestDayForAccount =
+          sortedDays.length > 0 ? sortedDays[sortedDays.length - 1] : null;
+
+        // Upsert 1 PSD2 statement per (accountUid, YYYY-MM-DD) + its transactions
         let accountImportedCount = 0;
-        for (const [monthKey, monthTxs] of Array.from(filteredByMonth.entries())) {
-          const psd2FileKey = `psd2-${tenantId}-${uid.slice(0, 40)}-${monthKey}`;
+        for (const dayKey of sortedDays) {
+          const dayTxs = filteredByDay.get(dayKey) || [];
+          const monthKey = dayKey.slice(0, 7);
+          const psd2FileKey = `psd2-${tenantId}-${uid.slice(0, 40)}-${dayKey}`;
           const [existingStmts]: any = await db.execute(
             sql`SELECT id FROM bankStatements WHERE tenantId = ${tenantId} AND fileKey = ${psd2FileKey} LIMIT 1`
           );
 
-          const periodStart = monthTxs[0].txDate;
-          const periodEnd = monthTxs[monthTxs.length - 1].txDate;
-          const totalDebit = monthTxs.reduce((s, t) => s + (t.debit || 0), 0);
-          const totalCredit = monthTxs.reduce((s, t) => s + (t.credit || 0), 0);
-          const currentYm = new Date().toISOString().slice(0, 7);
-          const closingBal = monthKey === currentYm ? latestBalance : null;
-          const fileName = `PSD2_${bankDisplayName.replace(/\s+/g, "_")}_${accCur}_${monthKey}`;
+          const periodStart = dayKey;
+          const periodEnd = dayKey;
+          const totalDebit = dayTxs.reduce((s, t) => s + (t.debit || 0), 0);
+          const totalCredit = dayTxs.reduce((s, t) => s + (t.credit || 0), 0);
+          const closingBal =
+            dayKey === latestDayForAccount ? latestBalance : null;
+          const fileName = `PSD2_${bankDisplayName.replace(/\s+/g, "_")}_${accCur}_${dayKey}.pdf`;
 
           let statementId: number;
           if (existingStmts?.[0]?.id) {
@@ -1268,12 +1303,14 @@ export async function syncOpenBankingConnection(
                 bankName: bankDisplayName,
                 iban: cleanAccIban || null,
                 currency: accCur,
+                statementMonth: monthKey,
                 periodStart,
                 periodEnd,
                 closingBalance: closingBal !== null ? (closingBal.toFixed(2) as any) : undefined,
                 totalDebit: totalDebit.toFixed(2) as any,
                 totalCredit: totalCredit.toFixed(2) as any,
-                transactionsCount: monthTxs.length,
+                transactionsCount: dayTxs.length,
+                fileName,
               })
               .where(
                 and(
@@ -1295,7 +1332,7 @@ export async function syncOpenBankingConnection(
               closingBalance: closingBal !== null ? (closingBal.toFixed(2) as any) : null,
               totalDebit: totalDebit.toFixed(2) as any,
               totalCredit: totalCredit.toFixed(2) as any,
-              transactionsCount: monthTxs.length,
+              transactionsCount: dayTxs.length,
               fileKey: psd2FileKey,
               fileUrl: "/evidenta-banca",
               fileName,
@@ -1307,11 +1344,11 @@ export async function syncOpenBankingConnection(
           }
 
           await db.execute(
-            sql`DELETE FROM bankStatementTransactions WHERE tenantId = ${tenantId} AND statementId = ${statementId} AND txIndex > ${monthTxs.length}`
+            sql`DELETE FROM bankStatementTransactions WHERE tenantId = ${tenantId} AND statementId = ${statementId} AND txIndex > ${dayTxs.length}`
           );
 
-          for (let i = 0; i < monthTxs.length; i++) {
-            const tx = monthTxs[i];
+          for (let i = 0; i < dayTxs.length; i++) {
+            const tx = dayTxs[i];
             const txIndex = i + 1;
             await db.execute(sql`
               INSERT INTO bankStatementTransactions (
@@ -1358,7 +1395,7 @@ export async function syncOpenBankingConnection(
             `);
           }
 
-          accountImportedCount += monthTxs.length;
+          accountImportedCount += dayTxs.length;
         }
 
         await db.execute(sql`

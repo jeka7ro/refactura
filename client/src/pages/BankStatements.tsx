@@ -394,6 +394,16 @@ export default function BankStatements() {
     });
   }, [allItems, monthFilter, currencyFilter, search]);
 
+  const selectedActionItems = useMemo(() => {
+    if (validSelectedIds.size === 0) return [];
+    const inFiltered = filteredItems.filter((i: any) =>
+      validSelectedIds.has(i.id)
+    );
+    return inFiltered.length > 0
+      ? inFiltered
+      : allItems.filter((i: any) => validSelectedIds.has(i.id));
+  }, [validSelectedIds, filteredItems, allItems]);
+
   const uniqueBanksCount = useMemo(() => {
     const s = new Set<string>();
     allItems.forEach((i: any) => {
@@ -911,27 +921,63 @@ export default function BankStatements() {
             <>
               <button
                 type="button"
-                disabled={downloadingMonthZip === "Toate"}
-                onClick={() => downloadMonthZip("Toate", filteredItems)}
-                className="apple-btn-glass inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-full text-[12.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer disabled:opacity-50"
-                title="Descarcă toate extrasele afișate într-o arhivă ZIP"
+                disabled={
+                  downloadingMonthZip === "Toate" ||
+                  downloadingMonthZip === "Selectate"
+                }
+                onClick={() => {
+                  if (selectedActionItems.length === 1) {
+                    downloadStatementFile(selectedActionItems[0]);
+                  } else if (selectedActionItems.length > 1) {
+                    downloadMonthZip("Selectate", selectedActionItems);
+                  } else if (filteredItems.length === 1) {
+                    downloadStatementFile(filteredItems[0]);
+                  } else {
+                    downloadMonthZip("Toate", filteredItems);
+                  }
+                }}
+                className="apple-btn-glass inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-full text-[12.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer disabled:opacity-50 tabular-nums"
+                title={
+                  selectedActionItems.length > 0
+                    ? "Descarcă doar extrasele selectate"
+                    : "Descarcă toate extrasele afișate într-o arhivă ZIP"
+                }
               >
-                {downloadingMonthZip === "Toate" ? (
+                {downloadingMonthZip === "Toate" ||
+                downloadingMonthZip === "Selectate" ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
                 ) : (
                   <Download className="w-3.5 h-3.5" aria-hidden="true" />
                 )}
-                <span>Descarcă toate</span>
+                <span>
+                  {selectedActionItems.length > 0
+                    ? `Descarcă selectate (${selectedActionItems.length})`
+                    : "Descarcă toate"}
+                </span>
               </button>
 
               <button
                 type="button"
-                onClick={() => handlePrintStatements(filteredItems)}
-                className="apple-btn-glass inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-full text-[12.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer"
-                title="Trimite toate extrasele afișate separat la imprimantă"
+                onClick={() =>
+                  handlePrintStatements(
+                    selectedActionItems.length > 0
+                      ? selectedActionItems
+                      : filteredItems
+                  )
+                }
+                className="apple-btn-glass inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-full text-[12.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer tabular-nums"
+                title={
+                  selectedActionItems.length > 0
+                    ? "Trimite separat la imprimantă doar extrasele selectate"
+                    : "Trimite separat la imprimantă fiecare extras afișat"
+                }
               >
                 <Printer className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Printează toate</span>
+                <span>
+                  {selectedActionItems.length > 0
+                    ? `Printează selectate (${selectedActionItems.length})`
+                    : "Printează toate"}
+                </span>
               </button>
             </>
           )}

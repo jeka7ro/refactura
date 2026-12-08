@@ -1,5 +1,16 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-08 20:40 — Separare extrase PSD2 pe fiecare zi individuală (`1 zi = 1 extras`) și restricționare `Printează` / `Descarcă` strict la extrasele selectate
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  1. **Grupare PSD2 pe fiecare zi individuală (`YYYY-MM-DD`, identic cu extrasele bancare zilnice UniCredit) în loc de grupare lunară la grămadă (`server/openBankingService.ts`):**
+     - Fiecare zi cu mișcări bancare devine propriul ei extras individual (`01.12.2026`, `02.12.2026`, `04.12.2026`, `06.12.2026`, `08.12.2026` etc.), cu propriul fișier PDF separat la descărcare și la printare, migrând automat și containerele lunare anterioare și păstrând 100% reconcilierile facturilor.
+  2. **Respectarea strictă a selecției la butoanele `Printează` și `Descarcă` din antetul paginii (`client/src/pages/BankStatements.tsx`):**
+     - Când utilizatorul bifează unul sau mai multe extrase, butoanele din antet se comută automat în `Printează selectate (N)` și `Descarcă selectate (N)` și acționează exclusiv asupra extraselor bifate, fiecare extras fiind trimis individual ca document separat.
+- **Fișiere:** `server/openBankingService.ts`, `client/src/pages/BankStatements.tsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npm run build` (`0` erori), migrare zilnică verificată pe extrasele PSD2 UniCredit (`0` dubluri, reconcilieri facturi păstrate 100%), fără `git push`.
+
 ### 2026-12-08 20:36 — Corectare sincronizare PSD2 de pe `localhost` (`Psu-Ip-Address`) și unificare buton `Sincronizează` / `Actualizează`
 - **Autor:** Antigravity
 - **Ce s-a făcut:**
