@@ -1633,7 +1633,7 @@ export async function generateSagaExportXML(
             sagaArticleId: line.sagaArticleId,
           },
           articleState,
-          { persistToDb: false }
+          { persistToDb: true }
         );
         code = resolved.articleCode || null;
       }
@@ -2305,7 +2305,7 @@ export async function generateSagaNirXML(
             sagaArticleId: line.sagaArticleId,
           },
           articleState,
-          { persistToDb: false }
+          { persistToDb: true }
         );
         code = resolved.articleCode || null;
       }
