@@ -61,6 +61,7 @@ import {
 } from "recharts";
 import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/_core/hooks/useAuth";
+import { BankBalancesStrip } from "@/components/BankBalancesStrip";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -1021,6 +1022,15 @@ export default function Dashboard() {
           </div>
         </div>
       </div>
+
+      {/* ── LIVE BANK ACCOUNT BALANCES (PSD2 / EXTRASE) ── */}
+      <BankBalancesStrip
+        mode="dashboard"
+        eurRate={liveEurRate}
+        usdRate={liveUsdRate}
+        gbpRate={liveGbpRate}
+        chfRate={liveChfRate}
+      />
 
       {/* ── MAIN 3D VOLUMETRIC CHART SECTION ── */}
       <div className="bg-white dark:bg-[#1c1c1e] rounded-2xl border border-black/[0.06] dark:border-white/[0.09] p-5 sm:p-6 shadow-[0_1px_2px_rgba(0,0,0,0.03),0_4px_16px_-4px_rgba(0,0,0,0.04)]">

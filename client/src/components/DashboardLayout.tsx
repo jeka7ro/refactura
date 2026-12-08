@@ -134,10 +134,18 @@ const navItems: NavItem[] = [
       { href: "/devize", label: "Devize de Lucrări", icon: FileText },
       { href: "/re-facturi", label: "Re-Facturi", icon: FileOutput },
       { href: "/arhiva-facturi", label: "Arhivă Facturi", icon: Archive },
-      { href: "/extrase-cont", label: "Extrase de Cont", icon: Landmark },
-      { href: "/evidenta-banca", label: "Evidență Bancă", icon: Coins },
       { href: "/jurnal-spv", label: "Jurnal SPV", icon: ShieldCheck },
       { href: "/evidenta-emailuri", label: "Evidență Emailuri", icon: Mail },
+    ],
+  },
+  {
+    href: "/extrase-cont",
+    label: "Bancă & Extrase",
+    icon: Landmark,
+    section: "facturare",
+    subItems: [
+      { href: "/extrase-cont", label: "Extrase de Cont", icon: Landmark },
+      { href: "/evidenta-banca", label: "Evidență Bancă", icon: Coins },
     ],
   },
   {

@@ -1232,4 +1232,179 @@ export const bankStatementsRouter = router({
       newlyMarkedCount: res.newlyMarkedCount,
     };
   }),
+
+  accountBalances: protectedProcedure.query(async ({ ctx }) => {
+    const db = await getDb();
+    if (!db) {
+      return {
+        accounts: [] as Array<{
+          key: string;
+          bankName: string;
+          iban: string | null;
+          currency: string;
+          balance: number;
+          source: "psd2" | "statement";
+          updatedAt: string | null;
+          accountName: string | null;
+        }>,
+        hasActivePsd2Connection: false,
+      };
+    }
+
+    const tenantId = tenantOf(ctx);
+    await ensureBankStatementsTable(db);
+
+    const accountsMap = new Map<
+      string,
+      {
+        key: string;
+        bankName: string;
+        iban: string | null;
+        currency: string;
+        balance: number;
+        source: "psd2" | "statement";
+        updatedAt: string | null;
+        accountName: string | null;
+      }
+    >();
+
+    let hasActivePsd2Connection = false;
+
+    try {
+      const [activeConns]: any = await db.execute(
+        sql`SELECT COUNT(*) AS cnt FROM openBankingConnections WHERE tenantId = ${tenantId} AND status = 'active'`
+      );
+      hasActivePsd2Connection = Number(activeConns?.[0]?.cnt || 0) > 0;
+
+      const [obRows]: any = await db.execute(sql`
+        SELECT
+          a.id,
+          a.iban,
+          a.currency,
+          a.accountName,
+          a.aspspName,
+          a.latestBalance,
+          a.lastSyncedAt,
+          c.aspspName AS connBankName
+        FROM openBankingAccounts a
+        INNER JOIN openBankingConnections c
+          ON c.id = a.connectionId AND c.tenantId = a.tenantId
+        WHERE a.tenantId = ${tenantId}
+          AND c.status = 'active'
+        ORDER BY a.id ASC
+      `);
+
+      for (const a of obRows || []) {
+        if (a.latestBalance === null || a.latestBalance === undefined) continue;
+        const parsedBal = Number(a.latestBalance);
+        if (!Number.isFinite(parsedBal)) continue;
+
+        const cleanIban = String(a.iban || "")
+          .replace(/\s+/g, "")
+          .toUpperCase();
+        const currency = String(a.currency || "RON")
+          .trim()
+          .toUpperCase();
+        const bankName =
+          (cleanIban ? detectBankFromIban(cleanIban) : null) ||
+          String(a.aspspName || a.connBankName || "Bancă").trim();
+        const key = cleanIban
+          ? `${cleanIban}|${currency}`
+          : `${bankName.toUpperCase()}|${currency}|ob-${a.id}`;
+
+        accountsMap.set(key, {
+          key,
+          bankName,
+          iban: cleanIban || null,
+          currency,
+          balance: Number(parsedBal.toFixed(2)),
+          source: "psd2",
+          updatedAt: a.lastSyncedAt ? String(a.lastSyncedAt) : null,
+          accountName: a.accountName ? String(a.accountName).trim() : null,
+        });
+      }
+    } catch {
+      // openBanking tables not initialized yet on fresh environment
+    }
+
+    const stmtRows = await db
+      .select({
+        id: bankStatements.id,
+        bankName: bankStatements.bankName,
+        iban: bankStatements.iban,
+        currency: bankStatements.currency,
+        closingBalance: bankStatements.closingBalance,
+        periodEnd: bankStatements.periodEnd,
+        statementMonth: bankStatements.statementMonth,
+        fileType: bankStatements.fileType,
+      })
+      .from(bankStatements)
+      .where(
+        and(
+          eq(bankStatements.tenantId, tenantId),
+          sql`${bankStatements.closingBalance} IS NOT NULL`
+        )
+      )
+      .orderBy(
+        desc(
+          sql`COALESCE(${bankStatements.periodEnd}, CONCAT(${bankStatements.statementMonth}, '-01'))`
+        ),
+        desc(bankStatements.id)
+      );
+
+    for (const s of stmtRows) {
+      if (s.closingBalance === null || s.closingBalance === undefined) continue;
+      const parsedBal = Number(s.closingBalance);
+      if (!Number.isFinite(parsedBal)) continue;
+
+      const cleanIban = String(s.iban || "")
+        .replace(/\s+/g, "")
+        .toUpperCase();
+      const currency = String(s.currency || "RON")
+        .trim()
+        .toUpperCase();
+      const bankName =
+        (cleanIban ? detectBankFromIban(cleanIban) : null) ||
+        String(s.bankName || "Bancă").trim();
+      const key = cleanIban
+        ? `${cleanIban}|${currency}`
+        : `${bankName.toUpperCase()}|${currency}`;
+
+      if (accountsMap.has(key)) continue;
+
+      accountsMap.set(key, {
+        key,
+        bankName,
+        iban: cleanIban || null,
+        currency,
+        balance: Number(parsedBal.toFixed(2)),
+        source: String(s.fileType || "").toLowerCase() === "psd2" ? "psd2" : "statement",
+        updatedAt: s.periodEnd || s.statementMonth || null,
+        accountName: null,
+      });
+    }
+
+    const curRank = (c: string) => {
+      if (c === "RON") return 0;
+      if (c === "EUR") return 1;
+      if (c === "USD") return 2;
+      if (c === "GBP") return 3;
+      if (c === "CHF") return 4;
+      return 10;
+    };
+
+    const accounts = Array.from(accountsMap.values()).sort((a, b) => {
+      const rDiff = curRank(a.currency) - curRank(b.currency);
+      if (rDiff !== 0) return rDiff;
+      if (a.currency !== b.currency) return a.currency.localeCompare(b.currency);
+      const bDiff = a.bankName.localeCompare(b.bankName);
+      if (bDiff !== 0) return bDiff;
+      return String(a.iban || "").localeCompare(String(b.iban || ""));
+    });
+
+    return {
+      accounts,
+      hasActivePsd2Connection,
+    };
+  }),
 });

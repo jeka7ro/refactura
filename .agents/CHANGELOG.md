@@ -1,5 +1,18 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-08 18:06 — Afișare solduri conturi bancare în Extrase, Evidență Bancă și Dashboard + tab separat `Bancă & Extrase` în meniul lateral
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  1. **Endpoint `bankStatements.accountBalances` (`server/bankStatementsRouter.ts`):**
+     - Returnează soldurile actualizate per cont bancar și valută (`RON`, `EUR`, `USD`), prioritizând soldurile live sincronizate prin Open Banking PSD2 (`openBankingAccounts`) și completând automat cu ultimul `closingBalance` din extrasele încărcate manual pentru conturile fără conexiune PSD2.
+  2. **Carduri monocrome Apple HIG cu soldurile conturilor (`client/src/components/BankBalancesStrip.tsx`, `BankStatements.tsx`, `BankLedger.tsx`, `Dashboard.tsx`):**
+     - Afișează soldul fiecărui cont bancar (`tabular-nums`, IBAN cu buton de copiere, valută și etichetă neutră `Sold PSD2` / `Sold extras`) direct în antetul paginilor `Extrase de Cont` (`/extrase-cont`) și `Evidență Bancă` (`/evidenta-banca`), precum și în `Dashboard` (`/dashboard`) cu echivalentul total în `RON` la cursul live BNR și buton rapid `Sincronizează`.
+  3. **Tab principal separat `Bancă & Extrase` în meniul lateral (`client/src/components/DashboardLayout.tsx`):**
+     - Mutat `Extrase de Cont` și `Evidență Bancă` din sub-meniul `Facturi` într-un grup propriu de nivel 1 (`Bancă & Extrase`) în bara laterală.
+- **Fișiere:** `server/bankStatementsRouter.ts`, `client/src/components/{BankBalancesStrip.tsx,DashboardLayout.tsx}`, `client/src/pages/{BankStatements.tsx,BankLedger.tsx,Dashboard.tsx}`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npx vitest run server/externalAndStatements.test.ts` (`20/20` passed), `npm run build` (`0` erori) și verificare Playwright pe `/dashboard`, `/extrase-cont` și `/evidenta-banca` (Desktop `1440px` + Mobil `320–430px`, Light + Dark Mode, `0` erori, `0` overflow), fără `git push`.
+
 ### 2026-12-08 17:52 — Filtrare IP public `Psu-Ip-Address` (Cloudflare/Railway vs `localhost ::1`) + deploy pe `https://facturaspv.ro`
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

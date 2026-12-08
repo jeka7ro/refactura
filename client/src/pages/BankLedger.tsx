@@ -18,6 +18,7 @@ import { trpc } from "@/lib/trpc";
 import DocumentModalPreview from "@/components/DocumentModalPreview";
 import BankStatementDetailModal from "@/components/BankStatementDetailModal";
 import OpenBankingModal from "@/components/OpenBankingModal";
+import { BankBalancesStrip } from "@/components/BankBalancesStrip";
 import { formatStatementMonthLabel } from "@/lib/statementMonthGroups";
 import {
   Select,
@@ -109,6 +110,7 @@ export default function BankLedger() {
       refetch();
       obStatusQuery.refetch();
       utils.bankStatements.list.invalidate();
+      utils.bankStatements.accountBalances.invalidate();
       utils.emittedInvoice.list.invalidate();
       utils.invoiceArchive.list.invalidate();
       utils.reinvoice.list.invalidate();
@@ -393,6 +395,9 @@ export default function BankLedger() {
           </button>
         </div>
       </div>
+
+      {/* Live Account Balances Strip */}
+      <BankBalancesStrip mode="banking" />
 
       {/* Compact KPI Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 tabular-nums">
