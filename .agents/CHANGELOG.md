@@ -1,5 +1,17 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-08 20:36 — Corectare sincronizare PSD2 de pe `localhost` (`Psu-Ip-Address`) și unificare buton `Sincronizează` / `Actualizează`
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  1. **Rezolvat eroarea `422: PSU header psu-ip-address is not provided` la click pe `Sincronizează` din `localhost` (`server/openBankingService.ts`):**
+     - Atunci când cererea interactivă vine de pe `localhost` (`::1` / `127.0.0.1`), serviciul rezolvă și memorează în cache IP-ul public extern real al mașinii (`resolveOutboundPublicIpv4`) și garantează că `Psu-User-Agent` nu este niciodată trimis fără `Psu-Ip-Address`.
+     - Eliminat înghițirea silențioasă a erorilor la sincronizarea interactivă și adăugat contorul exact `newTransactions` (tranzacții efectiv noi față de sincronizarea anterioară).
+  2. **Unificat butoanele redundante `Sincronizează PSD2` + `Actualizează` într-un singur buton (`BankStatements.tsx`, `BankLedger.tsx`, `BankBalancesStrip.tsx`):**
+     - Eliminat duplicarea celor două butoane cu aceeași iconiță `RefreshCw`: când firma are conexiune PSD2 activă, butonul unic `Sincronizează` interoghează live banca și reîmprospătează automat lista și soldurile; când nu există conexiune PSD2, același buton afișează `Actualizează`.
+- **Fișiere:** `server/openBankingService.ts`, `client/src/components/BankBalancesStrip.tsx`, `client/src/pages/{BankStatements.tsx,BankLedger.tsx}`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npm run build` (`0` erori) și sincronizare live UniCredit PSD2 verificată (`lastError: null`, `Sold PSD2` actualizat la ora curentă), fără `git push`.
+
 ### 2026-12-08 18:14 — Descărcare toate extrasele (inclusiv PDF pentru PSD2) și printare separată pe fiecare extras selectat
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

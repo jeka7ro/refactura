@@ -207,12 +207,16 @@ async function enableBankingRequest<T = any>(
   if (options?.body !== undefined) {
     headers["Content-Type"] = "application/json";
   }
-  const cleanPsuIp = sanitizePublicPsuIp(options?.psuIp);
+  let cleanPsuIp = sanitizePublicPsuIp(options?.psuIp);
+  if (!cleanPsuIp && (options?.psuIp || options?.psuUserAgent)) {
+    // Localhost dev fallback: resolve machine's real outbound public IPv4 so interactive user clicks work locally too
+    cleanPsuIp = await resolveOutboundPublicIpv4();
+  }
   if (cleanPsuIp) {
     headers["Psu-Ip-Address"] = cleanPsuIp;
-  }
-  if (options?.psuUserAgent) {
-    headers["Psu-User-Agent"] = String(options.psuUserAgent).slice(0, 250);
+    if (options?.psuUserAgent) {
+      headers["Psu-User-Agent"] = String(options.psuUserAgent).slice(0, 250);
+    }
   }
 
   const res = await fetch(`${ENABLE_BANKING_API_BASE}${endpointPath}`, {
@@ -255,6 +259,36 @@ async function enableBankingRequest<T = any>(
   }
 
   return parsed as T;
+}
+
+let _cachedOutboundPublicIpv4: { ip: string | null; fetchedAt: number } | null = null;
+
+async function resolveOutboundPublicIpv4(): Promise<string | null> {
+  const THIRTY_MIN = 30 * 60 * 1000;
+  if (
+    _cachedOutboundPublicIpv4 &&
+    Date.now() - _cachedOutboundPublicIpv4.fetchedAt < THIRTY_MIN
+  ) {
+    return _cachedOutboundPublicIpv4.ip;
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 2000);
+  try {
+    const r = await fetch("https://api.ipify.org", { signal: controller.signal });
+    if (r.ok) {
+      const txt = (await r.text()).trim();
+      const valid = sanitizePublicPsuIp(txt);
+      if (valid) {
+        _cachedOutboundPublicIpv4 = { ip: valid, fetchedAt: Date.now() };
+        return valid;
+      }
+    }
+  } catch {
+    // ignore network timeout
+  } finally {
+    clearTimeout(timer);
+  }
+  return null;
 }
 
 function sanitizePublicPsuIp(rawIp?: string | null): string | null {
@@ -1015,10 +1049,12 @@ export async function syncOpenBankingConnection(
     daysBack?: number;
     psuIp?: string | null;
     psuUserAgent?: string | null;
+    isBackgroundCron?: boolean;
   }
 ): Promise<{
   syncedAccounts: number;
   importedTransactions: number;
+  newTransactions: number;
   skippedManualDuplicates: number;
   autoReconciledInvoices: number;
 }> {
@@ -1044,10 +1080,21 @@ export async function syncOpenBankingConnection(
     return {
       syncedAccounts: 0,
       importedTransactions: 0,
+      newTransactions: 0,
       skippedManualDuplicates: 0,
       autoReconciledInvoices: 0,
     };
   }
+
+  const [beforeCountRows]: any = await db.execute(sql`
+    SELECT COUNT(*) AS cnt
+    FROM bankStatementTransactions tx
+    INNER JOIN bankStatements bs
+      ON bs.id = tx.statementId AND bs.tenantId = tx.tenantId
+    WHERE tx.tenantId = ${tenantId}
+      AND LOWER(COALESCE(bs.fileType, '')) = 'psd2'
+  `);
+  const psd2TxCountBefore = Number(beforeCountRows?.[0]?.cnt || 0);
 
   // Load manually uploaded PDF/MT940/CSV transactions so PSD2 sync never duplicates transactions already uploaded as PDFs
   const [manualTxRows]: any = await db.execute(sql`
@@ -1340,15 +1387,27 @@ export async function syncOpenBankingConnection(
             lastError = ${msg}
         WHERE id = ${conn.id} AND tenantId = ${tenantId}
       `);
-      if (connectionId) throw connErr;
+      if (connectionId || !options?.isBackgroundCron) throw connErr;
     }
   }
+
+  const [afterCountRows]: any = await db.execute(sql`
+    SELECT COUNT(*) AS cnt
+    FROM bankStatementTransactions tx
+    INNER JOIN bankStatements bs
+      ON bs.id = tx.statementId AND bs.tenantId = tx.tenantId
+    WHERE tx.tenantId = ${tenantId}
+      AND LOWER(COALESCE(bs.fileType, '')) = 'psd2'
+  `);
+  const psd2TxCountAfter = Number(afterCountRows?.[0]?.cnt || 0);
+  const newTransactions = Math.max(0, psd2TxCountAfter - psd2TxCountBefore);
 
   const rec = await reconcileTenantBankTransactions(db, tenantId);
 
   return {
     syncedAccounts,
     importedTransactions,
+    newTransactions,
     skippedManualDuplicates,
     autoReconciledInvoices: rec.newlyMarkedCount,
   };
@@ -1437,7 +1496,10 @@ export function startOpenBankingCron(): void {
           sql`SELECT autoSyncEnabled FROM openBankingConfigs WHERE tenantId = ${tid} LIMIT 1`
         );
         if (cfgRows?.[0] && Number(cfgRows[0].autoSyncEnabled) === 0) continue;
-        await syncOpenBankingConnection(db, tid, undefined, { daysBack: 30 }).catch((e) => {
+        await syncOpenBankingConnection(db, tid, undefined, {
+          daysBack: 30,
+          isBackgroundCron: true,
+        }).catch((e) => {
           console.warn(`[OpenBanking Cron] Tenant ${tid} sync skipped:`, e?.message || e);
         });
       }

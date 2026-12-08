@@ -69,13 +69,19 @@ export function BankBalancesStrip({
   );
 
   const syncMutation = trpc.openBanking.syncNow.useMutation({
-    onSuccess: (res) => {
+    onSuccess: (res: any) => {
+      const newTx =
+        typeof res?.newTransactions === "number"
+          ? res.newTransactions
+          : res.importedTransactions;
       const recPart =
         res.autoReconciledInvoices > 0
           ? ` · ${res.autoReconciledInvoices} facturi bifate automat`
           : "";
       toast.success(
-        `Solduri sincronizate (${res.importedTransactions} tranzacții noi${recPart}).`
+        newTx > 0
+          ? `Sincronizat cu banca: ${newTx} tranzacții noi${recPart}.`
+          : `Solduri verificate la zi cu banca (nicio mișcare nouă)${recPart}.`
       );
       utils.bankStatements.accountBalances.invalidate();
       utils.bankStatements.list.invalidate();

@@ -95,7 +95,11 @@ export default function BankLedger() {
     [obStatusQuery.data?.connections]
   );
   const obSyncMutation = trpc.openBanking.syncNow.useMutation({
-    onSuccess: (res) => {
+    onSuccess: (res: any) => {
+      const newTx =
+        typeof res?.newTransactions === "number"
+          ? res.newTransactions
+          : res.importedTransactions;
       const recNote =
         res.autoReconciledInvoices > 0
           ? ` · ${res.autoReconciledInvoices} ${
@@ -105,7 +109,11 @@ export default function BankLedger() {
             }`
           : "";
       toast.success(
-        `Sincronizare PSD2 completă: ${res.importedTransactions} tranzacții preluate${recNote}.`
+        newTx > 0
+          ? `Sincronizat cu banca: ${newTx} ${
+              newTx === 1 ? "tranzacție nouă preluată" : "tranzacții noi preluate"
+            }${recNote}.`
+          : `Solduri și tranzacții verificate la zi cu banca (nicio mișcare nouă)${recNote}.`
       );
       refetch();
       obStatusQuery.refetch();
@@ -360,20 +368,34 @@ export default function BankLedger() {
             </span>
           </button>
 
-          {activeObConnections > 0 && (
-            <button
-              type="button"
-              onClick={() => obSyncMutation.mutate({ daysBack: 90 })}
-              disabled={obSyncMutation.isPending}
-              className="apple-btn-glass flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-full text-[12.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer disabled:opacity-50"
-            >
-              <RefreshCw
-                className={`w-3.5 h-3.5 ${obSyncMutation.isPending ? "animate-spin" : ""}`}
-                aria-hidden="true"
-              />
-              <span>Sincronizează PSD2</span>
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => {
+              if (activeObConnections > 0) {
+                obSyncMutation.mutate({ daysBack: 90 });
+              } else {
+                refetch();
+                utils.bankStatements.accountBalances.invalidate();
+              }
+            }}
+            disabled={obSyncMutation.isPending}
+            className="apple-btn-glass flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-full text-[12.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer disabled:opacity-50"
+            title={
+              activeObConnections > 0
+                ? "Sincronizează soldurile și tranzacțiile direct din bancă (PSD2) și reîmprospătează lista"
+                : "Reîmprospătează evidența bancară"
+            }
+          >
+            <RefreshCw
+              className={`w-3.5 h-3.5 ${
+                obSyncMutation.isPending || isLoading ? "animate-spin" : ""
+              }`}
+              aria-hidden="true"
+            />
+            <span>
+              {activeObConnections > 0 ? "Sincronizează" : "Actualizează"}
+            </span>
+          </button>
 
           <button
             type="button"
@@ -383,15 +405,6 @@ export default function BankLedger() {
           >
             <FileSpreadsheet className="w-3.5 h-3.5" />
             <span>Export Excel</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => refetch()}
-            className="apple-btn-glass flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-full text-[12.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? "animate-spin" : ""}`} />
-            <span>Actualizează</span>
           </button>
         </div>
       </div>
