@@ -1,5 +1,19 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-08 10:36 — Fix dublare la drag & drop pe facturi externe PDF, extracție completă sume/număr/VAT Amazon Business (multi-limbă UE) și aliniere grilă formular import
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  1. **Eliminat dublarea facturii la drag & drop în modalul de import (`ExternalInvoiceImportModal.tsx`, `ExternalInvoices.tsx`):**
+     - Oprit propagarea evenimentului `drop` (`e.stopPropagation()`) din modal către containerul paginii `/facturi-externe` (anterior, un singur PDF tras în fereastra de import declanșa atât `onDrop`-ul din modal, cât și `onDrop`-ul paginii de dedesubt, încărcând același PDF de două ori ca 2 facturi).
+  2. **Extracție completă din PDF-uri Amazon Business și facturi externe UE în germană/franceză/italiană/spaniolă/olandeză/engleză (`server/uploadRoute.ts`):**
+     - Suport pentru simbolul sau codul monedei plasat **după** sumă (`391,71 €`, `391,71 EUR`) și etichete multi-limbă (`Gesamtpreis`, `Zahlbetrag`, `Rechnungsbetrag`, `Montant total`, `Total TTC`, `Totale fattura`, `Importe total`, `Totaalbedrag` etc.), plus tabelul german `USt. Gesamt <Net> <TVA>`.
+     - Extracție corectă pentru `Rechnungsnummer` (`CZ61BB3KAEUI`), `Rechnungsdatum /Lieferdatum` (`2026-11-18`, cu prioritate față de `Bestelldatum`), lunile în limbile UE și codul de TVA tipărit explicit pe factură (`USt-IDNr. CZ681208919`, ignorând `WEEE-Reg.-Nr.` și CUI-ul propriu al firmei).
+  3. **Aliniere curată în grilă `4 × 2` a câmpurilor din modalul de import (`ExternalInvoiceImportModal.tsx`):**
+     - Înlocuit coloanele înguste `col-span-2` (unde etichetele `Total (cu TVA) *` și `TVA inclus [0%][19%][21%]` se rupeau pe două rânduri și decalau câmpurile pe verticală) cu o grilă simetrică pe 4 coloane egale, etichete cu înălțime fixă `h-5` și inputuri aliniate la pixel (`h-9`).
+- **Fișiere:** `server/{uploadRoute.ts,externalAndStatements.test.ts}`, `client/src/components/ExternalInvoiceImportModal.tsx`, `client/src/pages/ExternalInvoices.tsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npx vitest run` (`12/12` passed), `npm run build` (`0` erori) și verificare live Playwright cu PDF-ul real Amazon (`1` singură factură, `391.71 EUR`, aliniere geometrică `0px` decalaj), fără `git push`.
+
 ### 2026-12-07 18:22 — Curățare completă UI pe `Facturi Externe` (`ExternalInvoices.tsx`) la stilul minimalist din `Facturi Emise`
 - **Autor:** Antigravity
 - **Ce s-a făcut:** Eliminat toate iconițele decorative, badge-urile și culorile suplimentare (mov/portocaliu/verde), butonul redundant `Portal Contabil` și textele explicative lungi din antet, cardurile KPI și starea goală în `client/src/pages/ExternalInvoices.tsx`, aliniind pagina 1:1 cu paleta neutră, cardurile simple și tabelul curat din `Facturi Emise`.

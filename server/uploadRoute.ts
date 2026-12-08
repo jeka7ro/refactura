@@ -751,18 +751,18 @@ export function attachSagaClientiImportRoute(app: Express) {
 }
 
 const MONTH_NAME_MAP: Record<string, string> = {
-  jan: "01", january: "01", ian: "01", ianuarie: "01",
-  feb: "02", february: "02", februarie: "02",
-  mar: "03", march: "03", martie: "03",
-  apr: "04", april: "04", aprilie: "04",
-  may: "05", mai: "05",
-  jun: "06", june: "06", iun: "06", iunie: "06",
-  jul: "07", july: "07", iul: "07", iulie: "07",
-  aug: "08", august: "08",
-  sep: "09", sept: "09", september: "09", septembrie: "09",
-  oct: "10", october: "10", octombrie: "10",
-  nov: "11", november: "11", noi: "11", noiembrie: "11",
-  dec: "12", december: "12", decembrie: "12",
+  jan: "01", january: "01", ian: "01", ianuarie: "01", januar: "01", "jän": "01", janner: "01", janvier: "01", gennaio: "01", enero: "01", januari: "01",
+  feb: "02", february: "02", februarie: "02", februar: "02", "février": "02", fevrier: "02", febbraio: "02", febrero: "02", februari: "02",
+  mar: "03", march: "03", martie: "03", "mär": "03", "märz": "03", maerz: "03", mars: "03", marzo: "03", maart: "03",
+  apr: "04", april: "04", aprilie: "04", avril: "04", aprile: "04", abril: "04",
+  may: "05", mai: "05", maggio: "05", mayo: "05", mei: "05",
+  jun: "06", june: "06", iun: "06", iunie: "06", juni: "06", juin: "06", giugno: "06", junio: "06",
+  jul: "07", july: "07", iul: "07", iulie: "07", juli: "07", juillet: "07", luglio: "07", julio: "07",
+  aug: "08", august: "08", "août": "08", aout: "08", agosto: "08", augustus: "08",
+  sep: "09", sept: "09", september: "09", septembrie: "09", septembre: "09", settembre: "09", septiembre: "09",
+  oct: "10", october: "10", octombrie: "10", okt: "10", oktober: "10", octobre: "10", ottobre: "10", octubre: "10",
+  nov: "11", november: "11", noi: "11", noiembrie: "11", novembre: "11", noviembre: "11",
+  dec: "12", december: "12", decembrie: "12", dez: "12", dezember: "12", "décembre": "12", decembre: "12", dicembre: "12", diciembre: "12",
 };
 
 export function parseFlexibleDateToIso(raw?: string | null): string | null {
@@ -827,7 +827,7 @@ const KNOWN_GLOBAL_VENDORS: Array<{ pattern: RegExp; name: string; cui?: string 
   { pattern: /\bAnthropic,?\s*PBC\b/i, name: "Anthropic, PBC" },
   { pattern: /\bHetzner\s+Online\s+GmbH\b/i, name: "Hetzner Online GmbH", cui: "DE812871812" },
   { pattern: /\bAmazon\s+Web\s+Services\s+EMEA\s+SARL\b/i, name: "Amazon Web Services EMEA SARL", cui: "LU26888617" },
-  { pattern: /\bAmazon\s+EU\s+S\.?[aà]\.?r\.?l\.?\b/i, name: "Amazon EU S.à r.l.", cui: "LU20260743" },
+  { pattern: /\bAmazon\s+EU\s+S\.?\s*[aà]\.?\s*r\.?\s*l\.?/i, name: "Amazon EU S.à r.l.", cui: "LU20260743" },
   { pattern: /\bCloudflare,?\s*Inc\.?\b/i, name: "Cloudflare, Inc." },
   { pattern: /\bDigitalOcean,?\s*LLC\b/i, name: "DigitalOcean, LLC" },
   { pattern: /\bMicrosoft\s+Ireland\s+Operations\s+Limited\b/i, name: "Microsoft Ireland Operations Limited", cui: "IE8256796U" },
@@ -980,8 +980,19 @@ export async function extractExternalInvoiceMetadata(
   const combinedSource = `${text}\n${originalName}`;
 
   // 1. Currency
+  const mapCurrencyToken = (tok?: string | null): string | null => {
+    if (!tok) return null;
+    const u = tok.trim().toUpperCase();
+    if (u === "€" || u === "EUR" || u === "EURO") return "EUR";
+    if (u === "$" || u === "US$" || u === "USD") return "USD";
+    if (u === "£" || u === "GBP") return "GBP";
+    if (u === "LEI" || u === "RON") return "RON";
+    if (u === "CHF") return "CHF";
+    return null;
+  };
+
   let currency = "EUR";
-  if (/\bRON\b|\bLEI\b/i.test(text)) currency = "RON";
+  if (/\bRON\b|\bLEI\b/i.test(text) && !/\bEUR\b|€/.test(text)) currency = "RON";
   else if (/\bEUR\b|€/.test(text)) currency = "EUR";
   else if (/\bUSD\b|\bUS\$|\$(?=\s*\d)/.test(text)) currency = "USD";
   else if (/\bGBP\b|£/.test(text)) currency = "GBP";
@@ -993,31 +1004,50 @@ export async function extractExternalInvoiceMetadata(
   // 2. Supplier & CUI / EU VAT ID
   let supplierName: string | null = null;
   let supplierCUI: string | null = null;
+  let vendorFallbackCui: string | null = null;
   for (const v of KNOWN_GLOBAL_VENDORS) {
     if (v.pattern.test(combinedSource)) {
       supplierName = v.name;
-      if (v.cui) supplierCUI = v.cui;
+      if (v.cui) vendorFallbackCui = v.cui;
       break;
     }
   }
 
-  if (!supplierCUI && text) {
-    const vatMatches =
-      text.match(
-        /\b(?:IE[0-9A-Z]{7,9}|DE\d{9}|LU\d{8}|NL[0-9A-Z]{12}|FR[0-9A-Z]{11}|BE0?\d{9,10}|AT\s*U\d{8}|ES[0-9A-Z]{9}|IT\d{11}|PL\d{10}|CZ\d{8,10}|BG\d{9,10}|CY[0-9A-Z]{9}|EE\d{9}|HU\d{8}|RO\s*\d{2,10})\b/g
-      ) || [];
-    for (const candidate of vatMatches) {
-      const cleaned = candidate.replace(/\s+/g, "").toUpperCase();
+  // Prefer explicit VAT ID printed on the invoice (e.g. Amazon USt-IDNr. CZ681208919), excluding WEEE numbers & buyer's own CUI
+  if (text) {
+    const textWithoutWeee = text.replace(/WEEE-Reg\.?-Nr\.?\s*[A-Z]{2}\s*\d+/gi, " ");
+    const explicitVatRegex =
+      /(?:USt-IDNr\.?|USt-IdNr\.?|UID-Nr\.?|VAT\s*(?:ID|No\.?|Number|Reg(?:istration)?\.?\s*No\.?)|N[°o]?\s*(?:de\s+)?TVA(?:\s*intracommunautaire)?|BTW(?:-nummer|-id)?|Partita\s+IVA|Cod\s*(?:de\s*)?TVA)\s*[:#\-]?\s*([A-Z]{2}\s*[0-9A-Z]{6,12})\b/gi;
+    let evm: RegExpExecArray | null;
+    while ((evm = explicitVatRegex.exec(textWithoutWeee)) !== null) {
+      const cleaned = evm[1].replace(/\s+/g, "").toUpperCase();
       const bare = cleaned.replace(/^RO/, "");
       if (cleanTenantCui && bare === cleanTenantCui) continue;
       supplierCUI = cleaned;
       break;
     }
+
+    if (!supplierCUI) {
+      const vatMatches =
+        textWithoutWeee.match(
+          /\b(?:IE[0-9A-Z]{7,9}|DE\d{9}|LU\d{8}|NL[0-9A-Z]{12}|FR[0-9A-Z]{11}|BE0?\d{9,10}|AT\s*U\d{8}|ES[0-9A-Z]{9}|IT\d{11}|PL\d{10}|CZ\d{8,10}|BG\d{9,10}|CY[0-9A-Z]{9}|EE\d{9}|HU\d{8}|RO\s*\d{6,10})\b/g
+        ) || [];
+      for (const candidate of vatMatches) {
+        const cleaned = candidate.replace(/\s+/g, "").toUpperCase();
+        const bare = cleaned.replace(/^RO/, "");
+        if (cleanTenantCui && bare === cleanTenantCui) continue;
+        supplierCUI = cleaned;
+        break;
+      }
+    }
+  }
+  if (!supplierCUI && vendorFallbackCui) {
+    supplierCUI = vendorFallbackCui;
   }
 
   if (!supplierName && text) {
     const supLabelMatch = text.match(
-      /(?:Furnizor|Supplier|Issued\s+by|Seller|Vendor|From)\s*[:\-]\s*([A-Z0-9][A-Za-z0-9\s.,&()\-]{2,70}?)(?=\s+(?:CIF|CUI|VAT|Tax|Reg|Address|Adresa|Client|Customer|Bill\s+to|Invoice|\d{2}[./-]\d{2}))/i
+      /(?:Furnizor|Supplier|Issued\s+by|Sold\s+by|Verkauft\s+von|Vendu\s+par|Seller|Vendor|From)\s*[:\-]?\s*([A-Z0-9][A-Za-z0-9À-ÿ\s.,&()\-]{2,70}?)(?=\s+(?:USt-IDNr|CIF|CUI|VAT|Tax|Reg|Address|Adresa|Client|Customer|Bill\s+to|Invoice|\d{2}\s+[A-Za-z]+|\d{2}[./-]\d{2})|\r|\n)/i
     );
     if (supLabelMatch) {
       const cand = supLabelMatch[1].trim();
@@ -1030,7 +1060,7 @@ export async function extractExternalInvoiceMetadata(
   if (!supplierName && text) {
     const companyMatches =
       text.match(
-        /\b([A-Z][A-Za-z0-9&.,\- ]{2,55}\s+(?:Limited|Ltd\.?|GmbH|S\.?A\.?R\.?L\.?|B\.?V\.?|Inc\.?|L\.?L\.?C\.?|PBC|O[ÜU]|S\.?R\.?L\.?|S\.?A\.?))\b/g
+        /\b([A-Z][A-Za-z0-9À-ÿ&.,\- ]{2,55}\s+(?:Limited|Ltd\.?|GmbH|S\.?[aà]\s*r\.?l\.?|S\.?A\.?R\.?L\.?|B\.?V\.?|Inc\.?|L\.?L\.?C\.?|PBC|O[ÜU]|S\.?R\.?L\.?|S\.?A\.?))\b/g
       ) || [];
     for (const cand of companyMatches) {
       const trimmed = cand.trim();
@@ -1040,11 +1070,11 @@ export async function extractExternalInvoiceMetadata(
     }
   }
 
-  // 3. Invoice number
+  // 3. Invoice number (EN, RO, DE, FR, IT, ES, NL)
   let invoiceNumber: string | null = null;
   if (text) {
     const invMatch = text.match(
-      /(?:Invoice\s*(?:number|no\.?|#)|Factur[aă]\s*(?:seria\s*[A-Z0-9]+\s*)?(?:nr\.?|num[aă]r)?|Receipt\s*(?:number|no\.?|#)|Document\s*(?:no\.?|number))\s*[:#\-]?\s*([A-Z0-9][A-Z0-9\-\/_]{2,32})/i
+      /(?:Rechnungsnummer|Rechnungs-Nr\.?|Belegnummer|Gutschriftsnummer|Invoice\s*(?:number|no\.?|#|ID)|Credit\s+note\s*(?:number|no\.?|#)|Num[ée]ro\s+de\s+facture|Facture\s*n[°o]\.?|Factuurnummer|Numero\s+fattura|N[úu]mero\s+de\s+factura|Factur[aă]\s*(?:seria\s*[A-Z0-9]+\s*)?(?:nr\.?|num[aă]r)?|Receipt\s*(?:number|no\.?|#)|Document\s*(?:no\.?|number))\s*[:#\-]?\s*([A-Z0-9][A-Z0-9\-\/_]{2,32})/i
     );
     if (invMatch && /\d/.test(invMatch[1])) {
       invoiceNumber = invMatch[1].trim();
@@ -1056,17 +1086,17 @@ export async function extractExternalInvoiceMetadata(
     if (fnMatch) invoiceNumber = fnMatch[1];
   }
 
-  // 4. Issue Date & Due Date
+  // 4. Issue Date & Due Date (prioritize explicit invoice date over order date)
   let issueDate: string | null = null;
   let dueDate: string | null = null;
   if (text) {
     const issueLabelMatch = text.match(
-      /(?:Invoice\s+date|Date\s+of\s+issue|Issue\s+date|Data\s+emiterii|Data\s+facturii|Date)\s*[:\-]?\s*([A-Za-z0-9,./\-\s]{6,22})/i
+      /(?:Rechnungsdatum(?:\s*\/\s*Lieferdatum)?|Ausstellungsdatum|Invoice\s+date|Date\s+of\s+issue|Issue\s+date|Date\s+de\s+(?:la\s+)?facture|Date\s+d['’][ée]mission|Factuurdatum|Data\s+(?:della\s+)?fattura|Fecha\s+de\s+(?:la\s+)?factura|Data\s+emiterii|Data\s+facturii|Date)\s*[:\-]?\s*([A-Za-zÀ-ÿ0-9,./\-\s]{6,28})/i
     );
     if (issueLabelMatch) issueDate = parseFlexibleDateToIso(issueLabelMatch[1]);
 
     const dueLabelMatch = text.match(
-      /(?:Due\s+date|Payment\s+due|Data\s+scaden[tț]ei|Scaden[tț][aă]|Termen\s+plat[aă])\s*[:\-]?\s*([A-Za-z0-9,./\-\s]{6,22})/i
+      /(?:F[äa]lligkeitsdatum|Zahlbar\s+bis|Due\s+date|Payment\s+due|Date\s+d['’][ée]ch[ée]ance|Vervaldatum|Data\s+scadenza|Fecha\s+de\s+vencimiento|Data\s+scaden[tț]ei|Scaden[tț][aă]|Termen\s+plat[aă])\s*[:\-]?\s*([A-Za-zÀ-ÿ0-9,./\-\s]{6,28})/i
     );
     if (dueLabelMatch) dueDate = parseFlexibleDateToIso(dueLabelMatch[1]);
 
@@ -1078,21 +1108,56 @@ export async function extractExternalInvoiceMetadata(
     issueDate = parseFlexibleDateToIso(originalName);
   }
 
-  // 5. Total & VAT
+  // 5. Total & VAT (supports leading OR trailing currency symbols/codes like "391,71 €", DE/FR/IT/ES/NL/EN/RO)
   let total: string | null = null;
   let totalVAT: string | null = null;
   if (text) {
-    const totalMatch = text.match(
-      /(?:Total\s*(?:de\s*plat[aă]|cu\s*TVA|general|amount|due|payable|in\s+[A-Z]{3})?|Amount\s*(?:due|paid|charged)|Grand\s*total|Balance\s*due)\s*[:\-]?\s*(?:EUR|USD|RON|LEI|GBP|CHF|€|\$|£)?\s*(-?[0-9]{1,3}(?:[.,][0-9]{3})*[.,][0-9]{2}|-?[0-9]+[.,][0-9]{2})/i
+    const amtPattern = `(-?[0-9]{1,3}(?:[.,\\s][0-9]{3})*[.,][0-9]{2}|-?[0-9]+[.,][0-9]{2})`;
+    const curPattern = `(EUR|EURO|USD|US\\$|RON|LEI|GBP|CHF|€|\\$|£)`;
+    const totalRegex = new RegExp(
+      `(?:Zahlbetrag|Gesamtpreis|Gesamtbetrag|Rechnungsbetrag|Endbetrag|Total\\s*(?:TTC|de\\s*plat[aă]|cu\\s*TVA|factur[aă]|general|amount|due|payable|charged|in\\s+[A-Z]{3})?|Invoice\\s*total|Amount\\s*(?:due|paid|charged|payable)|Grand\\s*total|Balance\\s*due|Montant\\s*(?:total|TTC|pay[ée]|[àa]\\s*payer)|Net\\s*[àa]\\s*payer|Totaalbedrag|Totaal\\s*(?:incl\\.?\\s*btw)?|Te\\s*betalen|Totale\\s*(?:fattura|documento|da\\s*pagare)|Importo\\s*totale|Importe\\s*total|Total\\s*a\\s*pagar)\\s*[:\\-]?\\s*(?:${curPattern}\\s*)?${amtPattern}(?:\\s*${curPattern})?`,
+      "gi"
     );
-    if (totalMatch) {
-      total = parseFlexibleAmount(totalMatch[1]);
+
+    let tm: RegExpExecArray | null;
+    while ((tm = totalRegex.exec(text)) !== null) {
+      const parsed = parseFlexibleAmount(tm[2]);
+      if (parsed !== null) {
+        total = parsed;
+        const detectedCur = mapCurrencyToken(tm[1]) || mapCurrencyToken(tm[3]);
+        if (detectedCur) currency = detectedCur;
+        break;
+      }
     }
-    const vatMatch = text.match(
-      /(?:Total\s*TVA|Valoare\s*TVA|TVA|VAT(?:\s*amount)?|Tax(?:\s*amount)?)\s*(?:\(\d+(?:[.,]\d+)?%\))?\s*[:\-]?\s*(?:EUR|USD|RON|LEI|GBP|CHF|€|\$|£)?\s*(-?[0-9]{1,3}(?:[.,][0-9]{3})*[.,][0-9]{2}|-?[0-9]+[.,][0-9]{2})/i
+
+    // Special 2-column German VAT summary table: "USt. Gesamt <Net> € <VAT> €"
+    const deVatSummary = text.match(
+      new RegExp(
+        `USt\\.?\\s*Gesamt\\s+(?:${curPattern}\\s*)?${amtPattern}(?:\\s*${curPattern})?\\s+(?:${curPattern}\\s*)?${amtPattern}(?:\\s*${curPattern})?`,
+        "i"
+      )
     );
-    if (vatMatch) {
-      totalVAT = parseFlexibleAmount(vatMatch[1]);
+    if (deVatSummary) {
+      totalVAT = parseFlexibleAmount(deVatSummary[5]);
+    }
+
+    if (totalVAT === null) {
+      const vatRegex = new RegExp(
+        `(?:Total\\s*TVA|Valoare\\s*TVA|Total\\s*VAT|VAT\\s*amount|Tax\\s*amount|Montant\\s*TVA|TVA\\s*collect[ée]e|Gesamt\\s*USt\\.?|MwSt\\.?(?:\\s*-?\\s*Betrag)?|BTW-bedrag|Totale\\s*IVA|Importe\\s*IVA)\\s*(?:\\(\\d+(?:[.,]\\d+)?%\\))?\\s*[:\\-]?\\s*(?:${curPattern}\\s*)?${amtPattern}(?:\\s*${curPattern})?`,
+        "i"
+      );
+      const vm = text.match(vatRegex);
+      if (vm) {
+        totalVAT = parseFlexibleAmount(vm[2]);
+      }
+    }
+
+    if (total !== null && totalVAT !== null) {
+      const tNum = Math.abs(parseFloat(total));
+      const vNum = Math.abs(parseFloat(totalVAT));
+      if (vNum > tNum + 0.01) {
+        totalVAT = "0.00";
+      }
     }
   }
 

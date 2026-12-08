@@ -275,4 +275,34 @@ describe("External Non-SPV Invoice & Bank Statement Parsers", () => {
     expect(recalculated.recalculatedFromForeign).toBe(true);
     expect(recalculated.unitPrice).toBe(53.49);
   });
+
+  it("extracts total, invoice number, dispatch VAT ID, and invoice date from multi-page German Amazon Business PDFs", async () => {
+    const fakePdfStream = [
+      "%PDF-1.4",
+      "1 0 obj << >> stream",
+      "BT",
+      "(Rechnung Stammkapital: 37.500 EUR WEEE-Reg.-Nr. DE 89633988 Seite 1 von 2) Tj 0 -14 Td",
+      "(USt. Gesamt 391,71 EUR 0,00 EUR CZK0.00 Gesamtpreis 391,71 EUR) Tj 0 -14 Td",
+      "(Bestelldatum 17 November 2026 Verkauft von Amazon EU S.a r.l. USt-IDNr. CZ681208919) Tj 0 -14 Td",
+      "(Rechnungsdatum /Lieferdatum 18 November 2026 Rechnungsnummer CZ61BB3KAEUI Zahlbetrag 391,71 EUR) Tj 0 -14 Td",
+      "(TRADE INVEST NETWORK USt-IDNr. RO42322117 Seite 2 von 2 Rechnung Rechnungsnummer CZ61BB3KAEUI) Tj",
+      "ET",
+      "endstream endobj",
+    ].join("\n");
+
+    const extracted = await extractExternalInvoiceMetadata(
+      Buffer.from(fakePdfStream, "latin1"),
+      "invoice.pdf",
+      "RO42322117",
+      "TRADE INVEST NETWORK S.R.L."
+    );
+
+    expect(extracted.supplierName).toBe("Amazon EU S.à r.l.");
+    expect(extracted.supplierCUI).toBe("CZ681208919");
+    expect(extracted.invoiceNumber).toBe("CZ61BB3KAEUI");
+    expect(extracted.issueDate).toBe("2026-11-18");
+    expect(extracted.currency).toBe("EUR");
+    expect(extracted.total).toBe("391.71");
+    expect(extracted.totalVAT).toBe("0.00");
+  });
 });

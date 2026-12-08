@@ -343,6 +343,7 @@ export default function ExternalInvoices() {
 
   const handlePageDrop = (e: React.DragEvent) => {
     e.preventDefault();
+    if (showImportModal) return;
     const files = Array.from(e.dataTransfer.files || []);
     if (files.length > 0) openImportModal(files);
   };
