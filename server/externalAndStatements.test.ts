@@ -16,7 +16,15 @@ import {
   parseBankTxDate,
 } from "./bankStatementTransactions";
 import { groupStatementsByMonth } from "../client/src/lib/statementMonthGroups";
-import { detectPartnerCountry, toSagaXmlBuffer } from "./sagaXmlGenerator";
+import {
+  detectPartnerCountry,
+  toSagaXmlBuffer,
+  detectReverseChargeFlag,
+  detectTvaLaIncasareFlag,
+  parseUblInvoiceLinesForPrecision,
+  reconcileSagaLineMath,
+  resolveSagaGestiuneName,
+} from "./sagaXmlGenerator";
 import {
   guessMimeTypeFromName,
   saveStoredFile,
@@ -572,5 +580,119 @@ describe("External Non-SPV Invoice & Bank Statement Parsers", () => {
     expect(parsedCsv.transactions).toHaveLength(2);
     expect(parsedCsv.transactions[0].runningBalance).toBe(1816.26);
     expect(parsedCsv.transactions[1].runningBalance).toBe(1767.26);
+  });
+
+  it("reconciles SAGA NIR line math cleanly: positive unit prices on discounts, 3-decimal SPV quantities, and 4-decimal prices without altering partial receptions", () => {
+    // 1. Discount line with qty = 1 and negative unitPrice (Holver Rabat 3%) -> qty = -1, price = +615.34
+    expect(
+      reconcileSagaLineMath({
+        rawQty: 1,
+        rawPrice: -615.34,
+        rawTotal: -615.34,
+      })
+    ).toEqual({
+      qty: -1,
+      price: 615.34,
+      lineVal: -615.34,
+    });
+
+    // 2. 3-decimal SPV InvoicedQuantity (6.091 mp stored as 6.09 in DB) -> restores 6.091 in XML
+    const ublXml = `
+      <Invoice>
+        <cac:InvoiceLine>
+          <cbc:ID>1</cbc:ID>
+          <cbc:InvoicedQuantity unitCode="MTK">6.091</cbc:InvoicedQuantity>
+          <cbc:LineExtensionAmount currencyID="RON">5681.01</cbc:LineExtensionAmount>
+          <cac:Price><cbc:PriceAmount currencyID="RON">932.69</cbc:PriceAmount></cac:Price>
+        </cac:InvoiceLine>
+      </Invoice>
+    `;
+    const spvLines = parseUblInvoiceLinesForPrecision(ublXml);
+    expect(
+      reconcileSagaLineMath({
+        rawQty: 6.09,
+        rawPrice: 932.69,
+        rawTotal: 5681.01,
+        spvXmlLines: spvLines,
+      })
+    ).toEqual({
+      qty: 6.091,
+      price: 932.69,
+      lineVal: 5681.01,
+    });
+
+    // 3. Partial reception (received 3.00 out of 6.091) -> MUST NOT overwrite received quantity!
+    expect(
+      reconcileSagaLineMath({
+        rawQty: 3,
+        rawPrice: 932.69,
+        rawTotal: 2798.07,
+        spvXmlLines: spvLines,
+      })
+    ).toEqual({
+      qty: 3,
+      price: 932.69,
+      lineVal: 2798.07,
+    });
+
+    // 4. 4-decimal unit price derivation when DB stored 2-decimal rounded unitPrice (50 * 2.9136 = 145.68)
+    expect(
+      reconcileSagaLineMath({
+        rawQty: 50,
+        rawPrice: 2.91,
+        rawTotal: 145.68,
+      })
+    ).toEqual({
+      qty: 50,
+      price: 2.9136,
+      lineVal: 145.68,
+    });
+  });
+
+  it("detects TVA la incasare, domestic reverse charge, and SAGA gestiune mapping accurately", () => {
+    expect(
+      detectTvaLaIncasareFlag({
+        rawXml: `<Invoice><cbc:Note>TVA LA INCASARE#150 EURO+TVA</cbc:Note></Invoice>`,
+      })
+    ).toBe(true);
+    expect(
+      detectTvaLaIncasareFlag({
+        rawXml: `<Invoice><cac:InvoicePeriod><cbc:DescriptionCode>432</cbc:DescriptionCode></cac:InvoicePeriod></Invoice>`,
+      })
+    ).toBe(true);
+    expect(
+      detectTvaLaIncasareFlag({
+        rawXml: `<Invoice><cbc:Note>Comanda SO-362340</cbc:Note><cbc:TaxPointDate>2026-10-28</cbc:TaxPointDate></Invoice>`,
+      })
+    ).toBe(false);
+    expect(
+      detectTvaLaIncasareFlag({
+        rawXml: `<Invoice><cbc:Note>Nu aplica TVA la incasare</cbc:Note></Invoice>`,
+      })
+    ).toBe(false);
+
+    expect(
+      detectReverseChargeFlag({
+        partnerCui: "RO13312578",
+        totalTva: 0,
+        rawXml: `<Invoice><cac:TaxCategory><cbc:ID>AE</cbc:ID><cbc:TaxExemptionReason>taxare inversa</cbc:TaxExemptionReason></cac:TaxCategory></Invoice>`,
+      })
+    ).toBe(true);
+    expect(
+      detectReverseChargeFlag({
+        partnerCui: "48777754",
+        totalTva: 0,
+        rawXml: `<Invoice><cac:TaxCategory><cbc:ID>O</cbc:ID></cac:TaxCategory></Invoice>`,
+      })
+    ).toBe(false);
+
+    const gestiuni = [
+      { cod: "0001", denumire: "ATELIER TAMPLARIE" },
+      { cod: "0002", denumire: "PARC AUTO-UTILAJE" },
+    ];
+    expect(resolveSagaGestiuneName("0001", gestiuni)).toBe("ATELIER TAMPLARIE");
+    expect(resolveSagaGestiuneName("2", gestiuni)).toBe("PARC AUTO-UTILAJE");
+    expect(resolveSagaGestiuneName(null, gestiuni, "0001")).toBe("ATELIER TAMPLARIE");
+    expect(resolveSagaGestiuneName("", gestiuni, "")).toBe("");
   });
 });

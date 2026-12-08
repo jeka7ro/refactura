@@ -93,15 +93,39 @@ export default function NIRList() {
   const simulateNirImportMut = trpc.saga.simulateNirImport.useMutation();
   const [simulatorOpen, setSimulatorOpen] = useState(false);
   const [simulationData, setSimulationData] = useState<SagaSimulationResult | null>(null);
-
-  const handleSimulateSaga = async (params: {
+  const [simTargetParams, setSimTargetParams] = useState<{
     nirId?: number;
     nirIds?: number[];
-  }) => {
+  }>({});
+  const [simDefaultGestiune, setSimDefaultGestiune] = useState("");
+  const [simOnlyFinalized, setSimOnlyFinalized] = useState(false);
+
+  const handleSimulateSaga = async (
+    params: {
+      nirId?: number;
+      nirIds?: number[];
+    },
+    overrideOpts?: { defaultGestiune?: string; onlyFinalized?: boolean }
+  ) => {
+    setSimTargetParams(params);
     setSimulatorOpen(true);
-    setSimulationData(null);
+    if (!overrideOpts) {
+      setSimulationData(null);
+    }
+    const effGestiune =
+      overrideOpts?.defaultGestiune !== undefined
+        ? overrideOpts.defaultGestiune
+        : simDefaultGestiune;
+    const effOnlyFin =
+      overrideOpts?.onlyFinalized !== undefined
+        ? overrideOpts.onlyFinalized
+        : simOnlyFinalized;
     try {
-      const res = await simulateNirImportMut.mutateAsync(params);
+      const res = await simulateNirImportMut.mutateAsync({
+        ...params,
+        defaultGestiune: effGestiune || undefined,
+        onlyFinalized: effOnlyFin || undefined,
+      });
       setSimulationData(res as SagaSimulationResult);
     } catch (e: any) {
       toast.error("Eroare la simularea importului SAGA: " + (e?.message || e));
@@ -1459,6 +1483,18 @@ export default function NIRList() {
         onOpenChange={setSimulatorOpen}
         loading={simulateNirImportMut.isPending}
         data={simulationData}
+        defaultGestiune={simDefaultGestiune}
+        onlyFinalized={simOnlyFinalized}
+        onOptionsChange={(opts) => {
+          const nextGest = opts.defaultGestiune ?? "";
+          const nextFin = Boolean(opts.onlyFinalized);
+          setSimDefaultGestiune(nextGest);
+          setSimOnlyFinalized(nextFin);
+          handleSimulateSaga(simTargetParams, {
+            defaultGestiune: nextGest,
+            onlyFinalized: nextFin,
+          });
+        }}
       />
     </div>
   );

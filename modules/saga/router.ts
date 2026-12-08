@@ -549,6 +549,8 @@ export const sagaRouter = router({
           nirIds: z.array(z.number()).optional(),
           month: z.number().optional(),
           year: z.number().optional(),
+          defaultGestiune: z.string().optional(),
+          onlyFinalized: z.boolean().optional(),
         })
         .optional()
     )
@@ -562,6 +564,8 @@ export const sagaRouter = router({
       const xml = await generateSagaNirXML(tenantId, targetIds, {
         month: input?.month,
         year: input?.year,
+        defaultGestiune: input?.defaultGestiune,
+        onlyFinalized: input?.onlyFinalized,
       });
       const company = await getTenantCompanyProfile(tenantId);
       const safeCui = company.cui.replace(/^RO/i, "").trim() || "EXPORT";
@@ -586,6 +590,8 @@ export const sagaRouter = router({
           nirIds: z.array(z.number()).optional(),
           month: z.number().optional(),
           year: z.number().optional(),
+          defaultGestiune: z.string().optional(),
+          onlyFinalized: z.boolean().optional(),
           draftNir: z
             .object({
               id: z.number().optional(),

@@ -63,6 +63,8 @@ export interface SimulatedSagaDocument {
   furnizorCui: string;
   isNewSupplier: boolean;
   tvaIncasare: boolean;
+  taxareInversa?: boolean;
+  nirStatus?: string;
   dataDoc: string;
   dataScadenta: string;
   moneda: string;
@@ -82,6 +84,14 @@ export interface SagaSimulationResult {
   companyCui: string;
   filename: string;
   xml: string;
+  newArticlesXml?: string;
+  newArticlesFilename?: string;
+  newArticlesCount?: number;
+  availableGestiuni?: Array<{
+    cod: string;
+    denumire: string;
+    tipGestiune: string;
+  }>;
   documents: SimulatedSagaDocument[];
   summary: {
     totalDocuments: number;
@@ -99,6 +109,9 @@ interface SagaImportSimulatorModalProps {
   onOpenChange: (open: boolean) => void;
   loading: boolean;
   data: SagaSimulationResult | null;
+  defaultGestiune?: string;
+  onlyFinalized?: boolean;
+  onOptionsChange?: (opts: { defaultGestiune?: string; onlyFinalized?: boolean }) => void;
 }
 
 function formatSagaNumber(val: number, decimals = 2): string {
@@ -120,12 +133,16 @@ export function SagaImportSimulatorModal({
   onOpenChange,
   loading,
   data,
+  defaultGestiune = "",
+  onlyFinalized = false,
+  onOptionsChange,
 }: SagaImportSimulatorModalProps) {
   const [selectedDocIdx, setSelectedDocIdx] = useState(0);
   const [selectedLineIdx, setSelectedLineIdx] = useState(0);
   const [showRawXml, setShowRawXml] = useState(false);
   const [showWarningsPanel, setShowWarningsPanel] = useState(true);
   const [savingXml, setSavingXml] = useState(false);
+  const [savingArtXml, setSavingArtXml] = useState(false);
 
   useEffect(() => {
     if (open) {
@@ -165,6 +182,30 @@ export function SagaImportSimulatorModal({
     }
   };
 
+  const handleSaveNewArticlesXml = async () => {
+    if (!data?.newArticlesXml) return;
+    setSavingArtXml(true);
+    try {
+      const savedName = await saveWithFilePicker(
+        {
+          suggestedName: data.newArticlesFilename || "ART_NOI.xml",
+          acceptMimeType: "text/xml",
+          description: "Nomenclator Articole Noi SAGA C",
+          extensions: [".xml"],
+          pickerId: "saga_art_xml_export",
+        },
+        async () => encodeWindows1250Blob(data.newArticlesXml!)
+      );
+      if (savedName) {
+        toast.success(`Fișierul de articole SAGA a fost salvat: ${savedName}`);
+      }
+    } catch (e: any) {
+      toast.error(e?.message || "Eroare la salvarea articolelor XML");
+    } finally {
+      setSavingArtXml(false);
+    }
+  };
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
@@ -191,7 +232,51 @@ export function SagaImportSimulatorModal({
           </div>
 
           {/* Right Window Controls + Quick XML Actions */}
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 flex-wrap shrink-0">
+            {onOptionsChange && data?.availableGestiuni && data.availableGestiuni.length > 0 && (
+              <select
+                value={defaultGestiune}
+                disabled={loading}
+                onChange={(e) =>
+                  onOptionsChange({
+                    defaultGestiune: e.target.value,
+                    onlyFinalized,
+                  })
+                }
+                title="Completează în XML gestiunea pe NIR-urile fără gestiune (fără a modifica NIR-ul salvat)"
+                className="apple-btn-glass h-7 px-2.5 rounded-full text-[11px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] outline-none cursor-pointer max-w-[205px]"
+              >
+                <option value="">Gestiune XML: din NIR</option>
+                {data.availableGestiuni.map((g) => (
+                  <option key={g.cod || g.denumire} value={g.denumire}>
+                    {g.cod ? `${g.cod} · ` : ""}
+                    {g.denumire}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            {onOptionsChange && (
+              <label
+                title="Exportă doar NIR-urile cu status Finalizat (fără Draft)"
+                className="apple-btn-glass h-7 px-2.5 rounded-full text-[11px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <input
+                  type="checkbox"
+                  checked={onlyFinalized}
+                  disabled={loading}
+                  onChange={(e) =>
+                    onOptionsChange({
+                      defaultGestiune,
+                      onlyFinalized: e.target.checked,
+                    })
+                  }
+                  className="w-3 h-3 rounded cursor-pointer"
+                />
+                <span>Doar finalizate</span>
+              </label>
+            )}
+
             {data && (
               <>
                 <button
@@ -202,6 +287,22 @@ export function SagaImportSimulatorModal({
                   <Code2 className="w-3.5 h-3.5 text-[#0071e3] dark:text-[#64d2ff]" />
                   <span>{showRawXml ? "Înapoi la fereastra SAGA" : "Vezi XML generat"}</span>
                 </button>
+                {(data.newArticlesCount ?? 0) > 0 && data.newArticlesXml && (
+                  <button
+                    type="button"
+                    disabled={savingArtXml}
+                    onClick={handleSaveNewArticlesXml}
+                    title="Descarcă ART_...xml cu articolele noi (088...) pentru import în SAGA C înainte de facturi"
+                    className="apple-btn-glass h-7 px-3 text-[11.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] flex items-center gap-1.5 cursor-pointer tabular-nums"
+                  >
+                    {savingArtXml ? (
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                    ) : (
+                      <Download className="w-3 h-3" />
+                    )}
+                    <span>Articole Noi ({data.newArticlesCount})</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   disabled={savingXml}

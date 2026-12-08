@@ -117,6 +117,8 @@ export function normalizeSagaUm(rawUnit?: string | null): string {
     PR: "per",
     BG: "sac",
     XBG: "sac",
+    KWH: "kwh",
+    MWH: "mwh",
   };
   return map[upper] || trimmed;
 }
@@ -581,7 +583,7 @@ const EU_COUNTRIES_NO_RO = new Set([
   "SE", "SI", "SK",
 ]);
 
-function detectReverseChargeFlag(opts: {
+export function detectReverseChargeFlag(opts: {
   notes?: string | null;
   rawXml?: string | null;
   totalTva?: number;
@@ -593,7 +595,14 @@ function detectReverseChargeFlag(opts: {
     return true;
   }
   const xml = String(opts.rawXml || "");
-  if (xml && (/<(?:cbc:)?ID>\s*AE\s*<\/(?:cbc:)?ID>/i.test(xml) || /VATEX-EU-AE/i.test(xml))) {
+  if (
+    xml &&
+    (/<(?:cbc:)?ID>\s*AE\s*<\/(?:cbc:)?ID>/i.test(xml) ||
+      /VATEX-EU-AE/i.test(xml) ||
+      /<(?:cbc:)?TaxExemptionReason[^>]*>[\s\S]*?(?:taxare\s*invers|reverse\s*charge|autolichidare|art\.?\s*331)[\s\S]*?<\/(?:cbc:)?TaxExemptionReason>/i.test(
+        xml
+      ))
+  ) {
     return true;
   }
   if (opts.totalTva !== undefined && Math.abs(opts.totalTva) < 0.005) {
@@ -604,6 +613,189 @@ function detectReverseChargeFlag(opts: {
     }
   }
   return false;
+}
+
+export function detectTvaLaIncasareFlag(opts: {
+  notes?: string | null;
+  rawXml?: string | null;
+}): boolean {
+  const negPattern =
+    /\b(?:nu\s+aplic[aă]|f[aă]r[aă]|neaplicare)\s+tva\s+la\s+[iî]ncasare\b|tva\s+la\s+[iî]ncasare\s*[:=-]\s*nu\b/i;
+
+  const xml = String(opts.rawXml || "");
+  if (xml) {
+    // Official EN 16931 / CIUS-RO BT-8 code 432 = Paid date (TVA la încasare)
+    if (/<(?:cbc:)?DescriptionCode[^>]*>\s*432\s*<\/(?:cbc:)?DescriptionCode>/i.test(xml)) {
+      return true;
+    }
+    const noteBlocks = xml.match(/<(?:cbc:)?Note[^>]*>[\s\S]*?<\/(?:cbc:)?Note>/gi) || [];
+    for (const nb of noteBlocks) {
+      const inner = nb.replace(/<[^>]+>/g, " ");
+      if (/tva\s+la\s+[iî]ncasare/i.test(inner) && !negPattern.test(inner)) {
+        return true;
+      }
+    }
+  }
+
+  const txt = String(opts.notes || "");
+  if (txt && /tva\s+la\s+[iî]ncasare/i.test(txt) && !negPattern.test(txt)) {
+    return true;
+  }
+
+  return false;
+}
+
+export interface UblPrecisionLine {
+  qty: number;
+  price: number | null;
+  lineExt: number;
+}
+
+export function parseUblInvoiceLinesForPrecision(rawXml?: string | null): UblPrecisionLine[] {
+  if (!rawXml) return [];
+  const lines: UblPrecisionLine[] = [];
+  const blocks =
+    String(rawXml).match(/<(?:cac:)?InvoiceLine\b[\s\S]*?<\/(?:cac:)?InvoiceLine>/gi) || [];
+  for (const b of blocks) {
+    const qtyStr = b.match(
+      /<(?:cbc:)?InvoicedQuantity[^>]*>\s*([+-]?\d+(?:\.\d+)?)\s*<\/(?:cbc:)?InvoicedQuantity>/i
+    )?.[1];
+    const extStr = b.match(
+      /<(?:cbc:)?LineExtensionAmount[^>]*>\s*([+-]?\d+(?:\.\d+)?)\s*<\/(?:cbc:)?LineExtensionAmount>/i
+    )?.[1];
+    if (!qtyStr || !extStr) continue;
+    const qty = parseFloat(qtyStr);
+    const lineExt = parseFloat(extStr);
+    if (!Number.isFinite(qty) || !Number.isFinite(lineExt)) continue;
+
+    let price: number | null = null;
+    const priceBlock = b.match(/<(?:cac:)?Price\b[\s\S]*?<\/(?:cac:)?Price>/i)?.[0] || "";
+    const priceAmtStr = priceBlock.match(
+      /<(?:cbc:)?PriceAmount[^>]*>\s*([+-]?\d+(?:\.\d+)?)\s*<\/(?:cbc:)?PriceAmount>/i
+    )?.[1];
+    const baseQtyStr = priceBlock.match(
+      /<(?:cbc:)?BaseQuantity[^>]*>\s*([+-]?\d+(?:\.\d+)?)\s*<\/(?:cbc:)?BaseQuantity>/i
+    )?.[1];
+    if (priceAmtStr) {
+      const pVal = parseFloat(priceAmtStr);
+      const bVal = baseQtyStr ? parseFloat(baseQtyStr) : 1;
+      if (Number.isFinite(pVal) && Number.isFinite(bVal) && bVal > 0) {
+        price = pVal / bVal;
+      }
+    }
+    lines.push({ qty, price, lineExt });
+  }
+  return lines;
+}
+
+export function reconcileSagaLineMath(opts: {
+  rawQty: number;
+  rawPrice: number;
+  rawTotal?: number | null;
+  spvXmlLines?: UblPrecisionLine[];
+  usedSpvIndices?: Set<number>;
+}): { qty: number; price: number; lineVal: number } {
+  let qty = Number.isFinite(opts.rawQty) ? opts.rawQty : 0;
+  let price = Number.isFinite(opts.rawPrice) ? opts.rawPrice : 0;
+  const hasExplicitTotal =
+    opts.rawTotal !== null &&
+    opts.rawTotal !== undefined &&
+    Number.isFinite(opts.rawTotal) &&
+    opts.rawTotal !== 0;
+
+  let lineVal = hasExplicitTotal
+    ? Math.round(Number(opts.rawTotal) * 100) / 100
+    : Math.round(qty * price * 100) / 100;
+
+  if (lineVal === 0) {
+    return {
+      qty: Math.abs(qty),
+      price: Math.abs(price),
+      lineVal: 0,
+    };
+  }
+
+  const isNegative = lineVal < 0;
+  const absVal = Math.abs(lineVal);
+  let absQty = Math.abs(qty) > 0 ? Math.abs(qty) : 1;
+  let absPrice = Math.abs(price);
+
+  if (absPrice === 0 && absVal > 0) {
+    absPrice = Math.round((absVal / absQty) * 10000) / 10000;
+  }
+
+  let currentDiff = Math.abs(Math.round(absQty * absPrice * 100) / 100 - absVal);
+
+  // 1. If 2-decimal DB storage rounded a 3-4 decimal SPV quantity or unit price, restore exact UBL precision in memory
+  if (currentDiff > 0.01 && opts.spvXmlLines && opts.spvXmlLines.length > 0) {
+    const used = opts.usedSpvIndices;
+    for (let idx = 0; idx < opts.spvXmlLines.length; idx++) {
+      if (used && used.has(idx)) continue;
+      const cand = opts.spvXmlLines[idx];
+      const candAbsExt = Math.abs(cand.lineExt);
+      const candAbsQty = Math.abs(cand.qty);
+      // Only match if full invoiced line value & 2-decimal rounded quantity match (never touch partial receptions!)
+      if (
+        candAbsQty > 0 &&
+        Math.abs(candAbsExt - absVal) <= 0.015 &&
+        Math.abs(Math.round(candAbsQty * 100) / 100 - Math.round(absQty * 100) / 100) <= 0.015
+      ) {
+        const candPrice =
+          cand.price !== null && cand.price > 0
+            ? Math.round(Math.abs(cand.price) * 10000) / 10000
+            : absPrice;
+        const candDiff = Math.abs(Math.round(candAbsQty * candPrice * 100) / 100 - absVal);
+        if (candDiff <= currentDiff) {
+          absQty = Math.round(candAbsQty * 10000) / 10000;
+          absPrice = candPrice;
+          currentDiff = candDiff;
+          if (used) used.add(idx);
+          break;
+        }
+      }
+    }
+  }
+
+  // 2. If 2-decimal stored unit price still leaves > 0.02 RON discrepancy, derive 4-decimal SAGA unit price
+  if (currentDiff > 0.02 && absQty > 0) {
+    const derivedPrice4 = Math.round((absVal / absQty) * 10000) / 10000;
+    const derivedDiff = Math.abs(Math.round(absQty * derivedPrice4 * 100) / 100 - absVal);
+    if (derivedDiff < currentDiff) {
+      absPrice = derivedPrice4;
+    }
+  }
+
+  // 3. SAGA C rule: unit price (<Pret>) is ALWAYS positive; negative lines (discounts/storno) carry negative <Cantitate>
+  return {
+    qty: isNegative ? -absQty : absQty,
+    price: absPrice,
+    lineVal: isNegative ? -absVal : absVal,
+  };
+}
+
+export function resolveSagaGestiuneName(
+  rawGestiune?: string | null,
+  gestiuniList?: Array<{ cod?: string | null; denumire?: string | null }>,
+  defaultGestiune?: string | null
+): string {
+  const candidate = String(rawGestiune || "").trim() || String(defaultGestiune || "").trim();
+  if (!candidate) return "";
+  if (!gestiuniList || gestiuniList.length === 0) return candidate;
+
+  const upper = candidate.toUpperCase();
+  const byName = gestiuniList.find(
+    (g) => String(g.denumire || "").trim().toUpperCase() === upper
+  );
+  if (byName && byName.denumire) return String(byName.denumire).trim();
+
+  const strippedCode = upper.replace(/^0+/, "");
+  const byCode = gestiuniList.find((g) => {
+    const gc = String(g.cod || "").trim().toUpperCase();
+    return gc === upper || (strippedCode && gc.replace(/^0+/, "") === strippedCode);
+  });
+  if (byCode && byCode.denumire) return String(byCode.denumire).trim();
+
+  return candidate;
 }
 
 async function resolveSagaExchangeRate(
@@ -639,6 +831,8 @@ export async function resolveNirSpvData(db: any, n: any) {
   let archiveTotal: number | null = null;
   let archiveTotalVat: number | null = null;
   let isReverseCharge = detectReverseChargeFlag({ notes: n.notes, partnerCui: n.supplierCUI });
+  let isTvaIncasare = detectTvaLaIncasareFlag({ notes: n.notes });
+  let spvXmlLines: UblPrecisionLine[] = [];
 
   let currency = n.currency || "RON";
   let exchangeRate = parseFloat(String(n.exchangeRate || "1")) || 1;
@@ -659,6 +853,9 @@ export async function resolveNirSpvData(db: any, n: any) {
       if (inv.dueDate) dueDate = inv.dueDate;
       if (inv.total) archiveTotal = parseFloat(String(inv.total));
       if (inv.totalVAT) archiveTotalVat = parseFloat(String(inv.totalVAT));
+      if (inv.rawXml) {
+        spvXmlLines = parseUblInvoiceLinesForPrecision(inv.rawXml);
+      }
       if (
         detectReverseChargeFlag({
           notes: inv.notes,
@@ -668,6 +865,9 @@ export async function resolveNirSpvData(db: any, n: any) {
         })
       ) {
         isReverseCharge = true;
+      }
+      if (detectTvaLaIncasareFlag({ notes: inv.notes, rawXml: inv.rawXml })) {
+        isTvaIncasare = true;
       }
       if (inv.spvIndex) {
         spvIndex = inv.spvIndex;
@@ -699,6 +899,22 @@ export async function resolveNirSpvData(db: any, n: any) {
       if (inv.dueDate && !dueDate) dueDate = inv.dueDate;
       if (archiveTotal === null && inv.total) archiveTotal = parseFloat(String(inv.total));
       if (archiveTotalVat === null && inv.totalVAT) archiveTotalVat = parseFloat(String(inv.totalVAT));
+      if (spvXmlLines.length === 0 && inv.rawXml) {
+        spvXmlLines = parseUblInvoiceLinesForPrecision(inv.rawXml);
+      }
+      if (
+        detectReverseChargeFlag({
+          notes: inv.notes,
+          rawXml: inv.rawXml,
+          totalTva: archiveTotalVat ?? undefined,
+          partnerCui: inv.supplierCUI || n.supplierCUI,
+        })
+      ) {
+        isReverseCharge = true;
+      }
+      if (detectTvaLaIncasareFlag({ notes: inv.notes, rawXml: inv.rawXml })) {
+        isTvaIncasare = true;
+      }
       if (inv.spvIndex) { spvIndex = inv.spvIndex; break; }
       if (inv.notes) {
         const m = inv.notes.match(/index\s*(?:incarcare|spv)?[:\s]+(\d+)/i);
@@ -748,7 +964,18 @@ export async function resolveNirSpvData(db: any, n: any) {
     exchangeRate = await resolveSagaExchangeRate(docDate, normCur, exchangeRate, n.notes);
   }
 
-  return { spvIndex, docDate, dueDate, archiveTotal, archiveTotalVat, currency, exchangeRate, isReverseCharge };
+  return {
+    spvIndex,
+    docDate,
+    dueDate,
+    archiveTotal,
+    archiveTotalVat,
+    currency,
+    exchangeRate,
+    isReverseCharge,
+    isTvaIncasare,
+    spvXmlLines,
+  };
 }
 
 /**
@@ -767,6 +994,7 @@ export async function generateSagaExportXML(
     invoiceIds?: number[];
     startDate?: string;
     endDate?: string;
+    defaultGestiune?: string;
   }
 ) {
   const db = await getDb();
@@ -1340,6 +1568,11 @@ export async function generateSagaExportXML(
   const exportedDocKeys = new Set<string>();
   const normDocPart = (s?: string | null) => String(s || "").replace(/[^A-Za-z0-9]/g, "").toUpperCase().replace(/^0+/, "");
   const articleState = await loadEnrichedSagaArticles(db, tenantId);
+  const { sagaGestiuni: sagaGestiuniTbl } = await import("../modules/saga/schema");
+  const gestiuniList = await db
+    .select()
+    .from(sagaGestiuniTbl)
+    .where(eq(sagaGestiuniTbl.tenantId, tenantId));
 
   // a. Facturi Intrări din modulul NIR
   for (const n of monthNirs) {
@@ -1362,10 +1595,22 @@ export async function generateSagaExportXML(
       .where(eq(schema.nirLines.nirId, n.id));
 
     // Preia datele reale ale facturii (data emiterii furnizorului și index SPV)
-    const { spvIndex, docDate, dueDate, archiveTotal, archiveTotalVat, currency, exchangeRate, isReverseCharge } = await resolveNirSpvData(db, n);
+    const {
+      spvIndex,
+      docDate,
+      dueDate,
+      archiveTotal,
+      archiveTotalVat,
+      currency,
+      exchangeRate,
+      isReverseCharge,
+      isTvaIncasare,
+      spvXmlLines,
+    } = await resolveNirSpvData(db, n);
 
     let totalValoare = 0;
     let totalTva = 0;
+    const usedSpvIndices = new Set<number>();
 
     const processedLines = [];
     for (const row of linesData) {
@@ -1388,33 +1633,22 @@ export async function generateSagaExportXML(
             sagaArticleId: line.sagaArticleId,
           },
           articleState,
-          { persistToDb: true, nirLineId: line.id }
+          { persistToDb: false }
         );
         code = resolved.articleCode || null;
       }
 
-      let qty = parseFloat(String(line.cantitateReceptionata)) || 0;
-      let price = parseFloat(String(line.unitPrice)) || 0;
+      const rawQty = parseFloat(String(line.cantitateReceptionata)) || 0;
+      const rawPrice = parseFloat(String(line.unitPrice)) || 0;
       const rate = parseFloat(String(line.vatRate)) || 0;
-
       const rawTotal = parseFloat(String(line.total));
-      let lineVal = (!isNaN(rawTotal) && rawTotal !== 0)
-        ? rawTotal
-        : Math.round(qty * price * 100) / 100;
-
-      // Consistență SAGA: Cantitate * Pret = Valoare
-      // Dacă Valoarea este negativă (discount/storno), cantitatea sau prețul trebuie să reflecte semnul negativ
-      if (lineVal < 0) {
-        if (qty > 0 && price > 0) {
-          qty = -qty;
-        } else if (qty > 0 && price === 0) {
-          qty = -qty;
-          price = Math.abs(lineVal);
-        }
-      } else if (lineVal > 0) {
-        qty = Math.abs(qty);
-        price = Math.abs(price);
-      }
+      const { qty, price, lineVal } = reconcileSagaLineMath({
+        rawQty,
+        rawPrice,
+        rawTotal: !isNaN(rawTotal) ? rawTotal : null,
+        spvXmlLines,
+        usedSpvIndices,
+      });
 
       // TVA-ul liniei are obligatoriu același semn ca Valoarea
       let lineVat = Math.round(lineVal * (rate / 100) * 100) / 100;
@@ -1486,7 +1720,7 @@ export async function generateSagaExportXML(
       xml += `      <FacturaScadenta>${formatDate(dueDate)}</FacturaScadenta>\n`;
     }
     xml += `      <FacturaTaxareInversa>${isReverseCharge ? "Da" : "Nu"}</FacturaTaxareInversa>\n`;
-    xml += `      <FacturaTVAIncasare>Nu</FacturaTVAIncasare>\n`;
+    xml += `      <FacturaTVAIncasare>${isTvaIncasare ? "Da" : "Nu"}</FacturaTVAIncasare>\n`;
     xml += `      <FacturaTip></FacturaTip>\n`;
     xml += `      <FacturaMoneda>${escapeXml(currency || "RON")}</FacturaMoneda>\n`;
     if (currency && currency !== "RON" && currency !== "LEI" && exchangeRate && exchangeRate > 0) {
@@ -1515,10 +1749,13 @@ export async function generateSagaExportXML(
       } else if ((lineTip === "Materiale consumabile" || lineTip === "Alte mat. consumabile") && (!lineAcc || !lineAcc.startsWith("302"))) {
         lineAcc = "3028";
       }
+      const resolvedGest = !item.isServiceOrAdvance
+        ? resolveSagaGestiuneName(n.gestiune, gestiuniList, options?.defaultGestiune)
+        : "";
       xml += `        <Linie>\n`;
       xml += `          <LinieNrCrt>${lineIndex++}</LinieNrCrt>\n`;
-      if (n.gestiune && !item.isServiceOrAdvance) {
-        xml += `          <Gestiune>${escapeXml(n.gestiune)}</Gestiune>\n`;
+      if (resolvedGest) {
+        xml += `          <Gestiune>${escapeXml(resolvedGest)}</Gestiune>\n`;
       }
       xml += `          <Tip>${escapeXml(lineTip)}</Tip>\n`;
       xml += `          <Descriere>${escapeXml(item.line.description)}</Descriere>\n`;
@@ -1952,18 +2189,31 @@ export async function generateSagaExportXML(
 export async function generateSagaNirXML(
   tenantId: number, 
   nirId?: number | number[],
-  options?: { month?: number; year?: number }
+  options?: {
+    month?: number;
+    year?: number;
+    defaultGestiune?: string;
+    onlyFinalized?: boolean;
+  }
 ) {
   const db = await getDb();
   if (!db) throw new Error("No DB");
 
   const company = await getTenantCompanyProfile(tenantId);
-  const { sagaArticles } = await import("../modules/saga/schema");
+  const { sagaArticles, sagaGestiuni } = await import("../modules/saga/schema");
+  const gestiuniList = await db
+    .select()
+    .from(sagaGestiuni)
+    .where(eq(sagaGestiuni.tenantId, tenantId));
 
   let nirs = await db
     .select()
     .from(schema.nir)
     .where(eq(schema.nir.tenantId, tenantId));
+
+  if (options?.onlyFinalized) {
+    nirs = nirs.filter((n) => n.status === "finalizat");
+  }
 
   if (nirId) {
     if (Array.isArray(nirId)) {
@@ -2017,10 +2267,22 @@ export async function generateSagaNirXML(
       .where(eq(schema.nirLines.nirId, n.id));
 
     // Preia datele reale ale facturii (data emiterii furnizorului și index SPV)
-    const { spvIndex, docDate, dueDate, archiveTotal, archiveTotalVat, currency, exchangeRate, isReverseCharge } = await resolveNirSpvData(db, n);
+    const {
+      spvIndex,
+      docDate,
+      dueDate,
+      archiveTotal,
+      archiveTotalVat,
+      currency,
+      exchangeRate,
+      isReverseCharge,
+      isTvaIncasare,
+      spvXmlLines,
+    } = await resolveNirSpvData(db, n);
 
     let totalValoare = 0;
     let totalTva = 0;
+    const usedSpvIndices = new Set<number>();
 
     const processedLines = [];
     for (const row of linesData) {
@@ -2043,33 +2305,22 @@ export async function generateSagaNirXML(
             sagaArticleId: line.sagaArticleId,
           },
           articleState,
-          { persistToDb: true, nirLineId: line.id }
+          { persistToDb: false }
         );
         code = resolved.articleCode || null;
       }
 
-      let qty = parseFloat(String(line.cantitateReceptionata)) || 0;
-      let price = parseFloat(String(line.unitPrice)) || 0;
+      const rawQty = parseFloat(String(line.cantitateReceptionata)) || 0;
+      const rawPrice = parseFloat(String(line.unitPrice)) || 0;
       const rate = parseFloat(String(line.vatRate)) || 0;
-
       const rawTotal = parseFloat(String(line.total));
-      let lineVal = (!isNaN(rawTotal) && rawTotal !== 0)
-        ? rawTotal
-        : Math.round(qty * price * 100) / 100;
-
-      // Consistență SAGA: Cantitate * Pret = Valoare
-      // Dacă Valoarea este negativă (discount/storno), cantitatea sau prețul trebuie să reflecte semnul negativ
-      if (lineVal < 0) {
-        if (qty > 0 && price > 0) {
-          qty = -qty;
-        } else if (qty > 0 && price === 0) {
-          qty = -qty;
-          price = Math.abs(lineVal);
-        }
-      } else if (lineVal > 0) {
-        qty = Math.abs(qty);
-        price = Math.abs(price);
-      }
+      const { qty, price, lineVal } = reconcileSagaLineMath({
+        rawQty,
+        rawPrice,
+        rawTotal: !isNaN(rawTotal) ? rawTotal : null,
+        spvXmlLines,
+        usedSpvIndices,
+      });
 
       // TVA-ul liniei are obligatoriu același semn ca Valoarea
       let lineVat = Math.round(lineVal * (rate / 100) * 100) / 100;
@@ -2141,7 +2392,7 @@ export async function generateSagaNirXML(
       xml += `      <FacturaScadenta>${formatDate(dueDate)}</FacturaScadenta>\n`;
     }
     xml += `      <FacturaTaxareInversa>${isReverseCharge ? "Da" : "Nu"}</FacturaTaxareInversa>\n`;
-    xml += `      <FacturaTVAIncasare>Nu</FacturaTVAIncasare>\n`;
+    xml += `      <FacturaTVAIncasare>${isTvaIncasare ? "Da" : "Nu"}</FacturaTVAIncasare>\n`;
     xml += `      <FacturaTip></FacturaTip>\n`;
     xml += `      <FacturaMoneda>${escapeXml(currency || "RON")}</FacturaMoneda>\n`;
     if (currency && currency !== "RON" && currency !== "LEI" && exchangeRate && exchangeRate > 0) {
@@ -2170,10 +2421,13 @@ export async function generateSagaNirXML(
       } else if ((lineTip === "Materiale consumabile" || lineTip === "Alte mat. consumabile") && (!lineAcc || !lineAcc.startsWith("302"))) {
         lineAcc = "3028";
       }
+      const resolvedGest = !item.isServiceOrAdvance
+        ? resolveSagaGestiuneName(n.gestiune, gestiuniList, options?.defaultGestiune)
+        : "";
       xml += `        <Linie>\n`;
       xml += `          <LinieNrCrt>${lineIndex++}</LinieNrCrt>\n`;
-      if (n.gestiune && !item.isServiceOrAdvance) {
-        xml += `          <Gestiune>${escapeXml(n.gestiune)}</Gestiune>\n`;
+      if (resolvedGest) {
+        xml += `          <Gestiune>${escapeXml(resolvedGest)}</Gestiune>\n`;
       }
       xml += `          <Tip>${escapeXml(lineTip)}</Tip>\n`;
       xml += `          <Descriere>${escapeXml(item.line.description)}</Descriere>\n`;
@@ -2476,6 +2730,8 @@ export interface SimulatedSagaDocument {
   furnizorCui: string;
   isNewSupplier: boolean;
   tvaIncasare: boolean;
+  taxareInversa?: boolean;
+  nirStatus?: string;
   dataDoc: string;
   dataScadenta: string;
   moneda: string;
@@ -2527,6 +2783,8 @@ export async function simulateSagaNirImport(
     nirIds?: number[];
     month?: number;
     year?: number;
+    defaultGestiune?: string;
+    onlyFinalized?: boolean;
     draftNir?: DraftNirSimulationInput;
   }
 ) {
@@ -2534,7 +2792,7 @@ export async function simulateSagaNirImport(
   if (!db) throw new Error("No DB");
 
   const company = await getTenantCompanyProfile(tenantId);
-  const { sagaArticles, sagaFurnizori, sagaIntrari, sagaGestiuni } = await import("../modules/saga/schema");
+  const { sagaArticles, sagaFurnizori, sagaIntrari, sagaIntrariLinii, sagaGestiuni } = await import("../modules/saga/schema");
 
   // Load suppliers from sagaFurnizori for CUI/Name lookup
   const furnizoriList = await db
@@ -2569,9 +2827,36 @@ export async function simulateSagaNirImport(
     .select()
     .from(sagaGestiuni)
     .where(eq(sagaGestiuni.tenantId, tenantId));
-  const gestiuniNames = new Set(gestiuniList.map((g: any) => String(g.denumire || "").trim().toUpperCase()).filter(Boolean));
+  const gestiuniNames = new Set(
+    gestiuniList
+      .map((g: any) => String(g.denumire || "").trim().toUpperCase())
+      .filter(Boolean)
+  );
+
+  // Known accounting accounts already validated in this tenant's SAGA history
+  const knownSagaAccounts = new Set<string>([
+    "301", "302", "3021", "3022", "3024", "3028", "303", "341", "345", "371", "381",
+    "409", "4091", "4092", "601", "602", "6021", "6022", "6024", "6028", "603", "604",
+    "605", "6051", "6052", "6053", "607", "609", "611", "612", "613", "614", "622",
+    "623", "624", "625", "626", "627", "628",
+  ]);
+  try {
+    const intrariAccRows = await db
+      .select({ cont: sagaIntrariLinii.cont })
+      .from(sagaIntrariLinii)
+      .innerJoin(sagaIntrari, eq(sagaIntrari.id, sagaIntrariLinii.intrareId))
+      .where(eq(sagaIntrari.tenantId, tenantId));
+    for (const r of intrariAccRows) {
+      const c = String(r.cont || "").trim();
+      if (c) knownSagaAccounts.add(c);
+    }
+  } catch {}
 
   const articleState = await loadEnrichedSagaArticles(db, tenantId);
+  for (const a of articleState.articles) {
+    const c = String(a.accountingAccount || "").trim();
+    if (c) knownSagaAccounts.add(c);
+  }
 
   // Build list of target NIR records to simulate
   type TargetNirItem = {
@@ -2655,6 +2940,10 @@ export async function simulateSagaNirImport(
         const nDate = toIsoDateStr(n.receiptDate);
         return Boolean(nDate) && nDate >= startDateStr && nDate <= endDateStr;
       });
+    }
+
+    if (options?.onlyFinalized) {
+      selectedNirs = selectedNirs.filter((n) => n.status === "finalizat");
     }
 
     for (const n of selectedNirs) {
@@ -2791,8 +3080,12 @@ export async function simulateSagaNirImport(
       }
     }
 
-    // Check Gestiune
-    const gestiuneStr = String(n.gestiune || "").trim();
+    // Check Gestiune (normalizing SAGA code <-> denumire and optional non-destructive export defaultGestiune)
+    const gestiuneStr = resolveSagaGestiuneName(
+      n.gestiune,
+      gestiuniList,
+      options?.defaultGestiune
+    );
     if (gestiuneStr && gestiuniNames.size > 0 && !gestiuniNames.has(gestiuneStr.toUpperCase())) {
       docWarnings.push({
         level: "info",
@@ -2805,6 +3098,7 @@ export async function simulateSagaNirImport(
     let totalTva = 0;
     const simulatedLines: SimulatedSagaLine[] = [];
     let missingGestiuneOnStockLines = false;
+    const usedSpvIndices = new Set<number>();
 
     let lineNr = 1;
     for (const rawLine of item.rawLines) {
@@ -2871,21 +3165,24 @@ export async function simulateSagaNirImport(
         });
       }
 
-      let qty = parseFloat(String(rawLine.cantitateReceptionata)) || 0;
-      let price = parseFloat(String(rawLine.unitPrice)) || 0;
+      const rawQty = parseFloat(String(rawLine.cantitateReceptionata)) || 0;
+      const rawPrice = parseFloat(String(rawLine.unitPrice)) || 0;
       const rate = parseFloat(String(rawLine.vatRate)) || 0;
       const rawTotal = parseFloat(String(rawLine.total));
-      let lineVal = !isNaN(rawTotal) && rawTotal !== 0 ? rawTotal : Math.round(qty * price * 100) / 100;
+      const { qty, price, lineVal } = reconcileSagaLineMath({
+        rawQty,
+        rawPrice,
+        rawTotal: !isNaN(rawTotal) ? rawTotal : null,
+        spvXmlLines: spvResolved.spvXmlLines,
+        usedSpvIndices,
+      });
 
-      if (lineVal < 0) {
-        if (qty > 0 && price > 0) qty = -qty;
-        else if (qty > 0 && price === 0) {
-          qty = -qty;
-          price = Math.abs(lineVal);
-        }
-      } else if (lineVal > 0) {
-        qty = Math.abs(qty);
-        price = Math.abs(price);
+      if (lineAcc.includes(".") && !knownSagaAccounts.has(lineAcc)) {
+        lineWarnings.push({
+          level: "info",
+          code: "ANALYTIC_ACCOUNT_CHECK",
+          message: `Contul analitic "${lineAcc}" nu apare în istoricul SAGA sincronizat — verifică să existe în Planul de Conturi SAGA C.`,
+        });
       }
 
       let lineVat = Math.round(lineVal * (rate / 100) * 100) / 100;
@@ -2991,7 +3288,7 @@ export async function simulateSagaNirImport(
       xml += `      <FacturaScadenta>${formatDate(dueDate)}</FacturaScadenta>\n`;
     }
     xml += `      <FacturaTaxareInversa>${spvResolved.isReverseCharge ? "Da" : "Nu"}</FacturaTaxareInversa>\n`;
-    xml += `      <FacturaTVAIncasare>Nu</FacturaTVAIncasare>\n`;
+    xml += `      <FacturaTVAIncasare>${spvResolved.isTvaIncasare ? "Da" : "Nu"}</FacturaTVAIncasare>\n`;
     xml += `      <FacturaTip></FacturaTip>\n`;
     xml += `      <FacturaMoneda>${escapeXml(currency || "RON")}</FacturaMoneda>\n`;
     if (currency && currency !== "RON" && currency !== "LEI" && exchangeRate && exchangeRate > 0) {
@@ -3056,7 +3353,9 @@ export async function simulateSagaNirImport(
       furnizorNume: n.supplierName || "",
       furnizorCui: n.supplierCUI || "",
       isNewSupplier,
-      tvaIncasare: false,
+      tvaIncasare: Boolean(spvResolved.isTvaIncasare),
+      taxareInversa: Boolean(spvResolved.isReverseCharge),
+      nirStatus: String(n.status || "draft"),
       dataDoc: formatDate(docDate),
       dataScadenta: formatDate(dueDate),
       moneda: currency,
@@ -3089,11 +3388,60 @@ export async function simulateSagaNirImport(
         : `F_${safeCui}_NIR_${options.month}_${options.year}.xml`;
   }
 
+  // Build companion ART_<CUI>_NOI.xml in memory for all new 088xxxxx / custom articles in this batch (zero DB touch!)
+  const newArtByCode = new Map<
+    string,
+    { code: string; name: string; um: string; tip: string; vat: number }
+  >();
+  for (const doc of documents) {
+    for (const sl of doc.lines) {
+      if (!sl.cod) continue;
+      if (
+        sl.codeOrigin === "app_088" ||
+        sl.matchType === "new_088" ||
+        sl.matchType === "new_custom"
+      ) {
+        if (!newArtByCode.has(sl.cod)) {
+          newArtByCode.set(sl.cod, {
+            code: sl.cod,
+            name: sl.denumire || `Articol ${sl.cod}`,
+            um: sl.um.toLowerCase() || "buc",
+            tip: normalizeSagaCatalogArticleTip(sl.tip, sl.cont),
+            vat: sl.tvaPercent,
+          });
+        }
+      }
+    }
+  }
+
+  let newArticlesXml = `<?xml version="1.0" encoding="Windows-1250"?>\n<Articole>\n`;
+  for (const art of newArtByCode.values()) {
+    newArticlesXml += `  <Linie>\n`;
+    newArticlesXml += `    <Cod>${escapeXml(art.code)}</Cod>\n`;
+    newArticlesXml += `    <Denumire>${escapeXml(art.name)}</Denumire>\n`;
+    newArticlesXml += `    <UM>${escapeXml(art.um)}</UM>\n`;
+    newArticlesXml += `    <Tip>${escapeXml(art.tip)}</Tip>\n`;
+    newArticlesXml += `    <TVA>${escapeXml(String(art.vat))}</TVA>\n`;
+    newArticlesXml += `  </Linie>\n`;
+  }
+  newArticlesXml += `</Articole>\n`;
+  const newArticlesFilename = `ART_${safeCui}_NOI.xml`;
+
   return {
     companyName: company.name,
     companyCui: company.cui,
     filename,
     xml,
+    newArticlesXml,
+    newArticlesFilename,
+    newArticlesCount: newArtByCode.size,
+    availableGestiuni: gestiuniList
+      .filter((g: any) => Number(g.isActive ?? 1) !== 0)
+      .map((g: any) => ({
+        cod: String(g.cod || ""),
+        denumire: String(g.denumire || ""),
+        tipGestiune: String(g.tipGestiune || ""),
+      })),
     documents,
     summary: {
       totalDocuments: documents.length,

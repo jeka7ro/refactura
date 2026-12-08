@@ -1,5 +1,21 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-08 14:23 — Blindare completă export & simulare SAGA C pentru NIR-uri (Wood Glass) fără nicio modificare asupra NIR-urilor sau facturilor din baza de date
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  1. **Reconciliere matematică în memorie la exportul XML SAGA (`server/sagaXmlGenerator.ts`):**
+     - Eliminat `<Pret>` negativ pe liniile de discount / rabat / storno (`reconcileSagaLineMath` garantează `<Pret>` pozitiv și `<Cantitate>` negativă, ex. `NIR-2026-0054` Holver SRL: `<Cantitate>-1</Cantitate>`, `<Pret>615.3400</Pret>`, `<Valoare>-615.34</Valoare>`).
+     - Restaurat automat în memorie cantitățile la 3–4 zecimale din XML-ul original SPV e-Factura (`parseUblInvoiceLinesForPrecision`, ex. `6.091 mp`, `8.465 mp`, `4.748 mp` pe `NIR-2026-0061` Alumni SRL, fără a atinge recepțiile parțiale) și prețul unitar la 4 zecimale (`2.9136` VBH Romcom, `0.3868` PPC Energie + `<UM>kwh</UM>`), reducând avertizările `LINE_MATH_DIFF` de la `9` la `0`.
+  2. **Detecție automată `FacturaTVAIncasare` și `FacturaTaxareInversa` din e-Factura SPV (`server/sagaXmlGenerator.ts`):**
+     - Adăugat `detectTvaLaIncasareFlag` (codul oficial CIUS-RO `<cbc:DescriptionCode>432</cbc:DescriptionCode>` și mențiunile `TVA la încasare` din `<cbc:Note>`, fără fals-pozitive pe `<cbc:TaxPointDate>`) — detectat automat `Da` pe toate cele `8` facturi cu TVA la încasare ale Wood Glass.
+     - Extins `detectReverseChargeFlag` pentru taxare inversă internă (cherestea Art. 331 Cod Fiscal, `<cbc:ID>AE</cbc:ID>` / `<cbc:TaxExemptionReason>taxare inversa</cbc:TaxExemptionReason>`), inclusiv pe fallback-ul după număr factură, fără a afecta neplătitorii de TVA (`<cbc:ID>O</cbc:ID>`).
+  3. **Gestiune la export (non-distructiv), filtru opțional `Doar finalizate` și export 1-click `ART_<CUI>_NOI.xml` (`SagaImportSimulatorModal.tsx`, `NIRList.tsx`, `modules/saga/router.ts`):**
+     - Adăugat selector `Gestiune XML` și bifă `Doar finalizate` direct în fereastra de Simulare SAGA + buton `Articole Noi (39)` pentru descărcarea nomenclatorului `ART_28396216_NOI.xml` (codurile `088...`) în Windows-1250.
+     - Verificat `0` modificări în baza de date (`nir`, `nirLines`, `invoiceArchive` 100% neatinse) și `0` erori / `0` atenționări pe toate cele `64` de NIR-uri (`183` linii) ale Wood Glass SRL.
+- **Fișiere:** `server/{sagaXmlGenerator.ts,externalAndStatements.test.ts}`, `modules/saga/router.ts`, `client/src/components/SagaImportSimulatorModal.tsx`, `client/src/pages/NIRList.tsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npx vitest run` (`19/19` passed), `npm run build` (`0` erori) și simulare reală pe toate cele `64` NIR-uri Wood Glass (`0` mutații DB, `0` erori, `0` atenționări), fără `git push`.
+
 ### 2026-12-08 12:34 — Click pe extras pentru detalii complete din extras + sub-pagină dedicată Evidență Bancă (`/evidenta-banca`)
 - **Autor:** Antigravity
 - **Ce s-a făcut:**
