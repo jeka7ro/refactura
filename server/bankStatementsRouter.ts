@@ -2,7 +2,7 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import fs from "fs";
 import path from "path";
-import { eq, and, desc, sql } from "drizzle-orm";
+import { eq, and, desc, sql, inArray } from "drizzle-orm";
 import { protectedProcedure, router } from "./_core/trpc";
 import { tenantOf } from "./tenant";
 import { getDb, getUserRole } from "./db";
@@ -259,6 +259,32 @@ async function cleanupUnreferencedStatementUpload(
   }
 }
 
+export function buildBulkBankStatementPatch(input: {
+  bankName?: string;
+  iban?: string | null;
+  currency?: string;
+  statementMonth?: string;
+  notes?: string | null;
+}): Record<string, any> {
+  const updateFields: Record<string, any> = {};
+  if (input.bankName !== undefined) updateFields.bankName = input.bankName.trim();
+  if (input.iban !== undefined) {
+    updateFields.iban = input.iban
+      ? input.iban.replace(/\s+/g, "").toUpperCase()
+      : null;
+  }
+  if (input.currency !== undefined) {
+    updateFields.currency = input.currency.trim().toUpperCase().slice(0, 10);
+  }
+  if (input.statementMonth !== undefined) {
+    updateFields.statementMonth = input.statementMonth.trim();
+  }
+  if (input.notes !== undefined) {
+    updateFields.notes = input.notes?.trim() || null;
+  }
+  return updateFields;
+}
+
 export const bankStatementsRouter = router({
   list: protectedProcedure
     .input(
@@ -510,6 +536,110 @@ export const bankStatementsRouter = router({
         .where(and(eq(bankStatements.id, input.id), eq(bankStatements.tenantId, tenantId)));
 
       return { success: true };
+    }),
+
+  bulkUpdate: protectedProcedure
+    .input(
+      z.object({
+        ids: z.array(z.number().int().positive()).min(1).max(500),
+        bankName: z.string().min(1).max(150).optional(),
+        iban: z.string().max(64).optional().nullable(),
+        currency: z.string().min(1).max(10).optional(),
+        statementMonth: z.string().regex(/^\d{4}-\d{2}$/).optional(),
+        notes: z.string().max(1000).optional().nullable(),
+      })
+    )
+    .mutation(async ({ input, ctx }) => {
+      const db = await getDb();
+      if (!db) {
+        throw new TRPCError({
+          code: "INTERNAL_SERVER_ERROR",
+          message: "Baza de date indisponibilă",
+        });
+      }
+      const tenantId = tenantOf(ctx);
+      await assertWriteRole(ctx, tenantId);
+      await ensureBankStatementsTable(db);
+
+      const uniqueIds = Array.from(new Set(input.ids));
+      const updateFields = buildBulkBankStatementPatch(input);
+
+      if (Object.keys(updateFields).length === 0) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "Completează cel puțin un câmp pentru modificarea în masă.",
+        });
+      }
+
+      await db
+        .update(bankStatements)
+        .set(updateFields)
+        .where(
+          and(
+            eq(bankStatements.tenantId, tenantId),
+            inArray(bankStatements.id, uniqueIds)
+          )
+        );
+
+      return { success: true, updatedCount: uniqueIds.length };
+    }),
+
+  bulkDelete: protectedProcedure
+    .input(
+      z.object({
+        ids: z.array(z.number().int().positive()).min(1).max(500),
+      })
+    )
+    .mutation(async ({ input, ctx }) => {
+      const db = await getDb();
+      if (!db) {
+        throw new TRPCError({
+          code: "INTERNAL_SERVER_ERROR",
+          message: "Baza de date indisponibilă",
+        });
+      }
+      const tenantId = tenantOf(ctx);
+      await assertWriteRole(ctx, tenantId);
+      await ensureBankStatementsTable(db);
+
+      const uniqueIds = Array.from(new Set(input.ids));
+      const existingRows = await db
+        .select()
+        .from(bankStatements)
+        .where(
+          and(
+            eq(bankStatements.tenantId, tenantId),
+            inArray(bankStatements.id, uniqueIds)
+          )
+        );
+
+      if (existingRows.length === 0) {
+        return { success: true, deletedCount: 0 };
+      }
+
+      const matchingIds = existingRows.map((r: any) => r.id);
+      const fileUrls = Array.from(
+        new Set(
+          existingRows
+            .map((r: any) => String(r.fileUrl || ""))
+            .filter(Boolean)
+        )
+      );
+
+      await db
+        .delete(bankStatements)
+        .where(
+          and(
+            eq(bankStatements.tenantId, tenantId),
+            inArray(bankStatements.id, matchingIds)
+          )
+        );
+
+      for (const url of fileUrls) {
+        await cleanupUnreferencedStatementUpload(db, tenantId, url);
+      }
+
+      return { success: true, deletedCount: matchingIds.length };
     }),
 
   delete: protectedProcedure

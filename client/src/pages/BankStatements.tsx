@@ -146,6 +146,22 @@ export default function BankStatements() {
 
   const [editingStmt, setEditingStmt] = useState<any | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<any | null>(null);
+  const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
+  const [bulkEditOpen, setBulkEditOpen] = useState(false);
+  const [bulkForm, setBulkForm] = useState<{
+    bankName: string;
+    iban: string;
+    currency: string;
+    statementMonth: string;
+    notes: string;
+  }>({
+    bankName: "",
+    iban: "",
+    currency: "keep",
+    statementMonth: "",
+    notes: "",
+  });
   const [copiedIban, setCopiedIban] = useState<string | null>(null);
   const [collapsedMonths, setCollapsedMonths] = useState<Record<string, boolean>>({});
   const [downloadingMonthZip, setDownloadingMonthZip] = useState<string | null>(null);
@@ -174,9 +190,43 @@ export default function BankStatements() {
     onError: (err) => toast.error(err.message),
   });
   const deleteMutation = trpc.bankStatements.delete.useMutation({
-    onSuccess: () => {
+    onSuccess: (_, vars) => {
       toast.success("Extrasul de cont a fost șters.");
       setDeleteTarget(null);
+      setSelectedIds((prev) => {
+        if (!prev.has(vars.id)) return prev;
+        const next = new Set(prev);
+        next.delete(vars.id);
+        return next;
+      });
+      refetch();
+      utils.accountantPortal.getData.invalidate();
+    },
+    onError: (err) => toast.error(err.message),
+  });
+  const bulkUpdateMutation = trpc.bankStatements.bulkUpdate.useMutation({
+    onSuccess: (res) => {
+      toast.success(
+        `${res.updatedCount} ${
+          res.updatedCount === 1 ? "extras actualizat" : "extrase actualizate"
+        }.`
+      );
+      setBulkEditOpen(false);
+      setSelectedIds(new Set());
+      refetch();
+      utils.accountantPortal.getData.invalidate();
+    },
+    onError: (err) => toast.error(err.message),
+  });
+  const bulkDeleteMutation = trpc.bankStatements.bulkDelete.useMutation({
+    onSuccess: (res) => {
+      toast.success(
+        `${res.deletedCount} ${
+          res.deletedCount === 1 ? "extras șters" : "extrase șterse"
+        }.`
+      );
+      setBulkDeleteOpen(false);
+      setSelectedIds(new Set());
       refetch();
       utils.accountantPortal.getData.invalidate();
     },
@@ -193,6 +243,40 @@ export default function BankStatements() {
 
   const allItems = data?.items || [];
   const savedAccounts = data?.savedAccounts || [];
+
+  const validSelectedIds = useMemo(() => {
+    if (selectedIds.size === 0) return selectedIds;
+    const existingSet = new Set(allItems.map((i: any) => Number(i.id)));
+    const next = new Set<number>();
+    selectedIds.forEach((id) => {
+      if (existingSet.has(id)) next.add(id);
+    });
+    return next;
+  }, [selectedIds, allItems]);
+
+  const toggleSelectOne = useCallback((id: number) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
+
+  const toggleSelectGroup = useCallback((items: any[]) => {
+    if (!items.length) return;
+    setSelectedIds((prev) => {
+      const ids = items.map((i: any) => Number(i.id));
+      const allSelected = ids.every((id) => prev.has(id));
+      const next = new Set(prev);
+      if (allSelected) {
+        ids.forEach((id) => next.delete(id));
+      } else {
+        ids.forEach((id) => next.add(id));
+      }
+      return next;
+    });
+  }, []);
 
   const availableMonths = useMemo(() => {
     const s = new Set<string>();
@@ -541,6 +625,7 @@ export default function BankStatements() {
     try {
       const token = localStorage.getItem("authToken");
       const zip = new JSZip();
+      const usedNames = new Set<string>();
       let added = 0;
       for (const st of itemsInMonth) {
         const res = await fetch(`/api/pdf/bank-statement/${st.id}?download=1`, {
@@ -551,10 +636,22 @@ export default function BankStatements() {
         if (res.ok && !ct.includes("text/html")) {
           const blob = await res.blob();
           if (blob.size > 0) {
-            const safeName = String(
-              st.fileName || `Extras_${st.bankName}_${monthKey}.${st.fileType || "pdf"}`
+            const baseSafeName = String(
+              st.fileName ||
+                `Extras_${st.bankName}_${st.statementMonth || monthKey}.${st.fileType || "pdf"}`
             ).replace(/[^a-zA-Z0-9._-]/g, "_");
-            zip.file(safeName, blob);
+            let finalName = baseSafeName;
+            let suffix = 2;
+            while (usedNames.has(finalName.toLowerCase())) {
+              const dotIdx = baseSafeName.lastIndexOf(".");
+              finalName =
+                dotIdx > 0
+                  ? `${baseSafeName.slice(0, dotIdx)}_${suffix}${baseSafeName.slice(dotIdx)}`
+                  : `${baseSafeName}_${suffix}`;
+              suffix++;
+            }
+            usedNames.add(finalName.toLowerCase());
+            zip.file(finalName, blob);
             added++;
           }
         }
@@ -738,6 +835,26 @@ export default function BankStatements() {
               )}
             </div>
 
+            {filteredItems.length > 0 && (
+              <button
+                type="button"
+                onClick={() => toggleSelectGroup(filteredItems)}
+                className="apple-pill-control h-[34px] px-3 shrink-0 inline-flex items-center gap-2 text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer"
+                title="Selectează sau deselectează toate extrasele afișate"
+              >
+                <input
+                  type="checkbox"
+                  readOnly
+                  checked={
+                    filteredItems.length > 0 &&
+                    filteredItems.every((i: any) => validSelectedIds.has(i.id))
+                  }
+                  className="w-3.5 h-3.5 rounded border-slate-300 dark:border-slate-600 text-primary pointer-events-none"
+                />
+                <span>Selectează toate</span>
+              </button>
+            )}
+
             {hasActiveFilters && (
               <button
                 type="button"
@@ -755,6 +872,79 @@ export default function BankStatements() {
           </div>
         </div>
       </div>
+
+      {/* Multi-Selection Bulk Action Bar */}
+      {validSelectedIds.size > 0 && (
+        <div className="apple-glass rounded-full px-4 py-2 flex items-center justify-between gap-3 flex-wrap">
+          <div className="flex items-center gap-2.5 text-[13px] font-semibold text-[#1d1d1f] dark:text-white tabular-nums">
+            <span className="inline-flex items-center justify-center min-w-[24px] h-6 px-2 rounded-full bg-[#1d1d1f] dark:bg-white text-white dark:text-[#1d1d1f] text-[12px] font-bold">
+              {validSelectedIds.size}
+            </span>
+            <span>
+              {validSelectedIds.size === 1
+                ? "extras selectat"
+                : "extrase selectate"}
+            </span>
+          </div>
+          <div className="flex items-center gap-2 flex-wrap">
+            {filteredItems.length > validSelectedIds.size && (
+              <button
+                type="button"
+                onClick={() => toggleSelectGroup(filteredItems)}
+                className="apple-pill-control px-3.5 h-8 text-[12px] font-semibold cursor-pointer tabular-nums"
+              >
+                Selectează toate ({filteredItems.length})
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setSelectedIds(new Set())}
+              className="apple-pill-control px-3.5 h-8 text-[12px] font-semibold cursor-pointer"
+            >
+              Anulează
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setBulkForm({
+                  bankName: "",
+                  iban: "",
+                  currency: "keep",
+                  statementMonth: "",
+                  notes: "",
+                });
+                setBulkEditOpen(true);
+              }}
+              className="apple-btn-glass px-3.5 h-8 rounded-full text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Pencil className="w-3.5 h-3.5" />
+              <span>Editează</span>
+            </button>
+            <button
+              type="button"
+              disabled={downloadingMonthZip === "selected"}
+              onClick={() =>
+                downloadMonthZip(
+                  "Selectate",
+                  allItems.filter((i: any) => validSelectedIds.has(i.id))
+                )
+              }
+              className="apple-btn-prominent px-3.5 h-8 rounded-full text-white text-[12px] font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Descarcă ZIP</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setBulkDeleteOpen(true)}
+              className="apple-btn-destructive-soft px-3.5 h-8 rounded-full text-[12px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Șterge</span>
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Main Table / Empty Dropzone */}
       {isLoading ? (
@@ -895,7 +1085,20 @@ export default function BankStatements() {
                     <table className="w-full text-left border-collapse">
                       <thead className="bg-[#fafafa]/50 dark:bg-white/[0.015] border-b border-black/[0.05] dark:border-white/[0.07]">
                         <tr>
-                          <th className="px-3 py-2.5 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] w-10 text-center">
+                          <th className="px-3 py-2.5 w-10 text-center">
+                            <input
+                              type="checkbox"
+                              aria-label={`Selectează toate extrasele din ${group.monthLabel}`}
+                              title={`Selectează/Deselectează toate din ${group.monthLabel}`}
+                              checked={
+                                group.items.length > 0 &&
+                                group.items.every((s: any) => validSelectedIds.has(s.id))
+                              }
+                              onChange={() => toggleSelectGroup(group.items)}
+                              className="w-4 h-4 rounded border-slate-300 dark:border-slate-600 dark:bg-slate-800 text-primary cursor-pointer"
+                            />
+                          </th>
+                          <th className="px-2.5 py-2.5 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] w-10 text-center">
                             Nr.
                           </th>
                           <th className="px-3.5 py-2.5 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] whitespace-nowrap">
@@ -922,12 +1125,26 @@ export default function BankStatements() {
                         {group.items.map((stmt: any, idx: number) => {
                           const isPdf = String(stmt.fileType || "").toLowerCase() === "pdf";
                           const isZip = String(stmt.fileType || "").toLowerCase() === "zip";
+                          const isSelected = validSelectedIds.has(stmt.id);
                           return (
                             <tr
                               key={stmt.id}
-                              className="hover:bg-[#f5f5f7]/80 dark:hover:bg-white/[0.035] transition-colors"
+                              className={`transition-colors ${
+                                isSelected
+                                  ? "bg-[#0071e3]/[0.05] dark:bg-[#0a84ff]/[0.10]"
+                                  : "hover:bg-[#f5f5f7]/80 dark:hover:bg-white/[0.035]"
+                              }`}
                             >
-                              <td className="px-3 py-3 text-center text-[12px] text-[#8e8e93] tabular-nums">
+                              <td className="px-3 py-3 w-10 text-center">
+                                <input
+                                  type="checkbox"
+                                  aria-label={`Selectează extrasul ${stmt.fileName}`}
+                                  checked={isSelected}
+                                  onChange={() => toggleSelectOne(stmt.id)}
+                                  className="w-4 h-4 rounded border-slate-300 dark:border-slate-600 dark:bg-slate-800 text-primary cursor-pointer"
+                                />
+                              </td>
+                              <td className="px-2.5 py-3 text-center text-[12px] text-[#8e8e93] tabular-nums">
                                 {idx + 1}
                               </td>
                               <td className="px-3.5 py-3 whitespace-nowrap tabular-nums">
@@ -1601,6 +1818,224 @@ export default function BankStatements() {
           </div>
         </div>
       )}
+
+      {/* Bulk Edit Statements Modal */}
+      {bulkEditOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 dark:bg-black/70 backdrop-blur-sm p-4 overscroll-contain"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !bulkUpdateMutation.isPending) {
+              setBulkEditOpen(false);
+            }
+          }}
+        >
+          <div className="bg-white dark:bg-[#1c1c1e] border border-black/[0.08] dark:border-white/[0.10] rounded-[20px] shadow-2xl w-full max-w-md overflow-hidden overscroll-contain">
+            <div className="px-5 py-4 border-b border-black/[0.06] dark:border-white/[0.08] flex items-center justify-between">
+              <h2 className="text-[16px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] tabular-nums">
+                Editează {validSelectedIds.size}{" "}
+                {validSelectedIds.size === 1 ? "extras" : "extrase"}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setBulkEditOpen(false)}
+                disabled={bulkUpdateMutation.isPending}
+                className="apple-btn-glass w-7 h-7 rounded-full flex items-center justify-center text-[#3a3a3c] dark:text-[#ebebf5] cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            <div className="p-5 space-y-3">
+              {savedAccounts.length > 0 && (
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="text-[11px] text-[#8e8e93]">Conturi:</span>
+                  {savedAccounts.map((acc: any) => (
+                    <button
+                      key={acc.iban}
+                      type="button"
+                      onClick={() =>
+                        setBulkForm((prev) => ({
+                          ...prev,
+                          bankName: acc.bankName,
+                          iban: acc.iban,
+                          currency: acc.currency,
+                        }))
+                      }
+                      className={`px-2.5 h-6 rounded-full text-[11px] font-medium border cursor-pointer tabular-nums ${
+                        bulkForm.iban === acc.iban
+                          ? "bg-[#0071e3] text-white border-[#0071e3] dark:bg-[#0a84ff] dark:border-[#0a84ff]"
+                          : "bg-white dark:bg-[#2c2c2e] text-[#3a3a3c] dark:text-[#ebebf5] border-black/[0.08] dark:border-white/[0.10]"
+                      }`}
+                    >
+                      {acc.bankName} · {acc.currency} ({acc.iban.slice(-6)})
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              <div>
+                <label className="text-[11.5px] font-medium text-[#6e6e73] dark:text-[#98989d] mb-1 block">
+                  Bancă
+                </label>
+                <input
+                  list="bulk-banks-list"
+                  value={bulkForm.bankName}
+                  onChange={(e) => setBulkForm({ ...bulkForm, bankName: e.target.value })}
+                  placeholder="Lasă gol pentru a păstra neschimbat"
+                  className="apple-input w-full h-9 px-3 text-[16px] sm:text-[13px] outline-none"
+                />
+                <datalist id="bulk-banks-list">
+                  {COMMON_BANKS.map((b) => (
+                    <option key={b} value={b} />
+                  ))}
+                </datalist>
+              </div>
+
+              <div>
+                <label className="text-[11.5px] font-medium text-[#6e6e73] dark:text-[#98989d] mb-1 block">
+                  Cont IBAN
+                </label>
+                <input
+                  value={bulkForm.iban}
+                  onChange={(e) => setBulkForm({ ...bulkForm, iban: e.target.value })}
+                  placeholder="Lasă gol pentru a păstra neschimbat"
+                  className="apple-input w-full h-9 px-3 text-[16px] sm:text-[13px] tabular-nums outline-none"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="text-[11.5px] font-medium text-[#6e6e73] dark:text-[#98989d] mb-1 block">
+                    Luna (YYYY-MM)
+                  </label>
+                  <input
+                    type="month"
+                    value={bulkForm.statementMonth}
+                    onChange={(e) =>
+                      setBulkForm({ ...bulkForm, statementMonth: e.target.value })
+                    }
+                    className="apple-input w-full h-9 px-2.5 text-[16px] sm:text-[13px] tabular-nums outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11.5px] font-medium text-[#6e6e73] dark:text-[#98989d] mb-1 block">
+                    Monedă
+                  </label>
+                  <Select
+                    value={bulkForm.currency}
+                    onValueChange={(val) => setBulkForm({ ...bulkForm, currency: val })}
+                  >
+                    <SelectTrigger className="apple-input h-9 w-full px-2.5 text-[13px]">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="keep">— Neschimbată —</SelectItem>
+                      <SelectItem value="RON">RON</SelectItem>
+                      <SelectItem value="EUR">EUR</SelectItem>
+                      <SelectItem value="USD">USD</SelectItem>
+                      <SelectItem value="GBP">GBP</SelectItem>
+                      <SelectItem value="CHF">CHF</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+
+              <div>
+                <label className="text-[11.5px] font-medium text-[#6e6e73] dark:text-[#98989d] mb-1 block">
+                  Observații
+                </label>
+                <input
+                  value={bulkForm.notes}
+                  onChange={(e) => setBulkForm({ ...bulkForm, notes: e.target.value })}
+                  placeholder="Lasă gol pentru a păstra neschimbat"
+                  className="apple-input w-full h-9 px-3 text-[16px] sm:text-[13px] outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="px-5 pb-5 flex gap-2">
+              <button
+                type="button"
+                onClick={() => setBulkEditOpen(false)}
+                disabled={bulkUpdateMutation.isPending}
+                className="flex-1 apple-btn-glass h-9 rounded-full text-[12.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer"
+              >
+                Anulează
+              </button>
+              <button
+                type="button"
+                disabled={
+                  bulkUpdateMutation.isPending ||
+                  (!bulkForm.bankName.trim() &&
+                    !bulkForm.iban.trim() &&
+                    bulkForm.currency === "keep" &&
+                    !/^\d{4}-\d{2}$/.test(bulkForm.statementMonth) &&
+                    !bulkForm.notes.trim())
+                }
+                onClick={() => {
+                  const payload: any = {
+                    ids: Array.from(validSelectedIds),
+                  };
+                  if (bulkForm.bankName.trim()) payload.bankName = bulkForm.bankName.trim();
+                  if (bulkForm.iban.trim()) payload.iban = bulkForm.iban.trim();
+                  if (bulkForm.currency !== "keep") payload.currency = bulkForm.currency;
+                  if (/^\d{4}-\d{2}$/.test(bulkForm.statementMonth)) {
+                    payload.statementMonth = bulkForm.statementMonth;
+                  }
+                  if (bulkForm.notes.trim()) payload.notes = bulkForm.notes.trim();
+                  bulkUpdateMutation.mutate(payload);
+                }}
+                className="flex-1 apple-btn-prominent h-9 rounded-full text-white text-[12.5px] font-semibold flex items-center justify-center cursor-pointer disabled:opacity-50"
+              >
+                {bulkUpdateMutation.isPending ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  "Salvează"
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Bulk Delete Confirmation */}
+      <AlertDialog open={bulkDeleteOpen} onOpenChange={setBulkDeleteOpen}>
+        <AlertDialogContent className="rounded-[22px] bg-white dark:bg-[#1c1c1e]">
+          <AlertDialogHeader>
+            <AlertDialogTitle className="tabular-nums">
+              Ștergi {validSelectedIds.size}{" "}
+              {validSelectedIds.size === 1
+                ? "extras selectat"
+                : "extrase selectate"}
+              ?
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              Cele{" "}
+              <strong className="tabular-nums">{validSelectedIds.size}</strong>{" "}
+              extrase de cont selectate vor fi eliminate definitiv din aplicație și din Portalul Contabil.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel
+              className="rounded-full"
+              disabled={bulkDeleteMutation.isPending}
+            >
+              Anulează
+            </AlertDialogCancel>
+            <AlertDialogAction
+              disabled={bulkDeleteMutation.isPending}
+              onClick={(e) => {
+                e.preventDefault();
+                bulkDeleteMutation.mutate({ ids: Array.from(validSelectedIds) });
+              }}
+              className="bg-[#ff3b30] hover:bg-[#d70015] text-white rounded-full tabular-nums"
+            >
+              {bulkDeleteMutation.isPending
+                ? "Se șterge..."
+                : `Șterge (${validSelectedIds.size})`}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {/* Delete Confirmation */}
       <AlertDialog

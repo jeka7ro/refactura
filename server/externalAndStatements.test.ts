@@ -8,6 +8,7 @@ import {
 import {
   detectBankFromIban,
   findDuplicateBankStatement,
+  buildBulkBankStatementPatch,
 } from "./bankStatementsRouter";
 import { groupStatementsByMonth } from "../client/src/lib/statementMonthGroups";
 import { detectPartnerCountry, toSagaXmlBuffer } from "./sagaXmlGenerator";
@@ -453,5 +454,29 @@ describe("External Non-SPV Invoice & Bank Statement Parsers", () => {
       "USD:2026-09-01",
     ]);
     expect(grouped[0].accounts.map((a) => a.currency)).toEqual(["RON", "EUR", "USD"]);
+  });
+
+  it("normalizes only explicitly provided fields in buildBulkBankStatementPatch", () => {
+    expect(buildBulkBankStatementPatch({})).toEqual({});
+    expect(
+      buildBulkBankStatementPatch({
+        bankName: "  UniCredit Bank ",
+        iban: "ro04 bacx 0000 0019 9934 3002",
+        currency: " eur ",
+        statementMonth: "2026-10",
+      })
+    ).toEqual({
+      bankName: "UniCredit Bank",
+      iban: "RO04BACX0000001999343002",
+      currency: "EUR",
+      statementMonth: "2026-10",
+    });
+    expect(
+      buildBulkBankStatementPatch({
+        notes: "   ",
+      })
+    ).toEqual({
+      notes: null,
+    });
   });
 });

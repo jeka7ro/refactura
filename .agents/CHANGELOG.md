@@ -1,5 +1,17 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-08 12:18 — Select All (pe lună și global), Bulk Edit, Bulk Delete și Bulk ZIP în Extrase de Cont
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  1. **Selecție multiplă (`Select All`) în `Extrase de Cont` (`client/src/pages/BankStatements.tsx`):**
+     - Adăugat bife de selecție pe fiecare rând de extras, bifă `Select All` în antetul fiecărei luni contabile și buton `Selectează toate` în bara de filtre / bara de selecție multiplă pentru selectarea tuturor extraselor filtrate din toate lunile.
+     - Adăugat bara compactă de acțiuni în masă (`Anulează`, `Editează`, `Descarcă ZIP`, `Șterge`) cu protecție la coliziuni de nume în arhiva ZIP.
+  2. **Bulk Edit și Bulk Delete izolate pe tenant (`server/bankStatementsRouter.ts`, `client/src/pages/BankStatements.tsx`):**
+     - Adăugat mutațiile `bankStatements.bulkUpdate` (`buildBulkBankStatementPatch` — actualizează doar câmpurile completate: bancă, IBAN, monedă, lună contabilă, observații) și `bankStatements.bulkDelete` (ștergere în masă cu curățarea fișierelor fizice și `stored_files` nefolosite), cu modal `Editează N extrase` și confirmare `AlertDialog` (fără pop-up-uri native de browser).
+- **Fișiere:** `server/{bankStatementsRouter.ts,externalAndStatements.test.ts}`, `client/src/pages/BankStatements.tsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npx vitest run` (`15/15` passed), `npm run build` (`0` erori) și verificare Playwright pe `/extrase-cont` (Desktop + Mobile `320–430px`, Light + Dark Mode), fără `git push`.
+
 ### 2026-12-08 12:08 — Blocare completă dubluri la importul de Extrase de Cont și sortare automată după valută (`RON` → `EUR` → `USD`) în cadrul fiecărei luni
 - **Autor:** Antigravity
 - **Ce s-a făcut:**
