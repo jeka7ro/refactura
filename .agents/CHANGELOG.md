@@ -1,5 +1,13 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-08 17:27 — Setat domeniul canonic de producție `https://facturaspv.ro` pentru callback-ul Open Banking PSD2
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - Actualizat `extractRequestOrigin` în `server/openBankingRouter.ts` astfel încât pe `localhost` să folosească domeniul oficial de producție `https://facturaspv.ro` (`https://facturaspv.ro/api/open-banking/callback`) în locul vechiului subdomeniu din `.env` local.
+- **Fișiere:** `server/openBankingRouter.ts`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npm run build` (`0` erori), fără `git push`.
+
 ### 2026-12-08 17:25 — Buton 1-click `Copiază PEM` și Redirect URL HTTPS automat pentru Enable Banking Production
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

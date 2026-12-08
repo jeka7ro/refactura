@@ -41,18 +41,12 @@ function extractRequestOrigin(req: any, explicitOrigin?: string | null): string 
     } catch {}
   }
 
-  // Enable Banking Production requires https:// redirect URLs; if running on localhost and SPV_CALLBACK_URL has the live https origin, prefer that https origin
-  const spvCb = String(process.env.SPV_CALLBACK_URL || "").trim();
-  let fallbackHttpsOrigin = "";
-  if (spvCb && /^https:\/\/[A-Za-z0-9._:-]+/i.test(spvCb)) {
-    try {
-      fallbackHttpsOrigin = new URL(spvCb).origin;
-    } catch {}
-  }
+  // Enable Banking Production requires https:// redirect URLs; canonical production domain is https://facturaspv.ro
+  const fallbackHttpsOrigin = "https://facturaspv.ro";
 
   if (explicitOrigin && /^https?:\/\/[A-Za-z0-9._:-]+$/i.test(explicitOrigin.trim())) {
     const cleanExp = explicitOrigin.trim().replace(/\/+$/, "");
-    if (/^http:\/\/(localhost|127\.0\.0\.1)/i.test(cleanExp) && fallbackHttpsOrigin) {
+    if (/^http:\/\/(localhost|127\.0\.0\.1)/i.test(cleanExp)) {
       return fallbackHttpsOrigin;
     }
     return cleanExp;
@@ -67,10 +61,10 @@ function extractRequestOrigin(req: any, explicitOrigin?: string | null): string 
     .trim();
   const isLocalHost =
     hostHeader.startsWith("localhost") || hostHeader.startsWith("127.0.0.1");
-  if (isLocalHost && fallbackHttpsOrigin) {
+  if (isLocalHost) {
     return fallbackHttpsOrigin;
   }
-  const proto = protoHeader || (isLocalHost ? "http" : "https");
+  const proto = protoHeader || "https";
   return `${proto}://${hostHeader}`;
 }
 
