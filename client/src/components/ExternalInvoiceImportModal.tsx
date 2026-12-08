@@ -615,28 +615,15 @@ export default function ExternalInvoiceImportModal({
 
                       {/* Row 3: Observații (full width, same h-5 label + h-9 input) */}
                       <div className="sm:col-span-2 lg:col-span-4 min-w-0">
-                        <div className="h-5 mb-1 flex items-center justify-between gap-2">
+                        <div className="h-5 mb-1 flex items-center">
                           <label className="text-[11.5px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
-                            Observații (opțional)
+                            Observații
                           </label>
-                          {d.currency !== "RON" && !isNaN(parsedTot) && parsedTot !== 0 && (
-                            <span className="text-[11.5px] font-medium text-[#6e6e73] dark:text-[#98989d] tabular-nums shrink-0">
-                              ≈{" "}
-                              <strong className="text-[#1d1d1f] dark:text-[#f5f5f7] font-semibold">
-                                {ronEq.toLocaleString("ro-RO", {
-                                  minimumFractionDigits: 2,
-                                  maximumFractionDigits: 2,
-                                })}{" "}
-                                RON
-                              </strong>{" "}
-                              (BNR {fx.toFixed(4)})
-                            </span>
-                          )}
                         </div>
                         <input
                           value={d.notes}
                           onChange={(e) => updateDraft(d.uid, { notes: e.target.value })}
-                          placeholder="Notă contabilă opțională..."
+                          placeholder="Opțional..."
                           className="apple-input w-full h-9 px-3 text-[16px] sm:text-[13px] text-[#1d1d1f] dark:text-[#f5f5f7] outline-none"
                         />
                       </div>
@@ -649,21 +636,7 @@ export default function ExternalInvoiceImportModal({
         </div>
 
         {/* Footer */}
-        <div className="px-5 py-3.5 border-t border-black/[0.06] dark:border-white/[0.08] bg-[#fafafa]/90 dark:bg-[#18181a] flex items-center justify-between gap-3 flex-wrap shrink-0">
-          <div className="text-[12.5px] text-[#6e6e73] dark:text-[#98989d] tabular-nums">
-            {drafts.length > 0 && (
-              <>
-                Total:{" "}
-                <strong className="text-[#1d1d1f] dark:text-[#f5f5f7] font-semibold">
-                  {totalRonPreview.toLocaleString("ro-RO", {
-                    minimumFractionDigits: 2,
-                    maximumFractionDigits: 2,
-                  })}{" "}
-                  RON
-                </strong>
-              </>
-            )}
-          </div>
+        <div className="px-5 py-3.5 border-t border-black/[0.06] dark:border-white/[0.08] bg-[#fafafa]/90 dark:bg-[#18181a] flex items-center justify-end gap-2 shrink-0">
 
           <div className="flex items-center gap-2 ml-auto">
             <button

@@ -490,21 +490,14 @@ export default function BankStatements() {
       {/* Header */}
       <div className="flex items-center justify-between gap-3 flex-wrap px-0.5">
         <div className="min-w-0">
-          <div className="flex items-center gap-2.5 flex-wrap">
-            <h1 className="text-[22px] sm:text-[26px] font-bold tracking-[-0.026em] text-[#1d1d1f] dark:text-[#f5f5f7] leading-tight">
-              Extrase de Cont
-            </h1>
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20">
-              <ShieldCheck className="w-3 h-3" />
-              <span>Vizibile în Portal Contabil</span>
-            </span>
-          </div>
-          <p className="text-[12.5px] text-[#6e6e73] dark:text-[#98989d] mt-0.5 tabular-nums">
-            Arhivă extrase bancare (RON, EUR, USD) sincronizată automat cu contabilul ·{" "}
+          <h1 className="text-[22px] sm:text-[26px] font-bold tracking-[-0.026em] text-[#1d1d1f] dark:text-[#f5f5f7] leading-tight">
+            Extrase de Cont
+          </h1>
+          <p className="text-[12px] text-[#6e6e73] dark:text-[#98989d] mt-0.5 tabular-nums">
             <strong className="text-[#1d1d1f] dark:text-[#f5f5f7] font-semibold">
               {allItems.length}
             </strong>{" "}
-            extrase încărcate
+            extrase
           </p>
         </div>
 
@@ -548,64 +541,33 @@ export default function BankStatements() {
         </div>
       </div>
 
-      {/* KPI Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className="apple-surface px-4 sm:px-5 py-3.5 flex flex-col justify-between gap-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[12.5px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
-              Total extrase
-            </span>
-            <span className="w-7 h-7 rounded-[8px] bg-[#f2f4f7] dark:bg-[#2c2c2e] flex items-center justify-center shrink-0">
-              <FileText className="w-3.5 h-3.5 text-[#0071e3] dark:text-[#0a84ff]" />
-            </span>
-          </div>
-          <span className="text-[24px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-[-0.026em] leading-none tabular-nums">
+      {/* Compact KPI Strip */}
+      <div className="grid grid-cols-3 gap-2.5 tabular-nums">
+        <div className="apple-surface px-3.5 py-2 flex flex-col justify-center gap-0.5 min-w-0">
+          <span className="text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
+            Total extrase
+          </span>
+          <span className="text-[17px] sm:text-[18px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-[-0.02em] leading-tight">
             {allItems.length}
           </span>
         </div>
 
-        <div className="apple-surface px-4 sm:px-5 py-3.5 flex flex-col justify-between gap-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[12.5px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
-              Luni acoperite
-            </span>
-            <span className="w-7 h-7 rounded-[8px] bg-[#eefbf3] dark:bg-emerald-500/18 flex items-center justify-center shrink-0">
-              <Calendar className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-            </span>
-          </div>
-          <span className="text-[24px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-[-0.026em] leading-none tabular-nums">
+        <div className="apple-surface px-3.5 py-2 flex flex-col justify-center gap-0.5 min-w-0">
+          <span className="text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
+            Luni
+          </span>
+          <span className="text-[17px] sm:text-[18px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-[-0.02em] leading-tight">
             {availableMonths.length}
           </span>
         </div>
 
-        <div className="apple-surface px-4 sm:px-5 py-3.5 flex flex-col justify-between gap-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[12.5px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
-              Conturi / Bănci
-            </span>
-            <span className="w-7 h-7 rounded-[8px] bg-[#fff6eb] dark:bg-amber-500/18 flex items-center justify-center shrink-0">
-              <Landmark className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
-            </span>
-          </div>
-          <span className="text-[24px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-[-0.026em] leading-none tabular-nums">
+        <div className="apple-surface px-3.5 py-2 flex flex-col justify-center gap-0.5 min-w-0">
+          <span className="text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
+            Conturi
+          </span>
+          <span className="text-[17px] sm:text-[18px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-[-0.02em] leading-tight">
             {uniqueBanksCount}
           </span>
-        </div>
-
-        <div className="apple-surface px-4 sm:px-5 py-3.5 flex flex-col justify-between gap-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[12.5px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
-              Sincronizare Contabil
-            </span>
-            <span className="w-7 h-7 rounded-[8px] bg-[#eefbf3] dark:bg-emerald-500/18 flex items-center justify-center shrink-0">
-              <Coins className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-            </span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <span className="text-[15px] font-bold text-emerald-600 dark:text-emerald-400 leading-none">
-              Activă în timp real
-            </span>
-          </div>
         </div>
       </div>
 

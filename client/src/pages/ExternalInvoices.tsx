@@ -468,41 +468,41 @@ export default function ExternalInvoices() {
         </div>
       </div>
 
-      {/* KPI Cards — Clean typography, zero colored icons, zero filler text */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 tabular-nums">
-        <div className="apple-surface px-4 py-3.5 flex flex-col justify-between gap-2">
-          <span className="text-[12.5px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
+      {/* Compact KPI Strip */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 tabular-nums">
+        <div className="apple-surface px-3.5 py-2 flex flex-col justify-center gap-0.5 min-w-0">
+          <span className="text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
             Total facturi
           </span>
-          <span className="text-[24px] font-bold text-[#1d1d1f] dark:text-white tracking-[-0.028em] leading-none">
+          <span className="text-[17px] sm:text-[18px] font-bold text-[#1d1d1f] dark:text-white tracking-[-0.02em] leading-tight">
             {counts.total}
           </span>
         </div>
 
-        <div className="apple-surface px-4 py-3.5 flex flex-col justify-between gap-2">
-          <span className="text-[12.5px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
+        <div className="apple-surface px-3.5 py-2 flex flex-col justify-center gap-0.5 min-w-0">
+          <span className="text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
             Furnizori
           </span>
-          <span className="text-[24px] font-bold text-[#1d1d1f] dark:text-white tracking-[-0.028em] leading-none">
+          <span className="text-[17px] sm:text-[18px] font-bold text-[#1d1d1f] dark:text-white tracking-[-0.02em] leading-tight">
             {counts.suppliersCount}
           </span>
         </div>
 
-        <div className="apple-surface px-4 py-3.5 flex flex-col justify-between gap-2">
-          <span className="text-[12.5px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
-            Valoare EUR
+        <div className="apple-surface px-3.5 py-2 flex flex-col justify-center gap-0.5 min-w-0">
+          <span className="text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
+            Total EUR
           </span>
-          <span className="text-[20px] font-bold text-[#1d1d1f] dark:text-white tracking-[-0.024em] leading-none truncate">
+          <span className="text-[16px] sm:text-[18px] font-bold text-[#1d1d1f] dark:text-white tracking-[-0.02em] leading-tight truncate">
             {formatMoney(counts.totalEur, "EUR")}
           </span>
         </div>
 
-        <div className="apple-surface px-4 py-3.5 flex flex-col justify-between gap-2">
-          <span className="text-[12.5px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
-            Valoare totală (RON)
+        <div className="apple-surface px-3.5 py-2 flex flex-col justify-center gap-0.5 min-w-0">
+          <span className="text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
+            Total USD
           </span>
-          <span className="text-[20px] font-bold text-[#1d1d1f] dark:text-white tracking-[-0.024em] leading-none truncate">
-            {formatMoney(counts.totalRonAll, "RON")}
+          <span className="text-[16px] sm:text-[18px] font-bold text-[#1d1d1f] dark:text-white tracking-[-0.02em] leading-tight truncate">
+            {formatMoney(counts.totalUsd, "USD")}
           </span>
         </div>
       </div>
@@ -670,10 +670,6 @@ export default function ExternalInvoices() {
                       </span>
                     ))}
 
-                    <span className="text-[12px] font-semibold text-[#6e6e73] dark:text-[#98989d]">
-                      ≈ {formatMoney(group.totalRon, "RON")}
-                    </span>
-
                     <button
                       type="button"
                       onClick={(e) => {
@@ -765,11 +761,6 @@ export default function ExternalInvoices() {
                                 <div className="text-[13.5px] font-bold text-[#1d1d1f] dark:text-white">
                                   {formatMoney(inv.total, inv.currency)}
                                 </div>
-                                {inv.currency !== "RON" && (
-                                  <div className="text-[11.5px] text-[#6e6e73] dark:text-[#98989d]">
-                                    ≈ {formatMoney(inv.totalRon, "RON")}
-                                  </div>
-                                )}
                               </td>
 
                               <td

@@ -948,17 +948,10 @@ export default function AllInvoices() {
       <div className="flex items-center justify-between gap-3 flex-wrap px-0.5">
         <div className="flex items-center gap-3">
           <div>
-            <div className="flex items-center gap-2.5">
-              <h1 className="text-[22px] sm:text-[26px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-[-0.026em] leading-tight">
-                Facturi
-              </h1>
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                <span>Live</span>
-              </span>
-            </div>
-            <p className="text-[12.5px] text-[#6e6e73] dark:text-[#98989d] mt-0.5 tabular-nums">
-              Evidență unificată ·{" "}
+            <h1 className="text-[22px] sm:text-[26px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-[-0.026em] leading-tight">
+              Facturi
+            </h1>
+            <p className="text-[12px] text-[#6e6e73] dark:text-[#98989d] mt-0.5 tabular-nums">
               <strong className="text-[#1d1d1f] dark:text-[#f5f5f7] font-semibold">
                 {allRows.length}
               </strong>{" "}
@@ -973,8 +966,8 @@ export default function AllInvoices() {
         </div>
       </div>
 
-      {/* KPI Cards — Clean Rectangular 16px Apple Cards (Click Filters Type: Toate / Emise / Primite) */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      {/* Compact KPI Strip */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 tabular-nums">
         {/* Card 1: Toate Facturile */}
         <div
           role="button"
@@ -990,24 +983,18 @@ export default function AllInvoices() {
               setPage(1);
             }
           }}
-          className="apple-surface outline-none px-4 sm:px-5 py-3.5 flex flex-col justify-between gap-2.5 transition-all hover:shadow-[0_6px_20px_-6px_rgba(15,23,42,0.08)] cursor-pointer select-none"
+          className="apple-surface outline-none px-3.5 py-2 flex flex-col justify-center gap-0.5 transition-all hover:shadow-sm cursor-pointer select-none min-w-0"
         >
-          <div className="flex items-center justify-between gap-2 w-full">
-            <span className="text-[12.5px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
-              Toate facturile
-            </span>
-            <span className="w-7 h-7 rounded-[8px] bg-[#f2f4f7] dark:bg-[#2c2c2e] flex items-center justify-center shrink-0">
-              <ClipboardList className="w-3.5 h-3.5 text-[#0071e3] dark:text-[#0a84ff]" />
-            </span>
-          </div>
-          <div className="flex items-baseline gap-2 tabular-nums">
-            <span className="text-[24px] sm:text-[26px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-[-0.028em] leading-none">
+          <span className="text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
+            Toate facturile
+          </span>
+          <div className="flex items-baseline gap-1.5">
+            <span className="text-[17px] sm:text-[18px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-[-0.02em] leading-tight">
               {allRows.length}
             </span>
             {readCounts.unread > 0 && (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-[#0071e3]/10 text-[#0071e3] dark:bg-[#0a84ff]/18 dark:text-[#64d2ff]">
-                <span className="w-1.5 h-1.5 rounded-full bg-[#0071e3] dark:bg-[#64d2ff]" />
-                {readCounts.unread} noi
+              <span className="text-[11px] font-semibold text-[#0071e3] dark:text-[#64d2ff]">
+                ({readCounts.unread} noi)
               </span>
             )}
           </div>
@@ -1028,26 +1015,14 @@ export default function AllInvoices() {
               setPage(1);
             }
           }}
-          className="apple-surface outline-none px-4 sm:px-5 py-3.5 flex flex-col justify-between gap-2.5 transition-all hover:shadow-[0_6px_20px_-6px_rgba(15,23,42,0.08)] cursor-pointer select-none"
+          className="apple-surface outline-none px-3.5 py-2 flex flex-col justify-center gap-0.5 transition-all hover:shadow-sm cursor-pointer select-none min-w-0"
         >
-          <div className="flex items-center justify-between gap-2 w-full">
-            <span className="text-[12.5px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
-              Facturi emise
-            </span>
-            <span className="w-7 h-7 rounded-[8px] bg-[#eefbf3] dark:bg-emerald-500/18 flex items-center justify-center shrink-0">
-              <Send className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-            </span>
-          </div>
-          <div className="flex items-baseline gap-2 tabular-nums">
-            <span className="text-[24px] sm:text-[26px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-[-0.028em] leading-none">
-              {counts.emis}
-            </span>
-            {filtered.length !== allRows.length && (
-              <span className="text-[11.5px] font-medium text-[#6e6e73] dark:text-[#98989d]">
-                ({filtered.filter(r => r.type === "emis").length} filtrate)
-              </span>
-            )}
-          </div>
+          <span className="text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
+            Facturi emise
+          </span>
+          <span className="text-[17px] sm:text-[18px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-[-0.02em] leading-tight">
+            {counts.emis}
+          </span>
         </div>
 
         {/* Card 3: Facturi Primite */}
@@ -1065,53 +1040,29 @@ export default function AllInvoices() {
               setPage(1);
             }
           }}
-          className="apple-surface outline-none px-4 sm:px-5 py-3.5 flex flex-col justify-between gap-2.5 transition-all hover:shadow-[0_6px_20px_-6px_rgba(15,23,42,0.08)] cursor-pointer select-none"
+          className="apple-surface outline-none px-3.5 py-2 flex flex-col justify-center gap-0.5 transition-all hover:shadow-sm cursor-pointer select-none min-w-0"
         >
-          <div className="flex items-center justify-between gap-2 w-full">
-            <span className="text-[12.5px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
-              Facturi primite
-            </span>
-            <span className="w-7 h-7 rounded-[8px] bg-[#fff6eb] dark:bg-amber-500/18 flex items-center justify-center shrink-0">
-              <Download className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
-            </span>
-          </div>
-          <div className="flex items-baseline gap-2 tabular-nums">
-            <span className="text-[24px] sm:text-[26px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-[-0.028em] leading-none">
-              {counts.primit}
-            </span>
-            {nirCounts.faraNir > 0 && (
-              <span className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-500/10 text-amber-700 dark:bg-amber-500/18 dark:text-amber-300">
-                {nirCounts.faraNir} fără NIR
-              </span>
-            )}
-          </div>
+          <span className="text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
+            Facturi primite
+          </span>
+          <span className="text-[17px] sm:text-[18px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-[-0.02em] leading-tight">
+            {counts.primit}
+          </span>
         </div>
 
-        {/* Card 4: Valoare Afișată */}
-        <div className="apple-surface px-4 sm:px-5 py-3.5 flex flex-col justify-between gap-2.5">
-          <div className="flex items-center justify-between gap-2 w-full">
-            <div className="flex items-center gap-1.5 min-w-0">
-              <span className="text-[12.5px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
-                Valoare totală
-              </span>
-              {filteredTotals.isFiltered && (
-                <span className="px-2 py-0.5 rounded-full text-[10.5px] font-medium bg-[#f2f2f7] dark:bg-[#2c2c2e] text-[#3a3a3c] dark:text-[#ebebf5] leading-none">
-                  Filtrate
-                </span>
-              )}
-            </div>
-            <span className="w-7 h-7 rounded-[8px] bg-[#eefbf3] dark:bg-emerald-500/18 flex items-center justify-center shrink-0">
-              <Coins className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-            </span>
-          </div>
-          <div className="tabular-nums min-w-0">
+        {/* Card 4: Valoare Totală (fără echiv. BNR și fără subtexte) */}
+        <div className="apple-surface px-3.5 py-2 flex flex-col justify-center gap-0.5 min-w-0">
+          <span className="text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
+            Valoare totală
+          </span>
+          <div className="flex items-baseline gap-1.5 min-w-0 truncate">
             {filteredTotals.entries.length === 0 ? (
-              <span className="text-[22px] sm:text-[24px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-[-0.028em] leading-none">
+              <span className="text-[17px] sm:text-[18px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-[-0.02em] leading-tight">
                 0,00 RON
               </span>
             ) : (
-              <div className="flex items-baseline gap-1.5 flex-wrap">
-                <span className="text-[20px] sm:text-[24px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-[-0.026em] leading-none truncate">
+              <>
+                <span className="text-[16px] sm:text-[18px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-[-0.02em] leading-tight truncate">
                   {formatCurrency(
                     filteredTotals.entries[0][1],
                     (filteredTotals.entries[0][0] as Currency) || "RON"
@@ -1120,17 +1071,12 @@ export default function AllInvoices() {
                 {filteredTotals.entries.slice(1).map(([curr, val]) => (
                   <span
                     key={curr}
-                    className="text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d] leading-none"
+                    className="text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d] leading-tight shrink-0"
                   >
                     + {formatCurrency(val, (curr as Currency) || "EUR")}
                   </span>
                 ))}
-                {filteredTotals.hasForeignCurrency && (
-                  <span className="w-full text-[11px] font-medium text-emerald-700 dark:text-emerald-400 mt-0.5">
-                    ≈ {formatCurrency(filteredTotals.totalRonEquivalent, "RON")} echiv. BNR
-                  </span>
-                )}
-              </div>
+              </>
             )}
           </div>
         </div>

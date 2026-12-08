@@ -121,8 +121,7 @@ export default function DevizeList() {
           <h1 className="text-[22px] sm:text-[26px] font-bold tracking-[-0.026em] text-[#1d1d1f] dark:text-[#f5f5f7] leading-tight">
             Devize de lucrări
           </h1>
-          <p className="text-[12.5px] text-[#6e6e73] dark:text-[#98989d] mt-0.5 tabular-nums">
-            Evidență devize (materiale și manoperă) asociate facturilor ·{" "}
+          <p className="text-[12px] text-[#6e6e73] dark:text-[#98989d] mt-0.5 tabular-nums">
             <strong className="text-[#1d1d1f] dark:text-[#f5f5f7] font-semibold">
               {list.length}
             </strong>{" "}
@@ -136,8 +135,8 @@ export default function DevizeList() {
         </div>
       </div>
 
-      {/* KPI Cards Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      {/* Compact KPI Strip */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 tabular-nums">
         <div
           role="button"
           tabIndex={0}
@@ -152,21 +151,14 @@ export default function DevizeList() {
               setPage(1);
             }
           }}
-          className="apple-surface outline-none px-4 sm:px-5 py-3.5 flex flex-col justify-between gap-2.5 transition-all hover:shadow-[0_6px_20px_-6px_rgba(15,23,42,0.08)] cursor-pointer select-none"
+          className="apple-surface outline-none px-3.5 py-2 flex flex-col justify-center gap-0.5 transition-all hover:shadow-sm cursor-pointer select-none min-w-0"
         >
-          <div className="flex items-center justify-between gap-2 w-full">
-            <span className="text-[12.5px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
-              Total devize
-            </span>
-            <span className="w-7 h-7 rounded-[8px] bg-[#f2f4f7] dark:bg-[#2c2c2e] flex items-center justify-center shrink-0">
-              <FileText className="w-3.5 h-3.5 text-[#0071e3] dark:text-[#0a84ff]" />
-            </span>
-          </div>
-          <div className="flex items-baseline gap-2 tabular-nums">
-            <span className="text-[22px] sm:text-[24px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-[-0.026em] leading-none">
-              {list.length}
-            </span>
-          </div>
+          <span className="text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
+            Total devize
+          </span>
+          <span className="text-[17px] sm:text-[18px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-[-0.02em] leading-tight">
+            {list.length}
+          </span>
         </div>
 
         <div
@@ -183,66 +175,40 @@ export default function DevizeList() {
               setPage(1);
             }
           }}
-          className="apple-surface outline-none px-4 sm:px-5 py-3.5 flex flex-col justify-between gap-2.5 transition-all hover:shadow-[0_6px_20px_-6px_rgba(15,23,42,0.08)] cursor-pointer select-none"
+          className="apple-surface outline-none px-3.5 py-2 flex flex-col justify-center gap-0.5 transition-all hover:shadow-sm cursor-pointer select-none min-w-0"
         >
-          <div className="flex items-center justify-between gap-2 w-full">
-            <span className="text-[12.5px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
-              Finalizate
-            </span>
-            <span className="w-7 h-7 rounded-[8px] bg-[#eefbf3] dark:bg-emerald-500/18 flex items-center justify-center shrink-0">
-              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-            </span>
-          </div>
-          <div className="flex items-baseline gap-2 tabular-nums">
-            <span className="text-[22px] sm:text-[24px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-[-0.026em] leading-none">
-              {finalCount}
-            </span>
-            {list.length > 0 && (
-              <span className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-500/10 text-emerald-700 dark:bg-emerald-500/18 dark:text-emerald-300 leading-none">
-                {Math.round((finalCount / list.length) * 100)}%
-              </span>
-            )}
-          </div>
+          <span className="text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
+            Finalizate
+          </span>
+          <span className="text-[17px] sm:text-[18px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-[-0.02em] leading-tight">
+            {finalCount}
+          </span>
         </div>
 
-        <div className="apple-surface px-4 sm:px-5 py-3.5 flex flex-col justify-between gap-2.5">
-          <div className="flex items-center justify-between gap-2 w-full">
-            <span className="text-[12.5px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
-              Valoare fără TVA
-            </span>
-            <span className="w-7 h-7 rounded-[8px] bg-[#fff6eb] dark:bg-amber-500/18 flex items-center justify-center shrink-0">
-              <Calculator className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
-            </span>
-          </div>
-          <div className="tabular-nums min-w-0">
-            <span className="text-[20px] sm:text-[24px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-[-0.026em] leading-none truncate block">
-              {totalNetAll.toLocaleString("ro-RO", {
-                minimumFractionDigits: 2,
-                maximumFractionDigits: 2,
-              })}{" "}
-              RON
-            </span>
-          </div>
+        <div className="apple-surface px-3.5 py-2 flex flex-col justify-center gap-0.5 min-w-0">
+          <span className="text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
+            Fără TVA
+          </span>
+          <span className="text-[16px] sm:text-[18px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-[-0.02em] leading-tight truncate">
+            {totalNetAll.toLocaleString("ro-RO", {
+              minimumFractionDigits: 2,
+              maximumFractionDigits: 2,
+            })}{" "}
+            RON
+          </span>
         </div>
 
-        <div className="apple-surface px-4 sm:px-5 py-3.5 flex flex-col justify-between gap-2.5">
-          <div className="flex items-center justify-between gap-2 w-full">
-            <span className="text-[12.5px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
-              Valoare totală (cu TVA)
-            </span>
-            <span className="w-7 h-7 rounded-[8px] bg-[#eefbf3] dark:bg-emerald-500/18 flex items-center justify-center shrink-0">
-              <Coins className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-            </span>
-          </div>
-          <div className="tabular-nums min-w-0">
-            <span className="text-[20px] sm:text-[24px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-[-0.026em] leading-none truncate block">
-              {totalGrossAll.toLocaleString("ro-RO", {
-                minimumFractionDigits: 2,
-                maximumFractionDigits: 2,
-              })}{" "}
-              RON
-            </span>
-          </div>
+        <div className="apple-surface px-3.5 py-2 flex flex-col justify-center gap-0.5 min-w-0">
+          <span className="text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
+            Total (cu TVA)
+          </span>
+          <span className="text-[16px] sm:text-[18px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-[-0.02em] leading-tight truncate">
+            {totalGrossAll.toLocaleString("ro-RO", {
+              minimumFractionDigits: 2,
+              maximumFractionDigits: 2,
+            })}{" "}
+            RON
+          </span>
         </div>
       </div>
 

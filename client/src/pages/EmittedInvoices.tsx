@@ -450,8 +450,7 @@ export default function EmittedInvoices() {
           <h1 className="text-[22px] sm:text-[26px] font-bold tracking-[-0.026em] text-[#1d1d1f] dark:text-[#f5f5f7] leading-tight">
             Facturi Emise
           </h1>
-          <p className="text-[12.5px] text-[#6e6e73] dark:text-[#98989d] mt-0.5 tabular-nums">
-            Facturi emise din platformă și SPV ·{" "}
+          <p className="text-[12px] text-[#6e6e73] dark:text-[#98989d] mt-0.5 tabular-nums">
             <strong className="text-[#1d1d1f] dark:text-white font-semibold">
               {allData.length}
             </strong>{" "}
@@ -471,8 +470,8 @@ export default function EmittedInvoices() {
         </div>
       </div>
 
-      {/* KPI Cards — Clean Rectangular 16px Apple Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 tabular-nums">
+      {/* Compact KPI Strip */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 tabular-nums">
         {/* Card 1: Total Facturi */}
         <div
           role="button"
@@ -481,21 +480,14 @@ export default function EmittedInvoices() {
             setStatusFilter("all");
             setPage(1);
           }}
-          className="apple-surface outline-none px-4 py-3.5 flex flex-col justify-between gap-2 transition-all hover:shadow-md cursor-pointer select-none"
+          className="apple-surface outline-none px-3.5 py-2 flex flex-col justify-center gap-0.5 transition-all hover:shadow-sm cursor-pointer select-none min-w-0"
         >
-          <span className="text-[12.5px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
+          <span className="text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
             Total facturi
           </span>
-          <div className="flex items-baseline gap-2">
-            <span className="text-[24px] font-bold text-[#1d1d1f] dark:text-white tracking-[-0.028em] leading-none">
-              {allData.length}
-            </span>
-            {filtered.length !== allData.length && (
-              <span className="text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d]">
-                ({filtered.length} filtrate)
-              </span>
-            )}
-          </div>
+          <span className="text-[17px] sm:text-[18px] font-bold text-[#1d1d1f] dark:text-white tracking-[-0.02em] leading-tight">
+            {allData.length}
+          </span>
         </div>
 
         {/* Card 2: Încasate */}
@@ -506,19 +498,14 @@ export default function EmittedInvoices() {
             setStatusFilter(statusFilter === "paid" ? "all" : "paid");
             setPage(1);
           }}
-          className="apple-surface outline-none px-4 py-3.5 flex flex-col justify-between gap-2 transition-all hover:shadow-md cursor-pointer select-none"
+          className="apple-surface outline-none px-3.5 py-2 flex flex-col justify-center gap-0.5 transition-all hover:shadow-sm cursor-pointer select-none min-w-0"
         >
-          <span className="text-[12.5px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
+          <span className="text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
             Încasate
           </span>
-          <div className="flex items-baseline gap-2">
-            <span className="text-[24px] font-bold text-[#1d1d1f] dark:text-white tracking-[-0.028em] leading-none">
-              {counts.paid}
-            </span>
-            <span className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-500/10 text-emerald-700 dark:bg-emerald-500/18 dark:text-emerald-300 leading-none">
-              {allData.length > 0 ? `${Math.round((counts.paid / allData.length) * 100)}%` : "0%"}
-            </span>
-          </div>
+          <span className="text-[17px] sm:text-[18px] font-bold text-[#1d1d1f] dark:text-white tracking-[-0.02em] leading-tight">
+            {counts.paid}
+          </span>
         </div>
 
         {/* Card 3: Restanțe */}
@@ -529,69 +516,40 @@ export default function EmittedInvoices() {
             setStatusFilter(statusFilter === "overdue" ? "all" : "overdue");
             setPage(1);
           }}
-          className="apple-surface outline-none px-4 py-3.5 flex flex-col justify-between gap-2 transition-all hover:shadow-md cursor-pointer select-none"
+          className="apple-surface outline-none px-3.5 py-2 flex flex-col justify-center gap-0.5 transition-all hover:shadow-sm cursor-pointer select-none min-w-0"
         >
-          <span className="text-[12.5px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
+          <span className="text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
             Restanțe
           </span>
-          <div className="flex items-baseline gap-2">
-            <span
-              className={`text-[24px] font-bold tracking-[-0.028em] leading-none ${
-                counts.overdue > 0
-                  ? "text-[#ff3b30] dark:text-[#ff453a]"
-                  : "text-[#1d1d1f] dark:text-white"
-              }`}
-            >
-              {counts.overdue}
-            </span>
-            <span className="text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
-              {counts.overdue === 0 ? "La zi" : "Scadente"}
-            </span>
-          </div>
+          <span
+            className={`text-[17px] sm:text-[18px] font-bold tracking-[-0.02em] leading-tight ${
+              counts.overdue > 0
+                ? "text-[#ff3b30] dark:text-[#ff453a]"
+                : "text-[#1d1d1f] dark:text-white"
+            }`}
+          >
+            {counts.overdue}
+          </span>
         </div>
 
         {/* Card 4: Valoare EUR */}
-        <div className="apple-surface px-4 py-3.5 flex flex-col justify-between gap-2">
-          <div className="flex items-center justify-between gap-1.5">
-            <span className="text-[12.5px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
-              Valoare EUR
-            </span>
-            <span className="px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-amber-500/10 text-amber-700 dark:bg-amber-500/18 dark:text-amber-300 leading-none">
-              EUR
-            </span>
-          </div>
-          <div>
-            <p className="text-[20px] font-bold text-[#1d1d1f] dark:text-white tracking-[-0.024em] leading-none truncate">
-              {formatCurrency(totals.totalEur, "EUR")}
-            </p>
-            <p className="text-[11px] text-[#6e6e73] dark:text-[#98989d] mt-1 truncate">
-              {totals.totalEur > 0
-                ? `≈ ${formatCurrency(totals.totalEurInRon, "RON")}`
-                : "0 facturi valutare"}
-            </p>
-          </div>
+        <div className="apple-surface px-3.5 py-2 flex flex-col justify-center gap-0.5 min-w-0">
+          <span className="text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
+            Total EUR
+          </span>
+          <span className="text-[16px] sm:text-[18px] font-bold text-[#1d1d1f] dark:text-white tracking-[-0.02em] leading-tight truncate">
+            {formatCurrency(totals.totalEur, "EUR")}
+          </span>
         </div>
 
-        {/* Card 5: Valoare Totală RON */}
-        <div className="apple-surface px-4 py-3.5 flex flex-col justify-between gap-2 col-span-2 sm:col-span-1">
-          <div className="flex items-center justify-between gap-1.5">
-            <span className="text-[12.5px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
-              Valoare totală
-            </span>
-            <span className="px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-[#f2f2f7] dark:bg-[#2c2c2e] text-[#3a3a3c] dark:text-[#ebebf5] leading-none">
-              RON
-            </span>
-          </div>
-          <div>
-            <p className="text-[20px] font-bold text-[#1d1d1f] dark:text-white tracking-[-0.024em] leading-none truncate">
-              {formatCurrency(totals.totalConvertedRon, "RON")}
-            </p>
-            <p className="text-[11px] text-[#6e6e73] dark:text-[#98989d] mt-1 truncate">
-              {totals.hasEur
-                ? `${formatCurrency(totals.totalRonOnly, "RON")} + EUR`
-                : "Toate emiterile"}
-            </p>
-          </div>
+        {/* Card 5: Valoare RON */}
+        <div className="apple-surface px-3.5 py-2 flex flex-col justify-center gap-0.5 col-span-2 sm:col-span-1 min-w-0">
+          <span className="text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
+            Total RON
+          </span>
+          <span className="text-[16px] sm:text-[18px] font-bold text-[#1d1d1f] dark:text-white tracking-[-0.02em] leading-tight truncate">
+            {formatCurrency(totals.totalRonOnly, "RON")}
+          </span>
         </div>
       </div>
 

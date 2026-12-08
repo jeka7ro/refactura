@@ -230,8 +230,7 @@ export default function InvoiceArchive() {
           <h1 className="text-[22px] sm:text-[26px] font-bold tracking-[-0.026em] text-[#1d1d1f] dark:text-[#f5f5f7] leading-tight">
             Arhivă facturi
           </h1>
-          <p className="text-[12.5px] text-[#6e6e73] dark:text-[#98989d] mt-0.5 tabular-nums">
-            Evidență și păstrare facturi din orice sursă ·{" "}
+          <p className="text-[12px] text-[#6e6e73] dark:text-[#98989d] mt-0.5 tabular-nums">
             <strong className="text-[#1d1d1f] dark:text-[#f5f5f7] font-semibold">
               {stats?.total ?? total}
             </strong>{" "}
@@ -274,41 +273,13 @@ export default function InvoiceArchive() {
         </div>
       </div>
 
-      {/* KPI Cards Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      {/* Compact KPI Strip */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 tabular-nums">
         {[
-          {
-            id: "all",
-            label: "Total arhivă",
-            value: stats?.total ?? 0,
-            icon: Archive,
-            badgeCls:
-              "bg-[#f2f4f7] dark:bg-[#2c2c2e] text-[#0071e3] dark:text-[#0a84ff]",
-          },
-          {
-            id: "pending",
-            label: "Neîncasate",
-            value: stats?.pending ?? 0,
-            icon: Clock,
-            badgeCls:
-              "bg-[#fff6eb] dark:bg-amber-500/18 text-amber-600 dark:text-amber-400",
-          },
-          {
-            id: "processed",
-            label: "Încasate",
-            value: stats?.processed ?? 0,
-            icon: CheckCircle,
-            badgeCls:
-              "bg-[#eefbf3] dark:bg-emerald-500/18 text-emerald-600 dark:text-emerald-400",
-          },
-          {
-            id: "refactured",
-            label: "Re-facturate",
-            value: stats?.refactured ?? 0,
-            icon: RefreshCw,
-            badgeCls:
-              "bg-[#f2f4f7] dark:bg-[#2c2c2e] text-[#6e6e73] dark:text-[#98989d]",
-          },
+          { id: "all", label: "Total arhivă", value: stats?.total ?? 0 },
+          { id: "pending", label: "Neîncasate", value: stats?.pending ?? 0 },
+          { id: "processed", label: "Încasate", value: stats?.processed ?? 0 },
+          { id: "refactured", label: "Re-facturate", value: stats?.refactured ?? 0 },
         ].map(s => (
           <div
             key={s.id}
@@ -329,19 +300,12 @@ export default function InvoiceArchive() {
                 setPage(0);
               }
             }}
-            className="apple-surface outline-none px-4 sm:px-5 py-3.5 flex flex-col justify-between gap-2.5 transition-all hover:shadow-[0_6px_20px_-6px_rgba(15,23,42,0.08)] cursor-pointer select-none"
+            className="apple-surface outline-none px-3.5 py-2 flex flex-col justify-center gap-0.5 transition-all hover:shadow-sm cursor-pointer select-none min-w-0"
           >
-            <div className="flex items-center justify-between gap-2 w-full">
-              <span className="text-[12.5px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
-                {s.label}
-              </span>
-              <span
-                className={`w-7 h-7 rounded-[8px] flex items-center justify-center shrink-0 ${s.badgeCls}`}
-              >
-                <s.icon className="w-3.5 h-3.5" />
-              </span>
-            </div>
-            <span className="text-[22px] sm:text-[24px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-[-0.026em] leading-none tabular-nums">
+            <span className="text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
+              {s.label}
+            </span>
+            <span className="text-[17px] sm:text-[18px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-[-0.02em] leading-tight">
               {s.value}
             </span>
           </div>

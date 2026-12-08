@@ -402,8 +402,7 @@ export default function ReInvoicesSent() {
           <h1 className="text-[22px] sm:text-[26px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-[-0.026em] leading-tight">
             Re-Facturi
           </h1>
-          <p className="text-[12.5px] text-[#6e6e73] dark:text-[#98989d] mt-0.5 tabular-nums">
-            Total:{" "}
+          <p className="text-[12px] text-[#6e6e73] dark:text-[#98989d] mt-0.5 tabular-nums">
             <strong className="text-[#1d1d1f] dark:text-white font-semibold">
               {reInvoices.length}
             </strong>{" "}
@@ -433,8 +432,8 @@ export default function ReInvoicesSent() {
         </div>
       </div>
 
-      {/* KPI Cards — Clean Apple Surface Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 tabular-nums">
+      {/* Compact KPI Strip */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 tabular-nums">
         {[
           {
             label: "Total re-facturi",
@@ -462,12 +461,12 @@ export default function ReInvoicesSent() {
         ].map(k => (
           <div
             key={k.label}
-            className="apple-surface px-4 sm:px-5 py-3.5 sm:py-4 flex flex-col justify-between gap-2"
+            className="apple-surface px-3.5 py-2 flex flex-col justify-center gap-0.5 min-w-0"
           >
-            <span className="text-[12.5px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
+            <span className="text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
               {k.label}
             </span>
-            <span className={`text-[22px] sm:text-[24px] font-bold tracking-[-0.026em] leading-none truncate ${k.cls}`}>
+            <span className={`text-[16px] sm:text-[18px] font-bold tracking-[-0.02em] leading-tight truncate ${k.cls}`}>
               {k.value}
             </span>
           </div>

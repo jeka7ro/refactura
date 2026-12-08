@@ -1,5 +1,13 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-08 10:56 — Carduri KPI compacte (`~52px`) și eliminare texte `echiv. BNR` / subtexte umplutură pe toate paginile din secțiunea Facturi
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - Redus la jumătate înălțimea cardurilor KPI (`px-3.5 py-2`, etichetă `11px` + cifră `17–18px`, fără casete de iconițe și fără rândul 3 de subtexte) și eliminat complet textele `echiv. BNR` / `≈ ... RON` / `0 facturi valutare` / `Toate emiterile` / `Activă în timp real` și descrierile lungi din antete pe toate paginile din meniul **Facturi**: `AllInvoices.tsx`, `EmittedInvoices.tsx`, `ExternalInvoices.tsx`, `ExternalInvoiceImportModal.tsx`, `ReInvoicesSent.tsx`, `InvoiceArchive.tsx`, `BankStatements.tsx`, `DevizeList.tsx`, `SpvLogs.tsx` și `EmailLogs.tsx`.
+- **Fișiere:** `client/src/pages/{AllInvoices.tsx,EmittedInvoices.tsx,ExternalInvoices.tsx,ReInvoicesSent.tsx,InvoiceArchive.tsx,BankStatements.tsx,DevizeList.tsx,SpvLogs.tsx,EmailLogs.tsx}`, `client/src/components/ExternalInvoiceImportModal.tsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npm run build` (`0` erori) și verificare geometrică Playwright (`height ~52px`, `0` texte `echiv`, `overflow = 0`), fără `git push`.
+
 ### 2026-12-08 10:36 — Fix dublare la drag & drop pe facturi externe PDF, extracție completă sume/număr/VAT Amazon Business (multi-limbă UE) și aliniere grilă formular import
 - **Autor:** Antigravity
 - **Ce s-a făcut:**
