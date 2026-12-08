@@ -23,6 +23,7 @@ import {
   ChevronDown,
   Package,
   Printer,
+  CheckSquare,
 } from "lucide-react";
 import { Link } from "wouter";
 import { toast } from "sonner";
@@ -874,18 +875,26 @@ export default function BankStatements() {
           </div>
         </div>
 
-        <div className="flex items-center gap-2 flex-wrap">
+        <div className="flex items-center gap-1.5 flex-wrap">
           <button
             type="button"
             onClick={() => setShowOpenBankingModal(true)}
-            className="apple-btn-glass inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-full text-[12.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer"
+            title={
+              activeObConnections > 0
+                ? `Bănci PSD2 conectate (${activeObConnections})`
+                : "Conectare Bancă (PSD2)"
+            }
+            aria-label={
+              activeObConnections > 0
+                ? `Bănci PSD2 conectate (${activeObConnections})`
+                : "Conectare Bancă (PSD2)"
+            }
+            className="relative apple-btn-glass w-9 h-9 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer"
           >
-            <Landmark className="w-3.5 h-3.5 text-[#1d1d1f] dark:text-[#f5f5f7]" aria-hidden="true" />
-            <span>
-              {activeObConnections > 0
-                ? `Bănci PSD2 (${activeObConnections})`
-                : "Conectare Bancă (PSD2)"}
-            </span>
+            <Landmark className="w-4 h-4" aria-hidden="true" />
+            {activeObConnections > 0 && (
+              <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-[#1d1d1f] dark:bg-[#f5f5f7]" />
+            )}
           </button>
 
           <button
@@ -899,22 +908,24 @@ export default function BankStatements() {
               }
             }}
             disabled={obSyncMutation.isPending}
-            className="apple-btn-glass inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-full text-[12.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer disabled:opacity-50"
             title={
               activeObConnections > 0
-                ? "Sincronizează soldurile și tranzacțiile direct din bancă (PSD2) și reîmprospătează lista"
-                : "Reîmprospătează lista de extrase"
+                ? "Sincronizează cu banca (PSD2)"
+                : "Actualizează lista"
             }
+            aria-label={
+              activeObConnections > 0
+                ? "Sincronizează cu banca (PSD2)"
+                : "Actualizează lista"
+            }
+            className="apple-btn-glass w-9 h-9 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer disabled:opacity-50"
           >
             <RefreshCw
-              className={`w-3.5 h-3.5 ${
+              className={`w-4 h-4 ${
                 obSyncMutation.isPending || isLoading ? "animate-spin" : ""
               }`}
               aria-hidden="true"
             />
-            <span>
-              {activeObConnections > 0 ? "Sincronizează" : "Actualizează"}
-            </span>
           </button>
 
           {filteredItems.length > 0 && (
@@ -936,24 +947,24 @@ export default function BankStatements() {
                     downloadMonthZip("Toate", filteredItems);
                   }
                 }}
-                className="apple-btn-glass inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-full text-[12.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer disabled:opacity-50 tabular-nums"
                 title={
                   selectedActionItems.length > 0
-                    ? "Descarcă doar extrasele selectate"
-                    : "Descarcă toate extrasele afișate într-o arhivă ZIP"
+                    ? `Descarcă selectate (${selectedActionItems.length})`
+                    : "Descarcă toate"
                 }
+                aria-label={
+                  selectedActionItems.length > 0
+                    ? `Descarcă selectate (${selectedActionItems.length})`
+                    : "Descarcă toate"
+                }
+                className="apple-btn-glass w-9 h-9 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer disabled:opacity-50"
               >
                 {downloadingMonthZip === "Toate" ||
                 downloadingMonthZip === "Selectate" ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                  <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
                 ) : (
-                  <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                  <Download className="w-4 h-4" aria-hidden="true" />
                 )}
-                <span>
-                  {selectedActionItems.length > 0
-                    ? `Descarcă selectate (${selectedActionItems.length})`
-                    : "Descarcă toate"}
-                </span>
               </button>
 
               <button
@@ -965,28 +976,30 @@ export default function BankStatements() {
                       : filteredItems
                   )
                 }
-                className="apple-btn-glass inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-full text-[12.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer tabular-nums"
                 title={
                   selectedActionItems.length > 0
-                    ? "Trimite separat la imprimantă doar extrasele selectate"
-                    : "Trimite separat la imprimantă fiecare extras afișat"
-                }
-              >
-                <Printer className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>
-                  {selectedActionItems.length > 0
                     ? `Printează selectate (${selectedActionItems.length})`
-                    : "Printează toate"}
-                </span>
+                    : "Printează toate"
+                }
+                aria-label={
+                  selectedActionItems.length > 0
+                    ? `Printează selectate (${selectedActionItems.length})`
+                    : "Printează toate"
+                }
+                className="apple-btn-glass w-9 h-9 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer"
+              >
+                <Printer className="w-4 h-4" aria-hidden="true" />
               </button>
             </>
           )}
 
-          <Link href="/setari?tab=accountant">
-            <span className="apple-btn-glass inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-full text-[12.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer">
-              <ExternalLink className="w-3.5 h-3.5 text-[#6e6e73] dark:text-[#98989d]" />
-              <span>Portal Contabil</span>
-            </span>
+          <Link
+            href="/setari?tab=accountant"
+            title="Portal Contabil"
+            aria-label="Portal Contabil"
+            className="apple-btn-glass w-9 h-9 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer"
+          >
+            <ExternalLink className="w-4 h-4" aria-hidden="true" />
           </Link>
 
           <button
@@ -995,10 +1008,11 @@ export default function BankStatements() {
               setDrafts([]);
               setShowUploadModal(true);
             }}
-            className="apple-btn-prominent flex items-center justify-center gap-1.5 h-9 px-4 rounded-full text-white text-[12.5px] font-semibold cursor-pointer"
+            title="Adaugă extras de cont"
+            aria-label="Adaugă extras de cont"
+            className="apple-btn-prominent w-9 h-9 rounded-full inline-flex items-center justify-center text-white cursor-pointer"
           >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Adaugă extras de cont</span>
+            <Plus className="w-4 h-4" aria-hidden="true" />
           </button>
 
           <input
@@ -1111,19 +1125,15 @@ export default function BankStatements() {
               <button
                 type="button"
                 onClick={() => toggleSelectGroup(filteredItems)}
-                className="apple-pill-control h-[34px] px-3 shrink-0 inline-flex items-center gap-2 text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer"
+                data-filtered={
+                  filteredItems.length > 0 &&
+                  filteredItems.every((i: any) => validSelectedIds.has(i.id))
+                }
+                className="apple-pill-control w-[34px] h-[34px] shrink-0 inline-flex items-center justify-center text-[#3a3a3c] dark:text-[#ebebf5] cursor-pointer"
                 title="Selectează sau deselectează toate extrasele afișate"
+                aria-label="Selectează sau deselectează toate extrasele afișate"
               >
-                <input
-                  type="checkbox"
-                  readOnly
-                  checked={
-                    filteredItems.length > 0 &&
-                    filteredItems.every((i: any) => validSelectedIds.has(i.id))
-                  }
-                  className="w-3.5 h-3.5 rounded border-slate-300 dark:border-slate-600 text-primary pointer-events-none"
-                />
-                <span>Selectează toate</span>
+                <CheckSquare className="w-3.5 h-3.5" aria-hidden="true" />
               </button>
             )}
 
@@ -1145,36 +1155,26 @@ export default function BankStatements() {
         </div>
       </div>
 
-      {/* Multi-Selection Bulk Action Bar */}
+      {/* Multi-Selection Bulk Action Bar — Icon-Only Action Buttons */}
       {validSelectedIds.size > 0 && (
-        <div className="apple-glass rounded-full px-4 py-2 flex items-center justify-between gap-3 flex-wrap">
-          <div className="flex items-center gap-2.5 text-[13px] font-semibold text-[#1d1d1f] dark:text-white tabular-nums">
+        <div className="apple-glass rounded-full px-3.5 py-1.5 flex items-center justify-between gap-3 flex-wrap">
+          <div className="flex items-center gap-2 text-[12.5px] font-semibold text-[#1d1d1f] dark:text-white tabular-nums">
             <span className="inline-flex items-center justify-center min-w-[24px] h-6 px-2 rounded-full bg-[#1d1d1f] dark:bg-white text-white dark:text-[#1d1d1f] text-[12px] font-bold">
               {validSelectedIds.size}
             </span>
-            <span>
-              {validSelectedIds.size === 1
-                ? "extras selectat"
-                : "extrase selectate"}
-            </span>
           </div>
-          <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex items-center gap-1.5 flex-wrap">
             {filteredItems.length > validSelectedIds.size && (
               <button
                 type="button"
                 onClick={() => toggleSelectGroup(filteredItems)}
-                className="apple-pill-control px-3.5 h-8 text-[12px] font-semibold cursor-pointer tabular-nums"
+                title={`Selectează toate (${filteredItems.length})`}
+                aria-label={`Selectează toate (${filteredItems.length})`}
+                className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#3a3a3c] dark:text-[#ebebf5] cursor-pointer"
               >
-                Selectează toate ({filteredItems.length})
+                <CheckSquare className="w-3.5 h-3.5" aria-hidden="true" />
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => setSelectedIds(new Set())}
-              className="apple-pill-control px-3.5 h-8 text-[12px] font-semibold cursor-pointer"
-            >
-              Anulează
-            </button>
             <button
               type="button"
               onClick={() => {
@@ -1187,53 +1187,58 @@ export default function BankStatements() {
                 });
                 setBulkEditOpen(true);
               }}
-              className="apple-btn-glass px-3.5 h-8 rounded-full text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] inline-flex items-center gap-1.5 cursor-pointer"
+              title="Editează extrasele selectate"
+              aria-label="Editează extrasele selectate"
+              className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#3a3a3c] dark:text-[#ebebf5] cursor-pointer"
             >
-              <Pencil className="w-3.5 h-3.5" />
-              <span>Editează</span>
+              <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
             <button
               type="button"
-              onClick={() =>
-                handlePrintStatements(
-                  filteredItems.filter((i: any) => validSelectedIds.has(i.id)).length > 0
-                    ? filteredItems.filter((i: any) => validSelectedIds.has(i.id))
-                    : allItems.filter((i: any) => validSelectedIds.has(i.id))
-                )
-              }
-              className="apple-btn-glass px-3.5 h-8 rounded-full text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] inline-flex items-center gap-1.5 cursor-pointer"
-              title="Trimite fiecare extras selectat ca document separat la imprimantă"
+              onClick={() => handlePrintStatements(selectedActionItems)}
+              title="Printează separat fiecare extras selectat"
+              aria-label="Printează separat fiecare extras selectat"
+              className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#3a3a3c] dark:text-[#ebebf5] cursor-pointer"
             >
               <Printer className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Printează separat</span>
             </button>
             <button
               type="button"
               disabled={downloadingMonthZip === "Selectate"}
               onClick={() => {
-                const selectedList = allItems.filter((i: any) =>
-                  validSelectedIds.has(i.id)
-                );
-                if (selectedList.length === 1) {
-                  downloadStatementFile(selectedList[0]);
+                if (selectedActionItems.length === 1) {
+                  downloadStatementFile(selectedActionItems[0]);
                 } else {
-                  downloadMonthZip("Selectate", selectedList);
+                  downloadMonthZip("Selectate", selectedActionItems);
                 }
               }}
-              className="apple-btn-prominent px-3.5 h-8 rounded-full text-white text-[12px] font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              title="Descarcă extrasele selectate"
+              aria-label="Descarcă extrasele selectate"
+              className="apple-btn-prominent w-8 h-8 rounded-full inline-flex items-center justify-center text-white cursor-pointer disabled:opacity-50"
             >
-              <Download className="w-3.5 h-3.5" />
-              <span>
-                {validSelectedIds.size === 1 ? "Descarcă" : "Descarcă ZIP"}
-              </span>
+              {downloadingMonthZip === "Selectate" ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <Download className="w-3.5 h-3.5" aria-hidden="true" />
+              )}
             </button>
             <button
               type="button"
               onClick={() => setBulkDeleteOpen(true)}
-              className="apple-btn-destructive-soft px-3.5 h-8 rounded-full text-[12px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              title="Șterge extrasele selectate"
+              aria-label="Șterge extrasele selectate"
+              className="apple-btn-destructive-soft w-8 h-8 rounded-full inline-flex items-center justify-center cursor-pointer"
             >
-              <Trash2 className="w-3.5 h-3.5" />
-              <span>Șterge</span>
+              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setSelectedIds(new Set())}
+              title="Anulează selecția"
+              aria-label="Anulează selecția"
+              className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#3a3a3c] dark:text-[#ebebf5] cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
           </div>
         </div>
@@ -1353,11 +1358,11 @@ export default function BankStatements() {
                         e.stopPropagation();
                         handlePrintStatements(group.items);
                       }}
-                      className="apple-btn-glass h-8 px-3 rounded-full inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer"
-                      title={`Printează separat fiecare extras din ${group.monthLabel}`}
+                      className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#3a3a3c] dark:text-[#ebebf5] cursor-pointer"
+                      title={`Printează separat extrasele din ${group.monthLabel}`}
+                      aria-label={`Printează separat extrasele din ${group.monthLabel}`}
                     >
                       <Printer className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>Printează</span>
                     </button>
 
                     <button
@@ -1367,15 +1372,15 @@ export default function BankStatements() {
                         downloadMonthZip(group.monthKey, group.items);
                       }}
                       disabled={downloadingMonthZip === group.monthKey}
-                      className="apple-btn-glass h-8 px-3 rounded-full inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer disabled:opacity-50"
-                      title={`Descarcă toate extrasele din ${group.monthLabel} într-un ZIP`}
+                      className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#3a3a3c] dark:text-[#ebebf5] cursor-pointer disabled:opacity-50"
+                      title={`Descarcă arhiva ZIP (${group.monthLabel})`}
+                      aria-label={`Descarcă arhiva ZIP (${group.monthLabel})`}
                     >
                       {downloadingMonthZip === group.monthKey ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
                       ) : (
-                        <Package className="w-3.5 h-3.5 text-[#0071e3] dark:text-[#0a84ff]" />
+                        <Package className="w-3.5 h-3.5" aria-hidden="true" />
                       )}
-                      <span>ZIP lună</span>
                     </button>
 
                     <ChevronDown

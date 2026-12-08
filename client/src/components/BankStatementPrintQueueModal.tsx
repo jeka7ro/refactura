@@ -404,29 +404,32 @@ export default function BankStatementPrintQueueModal({
           )}
         </div>
 
-        {/* Footer Actions */}
-        <div className="px-4 sm:px-5 py-3 border-t border-black/[0.06] dark:border-white/[0.08] flex items-center justify-between gap-2 flex-wrap bg-[#fafafa]/70 dark:bg-white/[0.02]">
+        {/* Footer Actions — Icon-Only Action Buttons */}
+        <div className="px-4 sm:px-5 py-2.5 border-t border-black/[0.06] dark:border-white/[0.08] flex items-center justify-between gap-2 bg-[#fafafa]/70 dark:bg-white/[0.02]">
           <button
             type="button"
             onClick={() => {
               clearAutoTimer();
               onClose();
             }}
-            className="apple-btn-glass h-8 px-3.5 rounded-full text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer"
+            title={completedAll ? "Închide" : "Oprește coada de printare"}
+            aria-label={completedAll ? "Închide" : "Oprește coada de printare"}
+            className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#3a3a3c] dark:text-[#ebebf5] cursor-pointer"
           >
-            {completedAll ? "Închide" : "Oprește"}
+            <X className="w-4 h-4" aria-hidden="true" />
           </button>
 
           {!completedAll && (
-            <div className="flex items-center gap-2 flex-wrap">
+            <div className="flex items-center gap-1.5">
               <button
                 type="button"
                 disabled={isLoadingPdf}
                 onClick={() => sendIndexToPrint(currentIndex)}
-                className="apple-btn-glass h-8 px-3 rounded-full inline-flex items-center gap-1.5 text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer disabled:opacity-50"
+                title="Retrimite extrasul curent la print"
+                aria-label="Retrimite extrasul curent la print"
+                className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#3a3a3c] dark:text-[#ebebf5] cursor-pointer disabled:opacity-50"
               >
                 <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Retrimite</span>
               </button>
 
               <button
@@ -434,21 +437,22 @@ export default function BankStatementPrintQueueModal({
                 type="button"
                 disabled={isLoadingPdf}
                 onClick={handleAdvanceNext}
-                className="apple-btn-prominent h-8 px-4 rounded-full inline-flex items-center gap-1.5 text-[12px] font-semibold text-white cursor-pointer disabled:opacity-50"
+                title={
+                  currentIndex + 1 < items.length
+                    ? `Trimite următorul extras (${currentIndex + 2}/${items.length})`
+                    : "Finalizează"
+                }
+                aria-label={
+                  currentIndex + 1 < items.length
+                    ? `Trimite următorul extras (${currentIndex + 2}/${items.length})`
+                    : "Finalizează"
+                }
+                className="apple-btn-prominent w-8 h-8 rounded-full inline-flex items-center justify-center text-white cursor-pointer disabled:opacity-50"
               >
                 {currentIndex + 1 < items.length ? (
-                  <>
-                    <Printer className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>
-                      Următorul extras ({currentIndex + 2}/{items.length})
-                    </span>
-                    <SkipForward className="w-3.5 h-3.5" aria-hidden="true" />
-                  </>
+                  <SkipForward className="w-3.5 h-3.5" aria-hidden="true" />
                 ) : (
-                  <>
-                    <Check className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>Finalizează</span>
-                  </>
+                  <Check className="w-3.5 h-3.5" aria-hidden="true" />
                 )}
               </button>
             </div>

@@ -222,28 +222,30 @@ export function BankBalancesStrip({
           )}
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0">
           {hasPsd2 && (
             <button
               type="button"
               onClick={() => syncMutation.mutate({ daysBack: 90 })}
               disabled={syncMutation.isPending}
-              className="apple-btn-glass h-7 px-2.5 rounded-full inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/30 dark:focus-visible:ring-white/40"
+              title="Sincronizează soldurile cu banca"
+              aria-label="Sincronizează soldurile cu banca"
+              className="apple-btn-glass w-7 h-7 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/30 dark:focus-visible:ring-white/40"
             >
               <RefreshCw
-                className={`w-3 h-3 ${syncMutation.isPending ? "animate-spin" : ""}`}
+                className={`w-3.5 h-3.5 ${syncMutation.isPending ? "animate-spin" : ""}`}
                 aria-hidden="true"
               />
-              <span>Sincronizează</span>
             </button>
           )}
 
           <Link
             href="/extrase-cont"
-            className="apple-btn-glass h-7 px-2.5 rounded-full inline-flex items-center gap-1 text-[11.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/30 dark:focus-visible:ring-white/40"
+            title="Deschide Bancă & Extrase"
+            aria-label="Deschide Bancă & Extrase"
+            className="apple-btn-glass w-7 h-7 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/30 dark:focus-visible:ring-white/40"
           >
-            <span>Bancă & Extrase</span>
-            <ArrowRight className="w-3 h-3" aria-hidden="true" />
+            <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
           </Link>
         </div>
       </div>

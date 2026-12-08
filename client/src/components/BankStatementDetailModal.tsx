@@ -139,7 +139,7 @@ export default function BankStatementDetailModal({
             )}
           </div>
 
-          <div className="flex items-center gap-2 shrink-0 flex-wrap">
+          <div className="flex items-center gap-1.5 shrink-0">
             {stmt && (isPdf || isPsd2) && onOpenPdf && (
               <button
                 type="button"
@@ -157,20 +157,22 @@ export default function BankStatementDetailModal({
                         : stmt.fileName,
                   })
                 }
-                className="apple-btn-glass h-8 px-3 rounded-full inline-flex items-center gap-1.5 text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer"
+                title="Previzualizează PDF"
+                aria-label="Previzualizează PDF"
+                className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#3a3a3c] dark:text-[#ebebf5] cursor-pointer"
               >
                 <Eye className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>{isPsd2 ? "Previzualizează PDF" : "PDF original"}</span>
               </button>
             )}
             {stmt && (
               <button
                 type="button"
                 onClick={() => printSingleBankStatement(stmt)}
-                className="apple-btn-glass h-8 px-3 rounded-full inline-flex items-center gap-1.5 text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer"
+                title="Printează extrasul"
+                aria-label="Printează extrasul"
+                className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#3a3a3c] dark:text-[#ebebf5] cursor-pointer"
               >
                 <Printer className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Printează</span>
               </button>
             )}
             {stmt && (
@@ -179,15 +181,17 @@ export default function BankStatementDetailModal({
                 onClick={() =>
                   onDownloadFile ? onDownloadFile(stmt) : handleFallbackDownload(stmt)
                 }
-                className="apple-btn-glass h-8 px-3 rounded-full inline-flex items-center gap-1.5 text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer"
+                title="Descarcă extrasul"
+                aria-label="Descarcă extrasul"
+                className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#3a3a3c] dark:text-[#ebebf5] cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Descarcă</span>
               </button>
             )}
             <button
               type="button"
               onClick={onClose}
+              title="Închide"
               aria-label="Închide"
               className="apple-btn-glass w-8 h-8 rounded-full flex items-center justify-center text-[#3a3a3c] dark:text-[#ebebf5] cursor-pointer"
             >

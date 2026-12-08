@@ -354,18 +354,26 @@ export default function BankLedger() {
           </div>
         </div>
 
-        <div className="flex items-center gap-2 flex-wrap">
+        <div className="flex items-center gap-1.5 flex-wrap">
           <button
             type="button"
             onClick={() => setShowOpenBankingModal(true)}
-            className="apple-btn-glass flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-full text-[12.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer"
+            title={
+              activeObConnections > 0
+                ? `Bănci PSD2 conectate (${activeObConnections})`
+                : "Conectare Bancă (PSD2)"
+            }
+            aria-label={
+              activeObConnections > 0
+                ? `Bănci PSD2 conectate (${activeObConnections})`
+                : "Conectare Bancă (PSD2)"
+            }
+            className="relative apple-btn-glass w-9 h-9 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer"
           >
-            <Landmark className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>
-              {activeObConnections > 0
-                ? `Bănci PSD2 (${activeObConnections})`
-                : "Conectare Bancă (PSD2)"}
-            </span>
+            <Landmark className="w-4 h-4" aria-hidden="true" />
+            {activeObConnections > 0 && (
+              <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-[#1d1d1f] dark:bg-[#f5f5f7]" />
+            )}
           </button>
 
           <button
@@ -379,32 +387,35 @@ export default function BankLedger() {
               }
             }}
             disabled={obSyncMutation.isPending}
-            className="apple-btn-glass flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-full text-[12.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer disabled:opacity-50"
             title={
               activeObConnections > 0
-                ? "Sincronizează soldurile și tranzacțiile direct din bancă (PSD2) și reîmprospătează lista"
-                : "Reîmprospătează evidența bancară"
+                ? "Sincronizează cu banca (PSD2)"
+                : "Actualizează lista"
             }
+            aria-label={
+              activeObConnections > 0
+                ? "Sincronizează cu banca (PSD2)"
+                : "Actualizează lista"
+            }
+            className="apple-btn-glass w-9 h-9 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer disabled:opacity-50"
           >
             <RefreshCw
-              className={`w-3.5 h-3.5 ${
+              className={`w-4 h-4 ${
                 obSyncMutation.isPending || isLoading ? "animate-spin" : ""
               }`}
               aria-hidden="true"
             />
-            <span>
-              {activeObConnections > 0 ? "Sincronizează" : "Actualizează"}
-            </span>
           </button>
 
           <button
             type="button"
             onClick={handleExportExcel}
             disabled={filteredItems.length === 0}
-            className="apple-btn-glass flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-full text-[12.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer disabled:opacity-50"
+            title="Export Excel (.xlsx)"
+            aria-label="Export Excel (.xlsx)"
+            className="apple-btn-glass w-9 h-9 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer disabled:opacity-50"
           >
-            <FileSpreadsheet className="w-3.5 h-3.5" />
-            <span>Export Excel</span>
+            <FileSpreadsheet className="w-4 h-4" aria-hidden="true" />
           </button>
         </div>
       </div>
