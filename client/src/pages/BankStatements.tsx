@@ -180,6 +180,14 @@ export default function BankStatements() {
   });
 
   const utils = trpc.useUtils();
+  const invalidateBankAndInvoices = () => {
+    utils.accountantPortal.getData.invalidate();
+    utils.bankStatements.listTransactions.invalidate();
+    utils.emittedInvoice.list.invalidate();
+    utils.invoiceArchive.list.invalidate();
+    utils.invoiceArchive.stats.invalidate();
+    utils.reinvoice.list.invalidate();
+  };
   const { data, isLoading, refetch } = trpc.bankStatements.list.useQuery();
   const createMutation = trpc.bankStatements.create.useMutation();
   const updateMutation = trpc.bankStatements.update.useMutation({
@@ -187,7 +195,7 @@ export default function BankStatements() {
       toast.success("Extrasul de cont a fost actualizat!");
       setEditingStmt(null);
       refetch();
-      utils.accountantPortal.getData.invalidate();
+      invalidateBankAndInvoices();
     },
     onError: (err) => toast.error(err.message),
   });
@@ -202,7 +210,7 @@ export default function BankStatements() {
         return next;
       });
       refetch();
-      utils.accountantPortal.getData.invalidate();
+      invalidateBankAndInvoices();
     },
     onError: (err) => toast.error(err.message),
   });
@@ -216,7 +224,7 @@ export default function BankStatements() {
       setBulkEditOpen(false);
       setSelectedIds(new Set());
       refetch();
-      utils.accountantPortal.getData.invalidate();
+      invalidateBankAndInvoices();
     },
     onError: (err) => toast.error(err.message),
   });
@@ -230,15 +238,23 @@ export default function BankStatements() {
       setBulkDeleteOpen(false);
       setSelectedIds(new Set());
       refetch();
-      utils.accountantPortal.getData.invalidate();
+      invalidateBankAndInvoices();
     },
     onError: (err) => toast.error(err.message),
   });
   const unpackZipMutation = trpc.bankStatements.unpackZip.useMutation({
-    onSuccess: (res) => {
-      toast.success(`${res.count} extrase PDF au fost extrase și afișate individual!`);
+    onSuccess: (res: any) => {
+      const recNote =
+        res?.autoReconciledCount > 0
+          ? ` · ${res.autoReconciledCount} ${
+              res.autoReconciledCount === 1
+                ? "factură bifată automat"
+                : "facturi bifate automat"
+            }`
+          : "";
+      toast.success(`${res.count} extrase PDF au fost extrase${recNote}.`);
       refetch();
-      utils.accountantPortal.getData.invalidate();
+      invalidateBankAndInvoices();
     },
     onError: (err) => toast.error(err.message),
   });
@@ -520,6 +536,7 @@ export default function BankStatements() {
     try {
       let savedCount = 0;
       let skippedCount = 0;
+      let autoReconciledTotal = 0;
       for (const d of drafts) {
         const res: any = await createMutation.mutateAsync({
           bankName: d.bankName.trim(),
@@ -542,13 +559,25 @@ export default function BankStatements() {
           notes: d.notes.trim() || null,
         });
         if (res?.skippedDuplicate) skippedCount += 1;
-        else savedCount += 1;
+        else {
+          savedCount += 1;
+          if (typeof res?.autoReconciledCount === "number") {
+            autoReconciledTotal += res.autoReconciledCount;
+          }
+        }
       }
 
-      await Promise.all([
-        refetch(),
-        utils.accountantPortal.getData.invalidate(),
-      ]);
+      invalidateBankAndInvoices();
+      await refetch();
+
+      const autoNote =
+        autoReconciledTotal > 0
+          ? ` · ${autoReconciledTotal} ${
+              autoReconciledTotal === 1
+                ? "factură bifată automat"
+                : "facturi bifate automat"
+            }`
+          : "";
 
       if (savedCount === 0 && skippedCount > 0) {
         toast.info(
@@ -560,13 +589,17 @@ export default function BankStatements() {
         toast.success(
           `${savedCount} ${
             savedCount === 1 ? "extras salvat" : "extrase salvate"
-          } (${skippedCount} ${skippedCount === 1 ? "dublură ignorată" : "dubluri ignorate"}).`
+          } (${skippedCount} ${
+            skippedCount === 1 ? "dublură ignorată" : "dubluri ignorate"
+          })${autoNote}.`
         );
       } else {
         toast.success(
-          savedCount === 1
-            ? "Extrasul de cont a fost salvat!"
-            : `${savedCount} extrase de cont au fost salvate!`
+          `${
+            savedCount === 1
+              ? "Extrasul de cont a fost salvat"
+              : `${savedCount} extrase de cont au fost salvate`
+          }${autoNote}.`
         );
       }
       setDrafts([]);
@@ -1243,6 +1276,14 @@ export default function BankStatements() {
                                             stmt.transactionsCount === 1
                                               ? "tranzacție"
                                               : "tranzacții"
+                                          }`
+                                        : ""}
+                                      {typeof stmt.matchedInvoicesCount === "number" &&
+                                      stmt.matchedInvoicesCount > 0
+                                        ? ` · ${stmt.matchedInvoicesCount} ${
+                                            stmt.matchedInvoicesCount === 1
+                                              ? "factură bifată"
+                                              : "facturi bifate"
                                           }`
                                         : ""}
                                       {stmt.notes ? ` · ${stmt.notes}` : ""}

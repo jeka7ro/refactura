@@ -37,6 +37,7 @@ import {
 import { useTableSort } from "@/hooks/useTableSort";
 import { useLocation } from "wouter";
 import ExternalInvoiceImportModal from "@/components/ExternalInvoiceImportModal";
+import BankAutoPaidBadge from "@/components/BankAutoPaidBadge";
 
 const SOURCE_LABELS: Record<string, string> = {
   smartbill: "SmartBill",
@@ -651,11 +652,20 @@ export default function InvoiceArchive() {
                         </span>
                       </td>
                       <td className="px-4 py-3 whitespace-nowrap">
-                        <span
-                          className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-medium border leading-none ${st.pill}`}
-                        >
-                          {st.label}
-                        </span>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span
+                            className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-medium border leading-none ${st.pill}`}
+                          >
+                            {item.status === "processed" && item.direction === "in"
+                              ? "Achitată"
+                              : item.status === "pending" && item.direction === "in"
+                                ? "Neachitată"
+                                : st.label}
+                          </span>
+                          {(item.status === "processed" || item.status === "refactured") && (
+                            <BankAutoPaidBadge bankPayment={item.bankPayment} />
+                          )}
+                        </div>
                       </td>
                       <td className="px-4 py-3 whitespace-nowrap">
                         <div className="flex items-center justify-end gap-1.5">

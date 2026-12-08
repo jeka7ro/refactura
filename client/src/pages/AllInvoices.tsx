@@ -35,6 +35,7 @@ import { normalizeText, cleanErrorMessage } from "@/lib/utils";
 import { useTableSort } from "@/hooks/useTableSort";
 import { toast } from "sonner";
 import SpvDeadlineBadge from "@/components/SpvDeadlineBadge";
+import BankAutoPaidBadge, { type BankPaymentMeta } from "@/components/BankAutoPaidBadge";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -87,6 +88,7 @@ interface UnifiedRow {
   nirNumber?: string | null;
   nirStatus?: string | null;
   isRead?: boolean;
+  bankPayment?: BankPaymentMeta | null;
 }
 
 const SOURCE_BADGE: Record<string, { label: string; cls: string }> = {
@@ -481,16 +483,35 @@ export default function AllInvoices() {
   });
 
   const markEmittedPaid = trpc.emittedInvoice.updateStatus.useMutation({
-    onSuccess: () => {
-      toast.success("Factură marcată ca Încasată!");
+    onSuccess: (_data, vars) => {
+      toast.success(
+        vars.status === "paid"
+          ? "Factură marcată ca Încasată!"
+          : "Factură marcată ca Neîncasată!"
+      );
       r3();
     },
     onError: e => toast.error("Eroare: " + e.message),
   });
   const markArchivePaid = trpc.invoiceArchive.updateStatus.useMutation({
-    onSuccess: () => {
-      toast.success("Factură marcată ca Achitată!");
+    onSuccess: (_data, vars) => {
+      toast.success(
+        vars.status === "processed"
+          ? "Factură marcată ca Achitată!"
+          : "Factură marcată ca Neachitată!"
+      );
       r1();
+    },
+    onError: e => toast.error("Eroare: " + e.message),
+  });
+  const markReinvoicePaid = trpc.reinvoice.updateStatus.useMutation({
+    onSuccess: (_data, vars) => {
+      toast.success(
+        vars.status === "paid"
+          ? "Re-factură marcată ca Încasată!"
+          : "Re-factură marcată ca Neîncasată!"
+      );
+      r2();
     },
     onError: e => toast.error("Eroare: " + e.message),
   });
@@ -639,6 +660,7 @@ export default function AllInvoices() {
         nirNumber,
         nirStatus,
         isRead: Boolean(i.isRead),
+        bankPayment: i.bankPayment || null,
       });
     });
     (Array.isArray(reInvoices) ? reInvoices : []).forEach((i: any) => {
@@ -661,6 +683,7 @@ export default function AllInvoices() {
         spvIndex: i.spvIndex || null,
         spvSentAt: i.spvSentAt || null,
         isRead: true,
+        bankPayment: i.bankPayment || null,
       });
     });
     (Array.isArray(emittedInvoices) ? emittedInvoices : []).forEach(
@@ -690,6 +713,7 @@ export default function AllInvoices() {
           partnerCui: i.clientCUI || i.clientCui || "",
           clientCountry: i.clientCountry || "",
           isRead: true,
+          bankPayment: i.bankPayment || null,
         });
       }
     );
@@ -1599,7 +1623,7 @@ export default function AllInvoices() {
                               </Link>
                             )}
                           </div>
-                          <div className="flex items-center gap-2">
+                          <div className="flex items-center gap-1.5 flex-wrap">
                             <span
                               className={`px-2 py-0.5 rounded-full text-[11px] font-medium border leading-none ${
                                 STATUS_COLORS[row.status] || STATUS_COLORS.pending
@@ -1607,6 +1631,9 @@ export default function AllInvoices() {
                             >
                               {getStatusLabel(row.status, row.type)}
                             </span>
+                            {(row.status === "paid" || row.status === "processed") && (
+                              <BankAutoPaidBadge bankPayment={row.bankPayment} />
+                            )}
                             {row.spvIndex && (
                               <span
                                 className="text-[11px] tabular-nums text-[#8e8e93] leading-none"
@@ -1791,8 +1818,7 @@ export default function AllInvoices() {
                             <DropdownMenuContent align="end" className="w-52 rounded-2xl">
                               {row.status !== "paid" &&
                                 row.status !== "processed" &&
-                                row.status !== "storno" &&
-                                row.source !== "refactura" && (
+                                row.status !== "storno" ? (
                                   <DropdownMenuItem
                                     onClick={() => {
                                       if (row.source === "manual") {
@@ -1800,10 +1826,12 @@ export default function AllInvoices() {
                                           id: row.id,
                                           status: "paid",
                                         });
-                                      } else if (
-                                        row.source === "spv_anaf" ||
-                                        row.source === "spv_import"
-                                      ) {
+                                      } else if (row.source === "refactura") {
+                                        markReinvoicePaid.mutate({
+                                          id: row.id,
+                                          status: "paid",
+                                        });
+                                      } else {
                                         markArchivePaid.mutate({
                                           id: row.id,
                                           status: "processed",
@@ -1819,7 +1847,36 @@ export default function AllInvoices() {
                                         : "Marchează Încasat"}
                                     </span>
                                   </DropdownMenuItem>
-                                )}
+                                ) : (row.status === "paid" || row.status === "processed") ? (
+                                  <DropdownMenuItem
+                                    onClick={() => {
+                                      if (row.source === "manual") {
+                                        markEmittedPaid.mutate({
+                                          id: row.id,
+                                          status: "sent",
+                                        });
+                                      } else if (row.source === "refactura") {
+                                        markReinvoicePaid.mutate({
+                                          id: row.id,
+                                          status: "sent",
+                                        });
+                                      } else {
+                                        markArchivePaid.mutate({
+                                          id: row.id,
+                                          status: "pending",
+                                        });
+                                      }
+                                    }}
+                                    className="cursor-pointer"
+                                  >
+                                    <Clock className="w-4 h-4 mr-2" />
+                                    <span>
+                                      {row.type === "primit"
+                                        ? "Marchează Neachitat"
+                                        : "Marchează Neîncasat"}
+                                    </span>
+                                  </DropdownMenuItem>
+                                ) : null}
 
                               {row.type === "primit" &&
                                 (isUnread ? (
@@ -2010,8 +2067,7 @@ export default function AllInvoices() {
                         <DropdownMenuContent align="end" className="w-52 rounded-2xl">
                           {row.status !== "paid" &&
                             row.status !== "processed" &&
-                            row.status !== "storno" &&
-                            row.source !== "refactura" && (
+                            row.status !== "storno" ? (
                               <DropdownMenuItem
                                 onClick={() => {
                                   if (row.source === "manual") {
@@ -2019,10 +2075,12 @@ export default function AllInvoices() {
                                       id: row.id,
                                       status: "paid",
                                     });
-                                  } else if (
-                                    row.source === "spv_anaf" ||
-                                    row.source === "spv_import"
-                                  ) {
+                                  } else if (row.source === "refactura") {
+                                    markReinvoicePaid.mutate({
+                                      id: row.id,
+                                      status: "paid",
+                                    });
+                                  } else {
                                     markArchivePaid.mutate({
                                       id: row.id,
                                       status: "processed",
@@ -2038,7 +2096,36 @@ export default function AllInvoices() {
                                     : "Marchează Încasat"}
                                 </span>
                               </DropdownMenuItem>
-                            )}
+                            ) : (row.status === "paid" || row.status === "processed") ? (
+                              <DropdownMenuItem
+                                onClick={() => {
+                                  if (row.source === "manual") {
+                                    markEmittedPaid.mutate({
+                                      id: row.id,
+                                      status: "sent",
+                                    });
+                                  } else if (row.source === "refactura") {
+                                    markReinvoicePaid.mutate({
+                                      id: row.id,
+                                      status: "sent",
+                                    });
+                                  } else {
+                                    markArchivePaid.mutate({
+                                      id: row.id,
+                                      status: "pending",
+                                    });
+                                  }
+                                }}
+                                className="cursor-pointer"
+                              >
+                                <Clock className="w-4 h-4 mr-2" />
+                                <span>
+                                  {row.type === "primit"
+                                    ? "Marchează Neachitat"
+                                    : "Marchează Neîncasat"}
+                                </span>
+                              </DropdownMenuItem>
+                            ) : null}
 
                           {(row.type === "primit" ||
                             (row.type === "emis" && row.source === "spv_anaf")) && (
@@ -2150,7 +2237,7 @@ export default function AllInvoices() {
                       )}
                     </div>
 
-                    <div className="flex items-center gap-1.5 shrink-0">
+                    <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
                       <span
                         className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${
                           row.type === "emis"
@@ -2167,6 +2254,9 @@ export default function AllInvoices() {
                       >
                         {getStatusLabel(row.status, row.type)}
                       </span>
+                      {(row.status === "paid" || row.status === "processed") && (
+                        <BankAutoPaidBadge bankPayment={row.bankPayment} />
+                      )}
                     </div>
                   </div>
                 </div>

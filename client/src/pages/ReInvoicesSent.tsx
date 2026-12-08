@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { DataTable, DataTableColumn } from "@/components/DataTable";
 import SpvDeadlineBadge from "@/components/SpvDeadlineBadge";
+import BankAutoPaidBadge from "@/components/BankAutoPaidBadge";
 import SpvDeadlineBanner from "@/components/SpvDeadlineBanner";
 import { isTransmittedInDeadline } from "@/lib/spvDeadline";
 import {
@@ -261,12 +262,15 @@ export default function ReInvoicesSent() {
           <span className="text-[13.5px] font-semibold text-[#1d1d1f] dark:text-white hover:underline text-left cursor-pointer">
             {value}
           </span>
-          <div>
+          <div className="flex items-center gap-1.5 flex-wrap">
             <span
               className={`px-2 py-0.5 rounded-full text-[11px] font-medium border leading-none ${reInvoiceStatusColors[row.status as ReInvoiceStatus]}`}
             >
               {reInvoiceStatusLabels[row.status as ReInvoiceStatus]}
             </span>
+            {row.status === "paid" && (
+              <BankAutoPaidBadge bankPayment={row.bankPayment} />
+            )}
           </div>
         </div>
       ),

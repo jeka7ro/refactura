@@ -1459,12 +1459,15 @@ export const appRouter = router({
       
       const db = await getDb();
       if (!db) return [];
+      const tenantId = tenantOf(ctx);
+      const { getTenantBankReconciliationMaps } = await import("./bankInvoiceReconciliation");
+      const { byInvoiceKey } = await getTenantBankReconciliationMaps(db, tenantId);
       const res = await db
         .select(archiveListCols)
         .from(invoiceArchive)
         .where(
           and(
-            eq(invoiceArchive.tenantId, (tenantOf(ctx))),
+            eq(invoiceArchive.tenantId, tenantId),
             eq(invoiceArchive.direction, "in")
           )
         )
@@ -1487,18 +1490,25 @@ export const appRouter = router({
       return res.map(row => ({
         ...row,
         itemsText: (linesMap.get(row.id) || []).join(" "),
+        bankPayment:
+          row.status === "processed" || row.status === "refactured"
+            ? byInvoiceKey.get(`archive:${row.id}`) || null
+            : null,
       }));
     }),
     listEmise: protectedProcedure.query(async ({ ctx }) => {
       
       const db = await getDb();
       if (!db) return [];
+      const tenantId = tenantOf(ctx);
+      const { getTenantBankReconciliationMaps } = await import("./bankInvoiceReconciliation");
+      const { byInvoiceKey } = await getTenantBankReconciliationMaps(db, tenantId);
       const res = await db
         .select(archiveListCols)
         .from(invoiceArchive)
         .where(
           and(
-            eq(invoiceArchive.tenantId, (tenantOf(ctx))),
+            eq(invoiceArchive.tenantId, tenantId),
             eq(invoiceArchive.direction, "out")
           )
         )
@@ -1521,6 +1531,10 @@ export const appRouter = router({
       return res.map(row => ({
         ...row,
         itemsText: (linesMap.get(row.id) || []).join(" "),
+        bankPayment:
+          row.status === "processed" || row.status === "refactured"
+            ? byInvoiceKey.get(`archive:${row.id}`) || null
+            : null,
       }));
     }),
     importSpv: protectedProcedure
@@ -3326,14 +3340,17 @@ export const appRouter = router({
         
         const db = await getDb();
         if (!db) throw new Error("No DB");
+        const tenantId = tenantOf(ctx);
         const { invoiceArchive } = await import("../drizzle/schema");
+        const { handleManualInvoiceStatusOverride } = await import("./bankInvoiceReconciliation");
+        await handleManualInvoiceStatusOverride(db, tenantId, "archive", input.id, input.status);
         await db
           .update(invoiceArchive)
           .set({ status: input.status })
           .where(
             and(
               eq(invoiceArchive.id, input.id),
-              eq(invoiceArchive.tenantId, (tenantOf(ctx)))
+              eq(invoiceArchive.tenantId, tenantId)
             )
           );
         return { success: true };
@@ -3804,10 +3821,13 @@ export const appRouter = router({
       if (!ctx.user?.tenantId) throw new Error("No tenant");
       const db = await getDb();
       if (!db) throw new Error("No DB");
+      const tenantId = tenantOf(ctx);
+      const { getTenantBankReconciliationMaps } = await import("./bankInvoiceReconciliation");
+      const { byInvoiceKey } = await getTenantBankReconciliationMaps(db, tenantId);
       const rows = await db
         .select(emittedListCols)
         .from(emittedInvoices)
-        .where(eq(emittedInvoices.tenantId, (tenantOf(ctx))))
+        .where(eq(emittedInvoices.tenantId, tenantId))
         .orderBy(desc(emittedInvoices.createdAt));
 
       if (rows.length === 0) return [];
@@ -3859,13 +3879,18 @@ export const appRouter = router({
               ? totalNum
               : parseFloat((totalNum * exchangeRate).toFixed(2));
 
+          const effectiveStatus = isActuallySent ? "sent" : (row.status || "sent");
           return {
             ...row,
-            status: isActuallySent ? "sent" : (row.status || "sent"),
+            status: effectiveStatus,
             itemsText: (linesMap.get(row.id) || []).join(" "),
             exchangeRate,
             rateDate,
             totalRon,
+            bankPayment:
+              effectiveStatus === "paid"
+                ? byInvoiceKey.get(`emitted:${row.id}`) || null
+                : null,
           };
         })
       );
@@ -3879,6 +3904,9 @@ export const appRouter = router({
         if (!ctx.user?.tenantId) throw new Error("No tenant");
         const db = await getDb();
         if (!db) throw new Error("No DB");
+        const tenantId = tenantOf(ctx);
+        const { getTenantBankReconciliationMaps } = await import("./bankInvoiceReconciliation");
+        const { byInvoiceKey } = await getTenantBankReconciliationMaps(db, tenantId);
         const { emittedInvoices, emittedInvoiceLines } =
           await import("../drizzle/schema");
         const [inv] = await db
@@ -3887,7 +3915,7 @@ export const appRouter = router({
           .where(
             and(
               eq(emittedInvoices.id, input.id),
-              eq(emittedInvoices.tenantId, (tenantOf(ctx)))
+              eq(emittedInvoices.tenantId, tenantId)
             )
           );
         if (!inv) throw new Error("Not found");
@@ -3930,9 +3958,10 @@ export const appRouter = router({
             inv.spvStatus === "validat" ||
             inv.spvStatus === "in_procesare");
 
+        const effectiveStatus = isActuallySent ? "sent" : (inv.status || "sent");
         return {
           ...inv,
-          status: isActuallySent ? "sent" : (inv.status || "sent"),
+          status: effectiveStatus,
           clientName: inv.clientName || clientRecord?.name || "",
           clientCUI: inv.clientCUI || clientRecord?.cui || null,
           clientRegCom: inv.clientRegCom || clientRecord?.regCom || null,
@@ -3940,6 +3969,10 @@ export const appRouter = router({
           clientCity: inv.clientCity || clientRecord?.city || null,
           clientCountry: inv.clientCountry || clientRecord?.country || null,
           lines: linesWithTrans,
+          bankPayment:
+            effectiveStatus === "paid"
+              ? byInvoiceKey.get(`emitted:${inv.id}`) || null
+              : null,
         };
       }),
 
@@ -4746,6 +4779,9 @@ export const appRouter = router({
           }
         }
 
+        const { reconcileTenantBankTransactions } = await import("./bankInvoiceReconciliation");
+        await reconcileTenantBankTransactions(db, tenantOf(ctx)).catch(() => {});
+
         return { id: invoiceId, emailSent, emailError };
       }),
 
@@ -5276,6 +5312,9 @@ export const appRouter = router({
           }
         }
 
+        const { reconcileTenantBankTransactions } = await import("./bankInvoiceReconciliation");
+        await reconcileTenantBankTransactions(db, tenantOf(ctx)).catch(() => {});
+
         return { success: true, emailSent, emailError };
       }),
 
@@ -5380,14 +5419,17 @@ export const appRouter = router({
         
         const db = await getDb();
         if (!db) throw new Error("No DB");
+        const tenantId = tenantOf(ctx);
         const { emittedInvoices } = await import("../drizzle/schema");
+        const { handleManualInvoiceStatusOverride } = await import("./bankInvoiceReconciliation");
+        await handleManualInvoiceStatusOverride(db, tenantId, "emitted", input.id, input.status);
         await db
           .update(emittedInvoices)
           .set({ status: input.status })
           .where(
             and(
               eq(emittedInvoices.id, input.id),
-              eq(emittedInvoices.tenantId, (tenantOf(ctx)))
+              eq(emittedInvoices.tenantId, tenantId)
             )
           );
         return { success: true };

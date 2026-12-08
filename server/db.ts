@@ -1414,6 +1414,8 @@ const { rawXml: _omitInvoiceArchiveRawXml, ...invoiceArchiveListColumns } =
 export async function getReInvoicesByTenant(tenantId: number) {
   const db = await getDb();
   if (!db) return _memReInvoices.filter(r => r.tenantId === tenantId);
+  const { getTenantBankReconciliationMaps } = await import("./bankInvoiceReconciliation");
+  const { byInvoiceKey } = await getTenantBankReconciliationMaps(db, tenantId);
   const items = await db
     .select(reInvoicesListColumns)
     .from(reInvoices)
@@ -1437,6 +1439,8 @@ export async function getReInvoicesByTenant(tenantId: number) {
   return items.map(item => ({
     ...item,
     itemsText: (linesMap.get(item.id) || []).join(" "),
+    bankPayment:
+      item.status === "paid" ? byInvoiceKey.get(`reinvoice:${item.id}`) || null : null,
   }));
 }
 
@@ -1446,6 +1450,8 @@ export async function getReInvoiceById(id: number, tenantId: number) {
     return (
       _memReInvoices.find(r => r.id === id && r.tenantId === tenantId) ?? null
     );
+  const { getTenantBankReconciliationMaps } = await import("./bankInvoiceReconciliation");
+  const { byInvoiceKey } = await getTenantBankReconciliationMaps(db, tenantId);
   const [inv] = await db
     .select()
     .from(reInvoices)
@@ -1456,7 +1462,12 @@ export async function getReInvoiceById(id: number, tenantId: number) {
     .from(reInvoiceLines)
     .where(eq(reInvoiceLines.reInvoiceId, id))
     .orderBy(reInvoiceLines.lineOrder);
-  return { ...inv, lines };
+  return {
+    ...inv,
+    lines,
+    bankPayment:
+      inv.status === "paid" ? byInvoiceKey.get(`reinvoice:${inv.id}`) || null : null,
+  };
 }
 
 // ─── Integrations ──────────────────────────────────────────────────────────────
@@ -1516,6 +1527,8 @@ export async function updateReInvoiceStatus(
     if (r) r.status = status;
     return r;
   }
+  const { handleManualInvoiceStatusOverride } = await import("./bankInvoiceReconciliation");
+  await handleManualInvoiceStatusOverride(db, tenantId, "reinvoice", id, status);
   return db
     .update(reInvoices)
     .set({ status })
@@ -1609,6 +1622,8 @@ export async function getInvoiceArchiveList(
 ) {
   const db = await getDb();
   if (!db) return { items: [], total: 0 };
+  const { getTenantBankReconciliationMaps } = await import("./bankInvoiceReconciliation");
+  const { byInvoiceKey } = await getTenantBankReconciliationMaps(db, tenantId);
   const limit = filters?.limit ?? 5000;
   const offset = filters?.offset ?? 0;
 
@@ -1713,6 +1728,10 @@ export async function getInvoiceArchiveList(
         nirStatus: nirInfo ? (nirStatus === "none" ? "full" : nirStatus) : nirStatus,
         nirId: nirInfo?.id || null,
         nirNumber: nirInfo?.nirNumber || null,
+        bankPayment:
+          item.status === "processed" || item.status === "refactured"
+            ? byInvoiceKey.get(`archive:${item.id}`) || null
+            : null,
       };
     });
   }
@@ -1857,6 +1876,11 @@ export async function createInvoiceArchiveEntry(data: InsertInvoiceArchive) {
     }
   }
   
+  if (data.tenantId) {
+    const { reconcileTenantBankTransactions } = await import("./bankInvoiceReconciliation");
+    await reconcileTenantBankTransactions(db, data.tenantId).catch(() => {});
+  }
+
   const [entry] = await db
     .select()
     .from(invoiceArchive)
@@ -1867,6 +1891,8 @@ export async function createInvoiceArchiveEntry(data: InsertInvoiceArchive) {
 export async function getInvoiceArchiveById(id: number, tenantId: number) {
   const db = await getDb();
   if (!db) return null;
+  const { getTenantBankReconciliationMaps } = await import("./bankInvoiceReconciliation");
+  const { byInvoiceKey } = await getTenantBankReconciliationMaps(db, tenantId);
   const [entry] = await db
     .select()
     .from(invoiceArchive)
@@ -1936,7 +1962,19 @@ export async function getInvoiceArchiveById(id: number, tenantId: number) {
     if (parseFloat(entry.totalVAT || "0") > 0) adjustedTotalVAT = (-Math.abs(parseFloat(entry.totalVAT || "0"))).toFixed(2);
   }
 
-  return { ...entry, total: adjustedTotal, totalVAT: adjustedTotalVAT, isCreditNote, lines: linesWithReceived } as any;
+  const bankPayment =
+    entry.status === "processed" || entry.status === "refactured"
+      ? byInvoiceKey.get(`archive:${entry.id}`) || null
+      : null;
+
+  return {
+    ...entry,
+    total: adjustedTotal,
+    totalVAT: adjustedTotalVAT,
+    isCreditNote,
+    lines: linesWithReceived,
+    bankPayment,
+  } as any;
 }
 
 export async function getInvoiceArchiveByIds(ids: number[], tenantId: number) {
@@ -1972,12 +2010,20 @@ export async function updateInvoiceArchiveEntry(
 ) {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
+  if (data.status) {
+    const { handleManualInvoiceStatusOverride } = await import("./bankInvoiceReconciliation");
+    await handleManualInvoiceStatusOverride(db, tenantId, "archive", id, data.status);
+  }
   await db
     .update(invoiceArchive)
     .set(data)
     .where(
       and(eq(invoiceArchive.id, id), eq(invoiceArchive.tenantId, tenantId))
     );
+  if (!data.status && (data.total !== undefined || data.invoiceNumber !== undefined || data.currency !== undefined)) {
+    const { reconcileTenantBankTransactions } = await import("./bankInvoiceReconciliation");
+    await reconcileTenantBankTransactions(db, tenantId).catch(() => {});
+  }
   return getInvoiceArchiveById(id, tenantId);
 }
 
@@ -2005,6 +2051,8 @@ export async function deleteInvoiceArchiveEntry(id: number, tenantId: number) {
 export async function getInvoiceArchiveStats(tenantId: number) {
   const db = await getDb();
   if (!db) return { total: 0, pending: 0, processed: 0, refactured: 0 };
+  const { ensureTenantReconciledOnce } = await import("./bankInvoiceReconciliation");
+  await ensureTenantReconciledOnce(db, tenantId);
   const rows = await db
     .select({
       status: invoiceArchive.status,

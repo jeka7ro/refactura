@@ -23,6 +23,7 @@ import {
 import { trpc } from "@/lib/trpc";
 import { toast } from "sonner";
 import { useParams } from "wouter";
+import BankAutoPaidBadge from "@/components/BankAutoPaidBadge";
 
 export default function ReInvoiceDetail() {
   const { id } = useParams<{ id: string }>();
@@ -139,6 +140,9 @@ export default function ReInvoiceDetail() {
               >
                 {(invoiceStatusLabels as any)[status] || status}
               </span>
+              {status === "paid" && (
+                <BankAutoPaidBadge bankPayment={(invoice as any).bankPayment} showDate />
+              )}
             </div>
           </div>
         </div>

@@ -17,6 +17,7 @@ import { trpc } from "@/lib/trpc";
 import { normalizeText } from "@/lib/utils";
 import DocumentModalPreview from "@/components/DocumentModalPreview";
 import ExternalInvoiceImportModal from "@/components/ExternalInvoiceImportModal";
+import BankAutoPaidBadge, { type BankPaymentMeta } from "@/components/BankAutoPaidBadge";
 import { formatStatementMonthLabel } from "@/lib/statementMonthGroups";
 import {
   Select,
@@ -128,6 +129,8 @@ interface EnrichedExternalInvoice {
   fileType: string;
   notes: string;
   itemsText: string;
+  status: string;
+  bankPayment: BankPaymentMeta | null;
 }
 
 interface ExternalMonthGroup {
@@ -230,6 +233,8 @@ export default function ExternalInvoices() {
           fileType: inv.fileType || "pdf",
           notes: inv.notes || "",
           itemsText: inv.itemsText || "",
+          status: inv.status || "pending",
+          bankPayment: inv.bankPayment || null,
         };
       });
   }, [archiveData?.items, bnrData]);
@@ -733,11 +738,26 @@ export default function ExternalInvoices() {
                                 {idx + 1}
                               </td>
                               <td className="px-4 py-3 whitespace-nowrap tabular-nums">
-                                <div className="text-[13.5px] font-semibold text-[#1d1d1f] dark:text-white">
-                                  {inv.invoiceNumber}
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="text-[13.5px] font-semibold text-[#1d1d1f] dark:text-white">
+                                    {inv.invoiceNumber}
+                                  </span>
+                                  {inv.status === "processed" &&
+                                    (inv.bankPayment ? (
+                                      <BankAutoPaidBadge
+                                        bankPayment={inv.bankPayment}
+                                        prefixLabel={
+                                          inv.direction === "out" ? "Încasată" : "Achitată"
+                                        }
+                                      />
+                                    ) : (
+                                      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10.5px] font-medium leading-none bg-black/[0.045] text-[#3a3a3c] border border-black/[0.09] dark:bg-white/[0.08] dark:text-[#d1d1d6] dark:border-white/[0.13]">
+                                        {inv.direction === "out" ? "Încasată" : "Achitată"}
+                                      </span>
+                                    ))}
                                 </div>
                                 <div
-                                  className="text-[11.5px] text-[#6e6e73] dark:text-[#98989d] max-w-[180px] truncate"
+                                  className="text-[11.5px] text-[#6e6e73] dark:text-[#98989d] max-w-[180px] truncate mt-0.5"
                                   title={inv.fileName}
                                 >
                                   {inv.fileName}

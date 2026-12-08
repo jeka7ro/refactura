@@ -25,6 +25,7 @@ import {
 } from "@/lib/store";
 import { trpc } from "@/lib/trpc";
 import { toast } from "sonner";
+import BankAutoPaidBadge from "@/components/BankAutoPaidBadge";
 
 export default function InvoiceDetail() {
   const [, navigate] = useLocation();
@@ -172,8 +173,15 @@ export default function InvoiceDetail() {
                   "bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700"
                 }`}
               >
-                {(invoiceStatusLabels as any)[status] || status}
+                {!isEmitted && status === "processed"
+                  ? "Achitată"
+                  : !isEmitted && status === "pending"
+                    ? "Neachitată"
+                    : (invoiceStatusLabels as any)[status] || status}
               </span>
+              {(status === "processed" || status === "paid" || status === "refactured") && (
+                <BankAutoPaidBadge bankPayment={(invoice as any).bankPayment} showDate />
+              )}
             </div>
           </div>
         </div>

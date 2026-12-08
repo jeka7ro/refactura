@@ -15,6 +15,11 @@ import {
   deleteTransactionsForStatements,
   parseBankStatementContent,
 } from "./bankStatementTransactions";
+import {
+  getTenantBankReconciliationMaps,
+  reconcileTenantBankTransactions,
+  rollbackReconciliationsForStatements,
+} from "./bankInvoiceReconciliation";
 
 let _bankStatementsTableEnsured = false;
 
@@ -309,6 +314,7 @@ export const bankStatementsRouter = router({
       const tenantId = tenantOf(ctx);
       await ensureBankStatementsTable(db);
       await ensureTenantStatementsIndexed(db, tenantId);
+      const { countByStatementId } = await getTenantBankReconciliationMaps(db, tenantId);
 
       const rows = await db
         .select()
@@ -391,6 +397,7 @@ export const bankStatementsRouter = router({
           closingBalance: r.closingBalance !== null ? parseFloat(String(r.closingBalance)) : null,
           totalDebit: r.totalDebit !== null ? parseFloat(String(r.totalDebit)) : null,
           totalCredit: r.totalCredit !== null ? parseFloat(String(r.totalCredit)) : null,
+          matchedInvoicesCount: countByStatementId.get(r.id) || 0,
           downloadUrl: `/api/pdf/bank-statement/${r.id}`,
         })),
         savedAccounts: Array.from(savedAccountsMap.values()),
@@ -504,8 +511,21 @@ export const bankStatementsRouter = router({
       if (createdRow) {
         await syncStatementTransactions(db, createdRow).catch(() => {});
       }
+      const rec = await reconcileTenantBankTransactions(db, tenantId, {
+        focusStatementId: newId,
+      }).catch(() => ({
+        totalMatched: 0,
+        newlyMarkedCount: 0,
+        newlyMarkedForStatement: [],
+      }));
 
-      return { id: newId, success: true, skippedDuplicate: false };
+      return {
+        id: newId,
+        success: true,
+        skippedDuplicate: false,
+        autoReconciledCount: rec.newlyMarkedCount,
+        matchedForStatement: rec.newlyMarkedForStatement,
+      };
     }),
 
   getDetails: protectedProcedure
@@ -585,6 +605,7 @@ export const bankStatementsRouter = router({
         .limit(1);
 
       const finalStmt = freshStmt || stmt;
+      const { byTransactionId } = await getTenantBankReconciliationMaps(db, tenantId);
 
       return {
         statement: {
@@ -620,6 +641,7 @@ export const bankStatementsRouter = router({
           reference: t.reference || null,
           operationRef: t.operationRef || null,
           rawDescription: String(t.rawDescription || ""),
+          matchedInvoice: byTransactionId.get(Number(t.id)) || null,
         })),
       };
     }),
@@ -630,6 +652,7 @@ export const bankStatementsRouter = router({
     const tenantId = tenantOf(ctx);
     await ensureBankStatementsTable(db);
     await ensureTenantStatementsIndexed(db, tenantId);
+    const { byTransactionId } = await getTenantBankReconciliationMaps(db, tenantId);
 
     const stmts = await db
       .select()
@@ -690,6 +713,7 @@ export const bankStatementsRouter = router({
         rawDescription: String(t.rawDescription || ""),
         statementFileName: parent?.fileName || "",
         statementFileType: parent?.fileType || "pdf",
+        matchedInvoice: byTransactionId.get(Number(t.id)) || null,
       };
     });
 
@@ -765,6 +789,7 @@ export const bankStatementsRouter = router({
                 statementMonth = ${updatedStmt.statementMonth}
             WHERE tenantId = ${tenantId} AND statementId = ${updatedStmt.id}
           `);
+          await reconcileTenantBankTransactions(db, tenantId).catch(() => {});
         }
       }
 
@@ -840,6 +865,7 @@ export const bankStatementsRouter = router({
             WHERE tenantId = ${tenantId} AND statementId = ${u.id}
           `);
         }
+        await reconcileTenantBankTransactions(db, tenantId).catch(() => {});
       }
 
       return { success: true, updatedCount: uniqueIds.length };
@@ -887,6 +913,7 @@ export const bankStatementsRouter = router({
         )
       );
 
+      await rollbackReconciliationsForStatements(db, tenantId, matchingIds);
       await db
         .delete(bankStatements)
         .where(
@@ -896,6 +923,7 @@ export const bankStatementsRouter = router({
           )
         );
       await deleteTransactionsForStatements(db, tenantId, matchingIds);
+      await reconcileTenantBankTransactions(db, tenantId).catch(() => {});
 
       for (const url of fileUrls) {
         await cleanupUnreferencedStatementUpload(db, tenantId, url);
@@ -923,10 +951,12 @@ export const bankStatementsRouter = router({
         throw new TRPCError({ code: "NOT_FOUND", message: "Extrasul de cont nu a fost găsit." });
       }
 
+      await rollbackReconciliationsForStatements(db, tenantId, [existing.id]);
       await db
         .delete(bankStatements)
         .where(and(eq(bankStatements.id, input.id), eq(bankStatements.tenantId, tenantId)));
       await deleteTransactionsForStatements(db, tenantId, [existing.id]);
+      await reconcileTenantBankTransactions(db, tenantId).catch(() => {});
 
       // Clean up physical file if no other record points to it
       const [stillReferenced] = await db
@@ -1165,11 +1195,39 @@ export const bankStatementsRouter = router({
         }
       }
 
+      await ensureTenantStatementsIndexed(db, tenantId).catch(() => {});
+      const rec = await reconcileTenantBankTransactions(db, tenantId).catch(() => ({
+        totalMatched: 0,
+        newlyMarkedCount: 0,
+        newlyMarkedForStatement: [],
+      }));
+
       return {
         success: true,
         count: createdIds.length,
         skippedDuplicates,
         createdIds,
+        autoReconciledCount: rec.newlyMarkedCount,
       };
     }),
+
+  reconcileInvoices: protectedProcedure.mutation(async ({ ctx }) => {
+    const db = await getDb();
+    if (!db) {
+      throw new TRPCError({
+        code: "INTERNAL_SERVER_ERROR",
+        message: "Baza de date indisponibilă",
+      });
+    }
+    const tenantId = tenantOf(ctx);
+    await assertWriteRole(ctx, tenantId);
+    await ensureBankStatementsTable(db);
+    await ensureTenantStatementsIndexed(db, tenantId);
+    const res = await reconcileTenantBankTransactions(db, tenantId);
+    return {
+      success: true,
+      totalMatched: res.totalMatched,
+      newlyMarkedCount: res.newlyMarkedCount,
+    };
+  }),
 });

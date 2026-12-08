@@ -1,4 +1,5 @@
 import { Loader2, X, Eye, Download, FileText } from "lucide-react";
+import { Link } from "wouter";
 import { trpc } from "@/lib/trpc";
 import { formatStatementPeriodLabel } from "@/lib/statementMonthGroups";
 
@@ -282,6 +283,28 @@ export default function BankStatementDetailModal({
                               {tx.reference && tx.reference !== tx.rawDescription && (
                                 <div className="text-[11.5px] text-[#3a3a3c] dark:text-[#ebebf5] mt-0.5 break-words">
                                   {tx.reference}
+                                </div>
+                              )}
+                              {tx.matchedInvoice && (
+                                <div className="mt-1">
+                                  <Link
+                                    href={
+                                      tx.matchedInvoice.invoiceTable === "emitted"
+                                        ? `/facturi-emise-nou/view/${tx.matchedInvoice.invoiceId}`
+                                        : tx.matchedInvoice.invoiceTable === "reinvoice"
+                                          ? `/re-facturi/${tx.matchedInvoice.invoiceId}`
+                                          : `/facturi-primite/${tx.matchedInvoice.invoiceId}`
+                                    }
+                                    onClick={() => onClose()}
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-medium leading-none tabular-nums bg-black/[0.045] hover:bg-black/[0.08] text-[#1d1d1f] border border-black/[0.09] dark:bg-white/[0.08] dark:hover:bg-white/[0.13] dark:text-[#f5f5f7] dark:border-white/[0.13] transition-colors cursor-pointer"
+                                    title="Factură bifată automat pe baza acestei tranzacții"
+                                  >
+                                    <FileText className="w-2.5 h-2.5 shrink-0 opacity-75" aria-hidden="true" />
+                                    <span>
+                                      {tx.matchedInvoice.direction === "in" ? "Achitat" : "Încasat"}:{" "}
+                                      {tx.matchedInvoice.invoiceNumber}
+                                    </span>
+                                  </Link>
                                 </div>
                               )}
                             </td>

@@ -27,6 +27,7 @@ import { trpc } from "@/lib/trpc";
 import { toast } from "sonner";
 import { formatCurrency, formatDate } from "@/lib/store";
 import SpvDeadlineBadge from "@/components/SpvDeadlineBadge";
+import BankAutoPaidBadge from "@/components/BankAutoPaidBadge";
 import SpvDeadlineBanner from "@/components/SpvDeadlineBanner";
 import { isTransmittedInDeadline } from "@/lib/spvDeadline";
 import {
@@ -280,10 +281,16 @@ export default function EmittedInvoices() {
         dueDate: r.dueDate,
         total: parseFloat(r.total || "0"),
         currency: r.currency || "RON",
-        status: r.status || "sent",
+        status:
+          r.status === "processed"
+            ? "paid"
+            : r.status === "pending"
+              ? "sent"
+              : r.status || "sent",
         spvStatus: r.spvStatus,
         spvIndex: r.spvIndex || (r.fileName ? (r.fileName.match(/SPV_(\d+)/)?.[1] ?? null) : null),
         series: "",
+        bankPayment: r.bankPayment || null,
         _source: "archive" as const,
       }));
     return [...emitted, ...archived].sort((a, b) =>
@@ -785,7 +792,7 @@ export default function EmittedInvoices() {
                             </span>
                           )}
                         </div>
-                        <div className="flex items-center">
+                        <div className="flex items-center gap-1.5 flex-wrap">
                           {(() => {
                             const effectiveStatus =
                               row.status === "draft" &&
@@ -795,11 +802,16 @@ export default function EmittedInvoices() {
                                 ? "sent"
                                 : row.status || "draft";
                             return (
-                              <span
-                                className={`px-2 py-0.5 rounded-full text-[11px] font-medium border leading-none ${STATUS_COLORS[effectiveStatus]}`}
-                              >
-                                {STATUS_LABELS[effectiveStatus]}
-                              </span>
+                              <>
+                                <span
+                                  className={`px-2 py-0.5 rounded-full text-[11px] font-medium border leading-none ${STATUS_COLORS[effectiveStatus] || STATUS_COLORS.sent}`}
+                                >
+                                  {STATUS_LABELS[effectiveStatus] || effectiveStatus}
+                                </span>
+                                {effectiveStatus === "paid" && (
+                                  <BankAutoPaidBadge bankPayment={(row as any).bankPayment} />
+                                )}
+                              </>
                             );
                           })()}
                         </div>

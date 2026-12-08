@@ -696,3 +696,228 @@ describe("External Non-SPV Invoice & Bank Statement Parsers", () => {
     expect(resolveSagaGestiuneName("", gestiuni, "")).toBe("");
   });
 });
+
+describe("Bank Statement to Invoice Automatic Reconciliation", () => {
+  it("matches collected (credit) and paid (debit) invoices accurately without false positives", async () => {
+    const { matchBankTransactionsToInvoices } = await import(
+      "./bankInvoiceReconciliation"
+    );
+
+    const transactions = [
+      {
+        id: 101,
+        statementId: 7,
+        txDate: "2026-10-27",
+        currency: "RON",
+        bankName: "UniCredit Bank",
+        direction: "credit" as const,
+        operationType: "incasare",
+        amount: 1937.44,
+        counterparty: "INTERVALLE GROUP SRL",
+        counterpartyCui: "25289193",
+        reference: "cv factura",
+        rawDescription: "Incasare Instant in RON INTERVALLE GROUP SRL CUI: 25289193 cv factura",
+      },
+      {
+        id: 102,
+        statementId: 23,
+        txDate: "2026-10-15",
+        currency: "EUR",
+        bankName: "UniCredit Bank",
+        direction: "credit" as const,
+        operationType: "incasare",
+        amount: 540.0,
+        counterparty: "DAVIDE CHAPE",
+        counterpartyCui: null,
+        reference: "Fcat-0012",
+        rawDescription: "SCT REF EUR 540 00 DAVIDE CHAPE Fcat-0012",
+      },
+      {
+        id: 103,
+        statementId: 4,
+        txDate: "2026-10-15",
+        currency: "RON",
+        bankName: "UniCredit Bank",
+        direction: "credit" as const,
+        operationType: "incasare",
+        amount: 1911.09,
+        counterparty: "WOOD GLASS SRL",
+        counterpartyCui: "28396216",
+        reference: "plata factura 9",
+        rawDescription: "Incasare Instant WOOD GLASS SRL CUI: 28396216 plata factura 9",
+      },
+      {
+        id: 104,
+        statementId: 5,
+        txDate: "2026-10-21",
+        currency: "RON",
+        bankName: "UniCredit Bank",
+        direction: "debit" as const,
+        operationType: "plata",
+        amount: 3374.8,
+        counterparty: "INTEGRAL SUNNY HOLIDAYS SRL",
+        counterpartyCui: null,
+        reference: "RONISH16615",
+        rawDescription: "Plata Instant INTEGRAL SUNNY HOLIDAYS SRL RONISH16615",
+      },
+      {
+        id: 105,
+        statementId: 4,
+        txDate: "2026-10-15",
+        currency: "RON",
+        bankName: "UniCredit Bank",
+        direction: "debit" as const,
+        operationType: "card",
+        amount: 204.52,
+        counterparty: "DIGI ROMANIA SA",
+        counterpartyCui: null,
+        reference: "Card 5586-84XX-XXXX-1396 · Auth 631838",
+        rawDescription: "Card 5586-84XX-XXXX-1396 2026.10.14 DIGI ROMANIA SA 204 52 RON CUMPARARE PRIN POS",
+      },
+      {
+        id: 106,
+        statementId: 13,
+        txDate: "2026-09-23",
+        currency: "RON",
+        bankName: "UniCredit Bank",
+        direction: "debit" as const,
+        operationType: "card",
+        amount: 99.99,
+        counterparty: "FIRME ROMANIA",
+        counterpartyCui: null,
+        reference: "Card 5586-84XX-XXXX-1396 · Auth 686961",
+        rawDescription: "Card FIRME ROMANIA 99 99 RON CUMPARARE PRIN POS",
+      },
+      {
+        id: 107,
+        statementId: 6,
+        txDate: "2026-10-26",
+        currency: "RON",
+        bankName: "UniCredit Bank",
+        direction: "debit" as const,
+        operationType: "plata",
+        amount: 500.0,
+        counterparty: "Cazmal Eugeniu",
+        counterpartyCui: null,
+        reference: "Restituire imprumut Cazmal Eugeniu cf contract",
+        rawDescription: "Plata Instant Cazmal Eugeniu Restituire imprumut Cazmal Eugeniu cf contract",
+      },
+    ];
+
+    const invoices = [
+      {
+        table: "emitted" as const,
+        id: 777,
+        direction: "out" as const,
+        invoiceNumber: "FACT-0013",
+        series: "FACT",
+        partnerName: "INTERVALLE GROUP SRL",
+        partnerCui: "RO25289193",
+        issueDate: "2026-10-12",
+        total: 1937.44,
+        currency: "RON",
+        status: "sent",
+      },
+      {
+        table: "emitted" as const,
+        id: 775,
+        direction: "out" as const,
+        invoiceNumber: "FACT-0012",
+        series: "FACT",
+        partnerName: "DAVIDE CHAPE",
+        partnerCui: "BE0785292895",
+        issueDate: "2026-10-07",
+        total: 540.0,
+        currency: "EUR",
+        status: "sent",
+      },
+      // Recurring future invoice of identical amount 540 EUR — must NOT match October's payment!
+      {
+        table: "emitted" as const,
+        id: 792,
+        direction: "out" as const,
+        invoiceNumber: "FACT-0025",
+        series: "FACT",
+        partnerName: "DAVIDE CHAPE",
+        partnerCui: "BE0785292895",
+        issueDate: "2026-12-07",
+        total: 540.0,
+        currency: "EUR",
+        status: "sent",
+      },
+      {
+        table: "emitted" as const,
+        id: 772,
+        direction: "out" as const,
+        invoiceNumber: "FACT-0009",
+        series: "FACT",
+        partnerName: "WOOD GLASS SRL",
+        partnerCui: "RO28396216",
+        issueDate: "2026-09-23",
+        total: 1911.09,
+        currency: "RON",
+        status: "paid",
+      },
+      {
+        table: "archive" as const,
+        id: 1113,
+        direction: "in" as const,
+        invoiceNumber: "RONISH16615",
+        partnerName: "INTEGRAL SUNNY HOLIDAYS SRL",
+        partnerCui: "RO31041450",
+        issueDate: "2026-10-08",
+        total: 3374.8,
+        currency: "RON",
+        status: "pending",
+      },
+      {
+        table: "archive" as const,
+        id: 739,
+        direction: "in" as const,
+        invoiceNumber: "FDB26 67187718",
+        partnerName: "Digi Romania S.A.",
+        partnerCui: "RO5888716",
+        issueDate: "2026-09-07",
+        total: 204.52,
+        currency: "RON",
+        status: "pending",
+      },
+      // Unrelated supplier with identical amount 99.99 RON — must NOT match "FIRME ROMANIA"!
+      {
+        table: "archive" as const,
+        id: 955,
+        direction: "in" as const,
+        invoiceNumber: "API0080",
+        partnerName: "OANCEA MIHAI-GABRIEL INTREPRINDERE INDIVIDUALA",
+        partnerCui: "30430778",
+        issueDate: "2026-09-22",
+        total: 99.99,
+        currency: "RON",
+        status: "pending",
+      },
+    ];
+
+    const matches = matchBankTransactionsToInvoices(transactions, invoices);
+    expect(matches).toHaveLength(5);
+
+    const byInv = new Map(matches.map((m) => [`${m.invoiceTable}:${m.invoiceId}`, m]));
+    expect(byInv.get("emitted:777")?.transactionId).toBe(101);
+    expect(byInv.get("emitted:775")?.transactionId).toBe(102);
+    expect(byInv.get("emitted:772")?.transactionId).toBe(103);
+    expect(byInv.get("archive:1113")?.transactionId).toBe(104);
+    expect(byInv.get("archive:739")?.transactionId).toBe(105);
+
+    expect(byInv.has("emitted:792")).toBe(false);
+    expect(byInv.has("archive:955")).toBe(false);
+
+    // Dismissed (manually unchecked) invoice must be skipped
+    const withDismissed = matchBankTransactionsToInvoices(
+      transactions,
+      invoices,
+      new Set(["emitted:777"])
+    );
+    expect(
+      withDismissed.some((m) => m.invoiceTable === "emitted" && m.invoiceId === 777)
+    ).toBe(false);
+  });
+});

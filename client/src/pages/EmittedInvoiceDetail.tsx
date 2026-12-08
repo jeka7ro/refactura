@@ -33,6 +33,7 @@ import {
 import { trpc } from "@/lib/trpc";
 import { toast } from "sonner";
 import SpvDeadlineBadge, { isSpvTransmitted } from "@/components/SpvDeadlineBadge";
+import BankAutoPaidBadge from "@/components/BankAutoPaidBadge";
 import { isTransmittedInDeadline } from "@/lib/spvDeadline";
 import { EditDevizModal } from "@/components/EditDevizModal";
 
@@ -288,6 +289,9 @@ export default function EmittedInvoiceDetail() {
               >
                 {(invoiceStatusLabels as any)[status] || status}
               </span>
+              {status === "paid" && (
+                <BankAutoPaidBadge bankPayment={(invoice as any).bankPayment} showDate />
+              )}
             </div>
           </div>
         </div>

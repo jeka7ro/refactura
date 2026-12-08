@@ -1,5 +1,19 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-08 16:48 — Bifare automată a facturilor încasate / achitate din extrasele bancare importate + indicator monocrom `Din extras`
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  1. **Motor de reconciliere automată extras bancar ↔ facturi (`server/bankInvoiceReconciliation.ts`):**
+     - La importul oricărui extras bancar (`PDF`, `MT940`, `CAMT.053`, `CSV`, `XLSX`, `ZIP`) sau la adăugarea ulterioară a unei facturi, tranzacțiile din `bankStatementTransactions` sunt potrivite strict 1-la-1 cu facturile firmei (`emittedInvoices`, `reInvoices`, `invoiceArchive` `in` și `out`) pe direcție (`credit` → încasată, `debit` → achitată), monedă, sumă exactă, fereastră de dată și dovadă de identitate (număr factură, CUI partener sau nume partener), ignorând împrumuturile, comisioanele și schimburile valutare (`12/12` facturi reale reconciliate pe extrasele UniCredit, `0` fals-pozitive).
+     - Protecție completă pentru control manual (`handleManualInvoiceStatusOverride` marchează `dismissed = 1` dacă utilizatorul debifează manual o factură) și rollback automat (`rollbackReconciliationsForStatements`) dacă un extras este șters.
+  2. **Integrare backend & invalidare cache (`server/bankStatementsRouter.ts`, `server/db.ts`, `server/routers.ts`):**
+     - Expus metadatele `bankPayment` pe toate listele și paginile de detaliu ale facturilor și `matchedInvoice` / `matchedInvoicesCount` pe tranzacțiile și extrasele bancare, plus feedback direct în toast la salvarea extraselor (`X facturi bifate automat`).
+  3. **Indicator monocrom Apple HIG fără culori stridente (`client/src/components/BankAutoPaidBadge.tsx` + toate paginile de Facturi și Bancă):**
+     - Afișat capsula neutră monocromă `Din extras` (cu tooltip complet bancă + dată + sumă și link direct spre `/evidenta-banca`) lângă statusul `Încasat` / `Achitat` în `AllInvoices.tsx`, `EmittedInvoices.tsx`, `ExternalInvoices.tsx`, `InvoiceArchive.tsx`, `ReInvoicesSent.tsx`, `EmittedInvoiceDetail.tsx`, `InvoiceDetail.tsx` și `ReInvoiceDetail.tsx`, precum și legătura inversă `Achitat / Încasat: <Nr. Factură>` în `BankLedger.tsx` și `BankStatementDetailModal.tsx`.
+- **Fișiere:** `server/{bankInvoiceReconciliation.ts,bankStatementsRouter.ts,db.ts,routers.ts,externalAndStatements.test.ts}`, `client/src/components/{BankAutoPaidBadge.tsx,BankStatementDetailModal.tsx}`, `client/src/pages/{AllInvoices.tsx,EmittedInvoices.tsx,ExternalInvoices.tsx,InvoiceArchive.tsx,ReInvoicesSent.tsx,EmittedInvoiceDetail.tsx,InvoiceDetail.tsx,ReInvoiceDetail.tsx,BankStatements.tsx,BankLedger.tsx}`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npx vitest run` (`20/20` passed), `npm run build` (`0` erori) și verificare Playwright pe Desktop (`1440px`) + Mobil (`320–430px`) în Light + Dark Mode (`0` erori, `0` overflow), fără `git push`.
+
 ### 2026-12-08 14:23 — Blindare completă export & simulare SAGA C pentru NIR-uri (Wood Glass) fără nicio modificare asupra NIR-urilor sau facturilor din baza de date
 - **Autor:** Antigravity
 - **Ce s-a făcut:**
