@@ -1,5 +1,18 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-08 18:14 — Descărcare toate extrasele (inclusiv PDF pentru PSD2) și printare separată pe fiecare extras selectat
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  1. **Generare PDF monocrom A4 pentru extrasele PSD2 (`server/pdfRoute.ts`):**
+     - Extins `GET /api/pdf/bank-statement/:id` astfel încât pentru extrasele PDF încărcate manual să livreze în continuare fișierul original nemodificat, iar pentru extrasele sincronizate prin Open Banking PSD2 (sau non-PDF la `?print=1`) să genereze o fișă PDF A4 monocromă cu font Roboto (diacritice complete `ăâîșț`), solduri, tabelul tuturor tranzacțiilor reale și facturile reconciliate (`Încasat/Achitat: <Nr.>`). Astfel, descărcarea individuală, `ZIP lună`, `Descarcă toate` și `Portal Contabil` funcționează și pe extrasele PSD2.
+  2. **Coadă de printare separată pe fiecare extras (`client/src/components/BankStatementPrintQueueModal.tsx`):**
+     - Trimite fiecare extras selectat ca job de printare individual (document separat la imprimantă, astfel încât la printare față-verso două extrase nu se imprimă niciodată pe aceeași foaie), cu trecere automată la următorul extras sau control manual `Următorul extras` / `Retrimite` / `Oprește`.
+  3. **Butoane `Descarcă toate`, `Printează toate`, `Printează separat` și acțiuni în detaliul extrasului (`BankStatements.tsx`, `BankStatementDetailModal.tsx`):**
+     - Adăugat `Descarcă toate` și `Printează toate` în antetul paginii `Extrase de Cont`, `Printează separat` în bara de selecție multiplă, `Printează` pe fiecare lună și pe fiecare rând, precum și `Previzualizează PDF`, `Printează` și `Descarcă` în fereastra de detaliu a oricărui extras (inclusiv PSD2).
+- **Fișiere:** `server/pdfRoute.ts`, `client/src/components/{BankStatementPrintQueueModal.tsx,BankStatementDetailModal.tsx}`, `client/src/pages/BankStatements.tsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npx vitest run server/externalAndStatements.test.ts` (`20/20` passed), `npm run build` (`0` erori) și verificare reală pe PDF-ul PSD2 `/api/pdf/bank-statement/27` + Playwright Desktop/Mobil Light/Dark (`0` erori, `0` overflow), fără `git push`.
+
 ### 2026-12-08 18:06 — Afișare solduri conturi bancare în Extrase, Evidență Bancă și Dashboard + tab separat `Bancă & Extrase` în meniul lateral
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

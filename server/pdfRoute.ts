@@ -3631,7 +3631,7 @@ export function registerPdfRoute(app: any) {
     }
   });
 
-  // GET /api/pdf/bank-statement/:id — Stream original uploaded bank statement file
+  // GET /api/pdf/bank-statement/:id — Stream original uploaded bank statement file (or generate clean monochrome transaction sheet PDF for PSD2 / non-PDF print)
   router.get("/bank-statement/:id", async (req: Request, res: Response) => {
     try {
       const stmtId = parseInt(req.params.id, 10);
@@ -3647,8 +3647,8 @@ export function registerPdfRoute(app: any) {
       }
       const { ensureBankStatementsTable } = await import("./bankStatementsRouter");
       await ensureBankStatementsTable(db);
-      const { bankStatements } = await import("../drizzle/schema");
-      const { eq } = await import("drizzle-orm");
+      const { bankStatements, tenants } = await import("../drizzle/schema");
+      const { eq, sql } = await import("drizzle-orm");
 
       const [stmt] = await db
         .select()
@@ -3661,97 +3661,500 @@ export function registerPdfRoute(app: any) {
         return;
       }
 
+      const fileTypeLower = String(stmt.fileType || "").toLowerCase();
+      const forcePdfForPrint =
+        req.query.print === "1" ||
+        req.query.print === "true" ||
+        req.query.format === "pdf";
+      const isPsd2Stmt = fileTypeLower === "psd2";
+
       const rawFileUrl = String(stmt.fileUrl || "").trim();
-      if (!rawFileUrl || rawFileUrl.includes("..") || rawFileUrl.includes("\0")) {
-        res.status(404).json({ error: "Calea fișierului este invalidă" });
-        return;
-      }
+      const canTryOriginalFile =
+        !isPsd2Stmt &&
+        Boolean(rawFileUrl) &&
+        !rawFileUrl.includes("..") &&
+        !rawFileUrl.includes("\0") &&
+        (!forcePdfForPrint || fileTypeLower === "pdf");
 
-      const allowedDirs = [
-        path.resolve(process.cwd(), "dist", "public", "uploads", "bank_statements"),
-        path.resolve(process.cwd(), "client", "public", "uploads", "bank_statements"),
-        path.resolve(process.cwd(), "public", "uploads", "bank_statements"),
-        path.resolve(process.cwd(), "uploads", "bank_statements"),
-      ];
-      const relativePath = rawFileUrl.replace(/^\//, "");
-      const candidates = [
-        path.resolve(process.cwd(), "dist", "public", relativePath),
-        path.resolve(process.cwd(), "client", "public", relativePath),
-        path.resolve(process.cwd(), "public", relativePath),
-        path.resolve(process.cwd(), relativePath),
-      ];
+      if (canTryOriginalFile) {
+        const allowedDirs = [
+          path.resolve(process.cwd(), "dist", "public", "uploads", "bank_statements"),
+          path.resolve(process.cwd(), "client", "public", "uploads", "bank_statements"),
+          path.resolve(process.cwd(), "public", "uploads", "bank_statements"),
+          path.resolve(process.cwd(), "uploads", "bank_statements"),
+        ];
+        const relativePath = rawFileUrl.replace(/^\//, "");
+        const candidates = [
+          path.resolve(process.cwd(), "dist", "public", relativePath),
+          path.resolve(process.cwd(), "client", "public", relativePath),
+          path.resolve(process.cwd(), "public", relativePath),
+          path.resolve(process.cwd(), relativePath),
+        ];
 
-      for (const p of candidates) {
-        const pBase = path.basename(p);
-        const prefixOk =
-          !stmt.tenantId ||
-          !/^t\d+-/.test(pBase) ||
-          pBase.startsWith(`t${stmt.tenantId}-`);
-        if (
-          prefixOk &&
-          isPathWithinAllowedDirs(p, allowedDirs) &&
-          isExistingRegularFile(p)
-        ) {
-          const ext = path.extname(p).toLowerCase();
-          const mimeMap: Record<string, string> = {
-            ".pdf": "application/pdf",
-            ".csv": "text/csv; charset=utf-8",
-            ".txt": "text/plain; charset=utf-8",
-            ".sta": "text/plain; charset=utf-8",
-            ".mt940": "text/plain; charset=utf-8",
-            ".940": "text/plain; charset=utf-8",
-            ".xml": "application/xml",
-            ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            ".xls": "application/vnd.ms-excel",
-            ".zip": "application/zip",
-          };
-          const contentType = mimeMap[ext] || "application/octet-stream";
-          const isDownload =
-            req.query.download === "1" ||
-            req.query.download === "true" ||
-            ext !== ".pdf";
-          const dlName =
-            stmt.fileName ||
-            `Extras_${stmt.bankName}_${stmt.statementMonth}${ext || ".pdf"}`;
+        for (const p of candidates) {
+          const pBase = path.basename(p);
+          const prefixOk =
+            !stmt.tenantId ||
+            !/^t\d+-/.test(pBase) ||
+            pBase.startsWith(`t${stmt.tenantId}-`);
+          if (
+            prefixOk &&
+            isPathWithinAllowedDirs(p, allowedDirs) &&
+            isExistingRegularFile(p)
+          ) {
+            const ext = path.extname(p).toLowerCase();
+            const mimeMap: Record<string, string> = {
+              ".pdf": "application/pdf",
+              ".csv": "text/csv; charset=utf-8",
+              ".txt": "text/plain; charset=utf-8",
+              ".sta": "text/plain; charset=utf-8",
+              ".mt940": "text/plain; charset=utf-8",
+              ".940": "text/plain; charset=utf-8",
+              ".xml": "application/xml",
+              ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+              ".xls": "application/vnd.ms-excel",
+              ".zip": "application/zip",
+            };
+            const contentType = mimeMap[ext] || "application/octet-stream";
+            const isDownload =
+              req.query.download === "1" ||
+              req.query.download === "true" ||
+              ext !== ".pdf";
+            const dlName =
+              stmt.fileName ||
+              `Extras_${stmt.bankName}_${stmt.statementMonth}${ext || ".pdf"}`;
 
-          res.setHeader("Content-Type", contentType);
-          res.setHeader(
-            "Content-Disposition",
-            `${isDownload ? "attachment" : "inline"}; filename="${safeHeaderFilename(dlName)}"`
-          );
-          streamFileSafely(p, res);
-          return;
+            res.setHeader("Content-Type", contentType);
+            res.setHeader(
+              "Content-Disposition",
+              `${isDownload ? "attachment" : "inline"}; filename="${safeHeaderFilename(dlName)}"`
+            );
+            streamFileSafely(p, res);
+            return;
+          }
+        }
+
+        if (stmt.tenantId) {
+          const storedStmt = await readStoredFileBuffer({
+            tenantId: Number(stmt.tenantId),
+            fileUrl: rawFileUrl,
+            cacheDirs: [allowedDirs[0], allowedDirs[1]],
+          });
+          if (storedStmt) {
+            const ext = path
+              .extname(stmt.fileName || storedStmt.fileName || rawFileUrl)
+              .toLowerCase();
+            const contentType =
+              storedStmt.mimeType ||
+              guessMimeTypeFromName(stmt.fileName || storedStmt.fileName || rawFileUrl);
+            const isDownload =
+              req.query.download === "1" ||
+              req.query.download === "true" ||
+              ext !== ".pdf";
+            const dlName =
+              stmt.fileName ||
+              storedStmt.fileName ||
+              `Extras_${stmt.bankName}_${stmt.statementMonth}${ext || ".pdf"}`;
+
+            res.setHeader("Content-Type", contentType);
+            res.setHeader(
+              "Content-Disposition",
+              `${isDownload ? "attachment" : "inline"}; filename="${safeHeaderFilename(dlName)}"`
+            );
+            res.send(storedStmt.buffer);
+            return;
+          }
         }
       }
 
-      if (stmt.tenantId) {
-        const storedStmt = await readStoredFileBuffer({
-          tenantId: Number(stmt.tenantId),
-          fileUrl: rawFileUrl,
-          cacheDirs: [allowedDirs[0], allowedDirs[1]],
+      // For PSD2 statements (or non-PDF statements requested for PDF print/export), render clean monochrome A4 transaction sheet from real indexed transactions
+      if (isPsd2Stmt || forcePdfForPrint) {
+        const {
+          ensureBankStatementTransactionsTable,
+          ensureTenantStatementsIndexed,
+        } = await import("./bankStatementTransactions");
+        const { getTenantBankReconciliationMaps } = await import(
+          "./bankInvoiceReconciliation"
+        );
+        await ensureBankStatementTransactionsTable(db);
+        if (!isPsd2Stmt && stmt.tenantId) {
+          await ensureTenantStatementsIndexed(db, Number(stmt.tenantId)).catch(() => {});
+        }
+
+        const [tenantRow] = stmt.tenantId
+          ? await db
+              .select({ name: tenants.name, cui: tenants.cui })
+              .from(tenants)
+              .where(eq(tenants.id, Number(stmt.tenantId)))
+              .limit(1)
+          : [];
+
+        const [txRows]: any = await db.execute(sql`
+          SELECT *
+          FROM bankStatementTransactions
+          WHERE statementId = ${stmt.id}
+            AND tenantId = ${Number(stmt.tenantId || 0)}
+          ORDER BY txIndex ASC, id ASC
+        `);
+        const txs: any[] = txRows || [];
+
+        const recMaps = stmt.tenantId
+          ? await getTenantBankReconciliationMaps(db, Number(stmt.tenantId)).catch(
+              () => null
+            )
+          : null;
+
+        const PDFDocument = (await import("pdfkit")).default;
+        const doc = new PDFDocument({
+          size: "A4",
+          margin: 36,
+          bufferPages: true,
+          info: {
+            Title: stmt.fileName || `Extras ${stmt.bankName} ${stmt.statementMonth}`,
+            Author: "FacturaSPV",
+          },
         });
-        if (storedStmt) {
-          const ext = path.extname(stmt.fileName || storedStmt.fileName || rawFileUrl).toLowerCase();
-          const contentType =
-            storedStmt.mimeType ||
-            guessMimeTypeFromName(stmt.fileName || storedStmt.fileName || rawFileUrl);
-          const isDownload =
-            req.query.download === "1" ||
-            req.query.download === "true" ||
-            ext !== ".pdf";
-          const dlName =
-            stmt.fileName ||
-            storedStmt.fileName ||
-            `Extras_${stmt.bankName}_${stmt.statementMonth}${ext || ".pdf"}`;
+        const fonts = attachSafeRobotoFonts(doc);
 
-          res.setHeader("Content-Type", contentType);
-          res.setHeader(
-            "Content-Disposition",
-            `${isDownload ? "attachment" : "inline"}; filename="${safeHeaderFilename(dlName)}"`
+        const chunks: Buffer[] = [];
+        doc.on("data", (c: Buffer) => chunks.push(c));
+        const donePromise = new Promise<Buffer>((resolve, reject) => {
+          doc.on("end", () => resolve(Buffer.concat(chunks)));
+          doc.on("error", reject);
+        });
+
+        const cur = String(stmt.currency || "RON").toUpperCase();
+        const fmtAmt = (n: any): string => {
+          if (n === null || n === undefined || n === "" || Number.isNaN(Number(n))) {
+            return "—";
+          }
+          return `${Number(n).toLocaleString("ro-RO", {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2,
+          })} ${cur}`;
+        };
+        const fmtDate = (iso: any): string => {
+          if (!iso) return "—";
+          const m = String(iso).match(/^(\d{4})-(\d{2})-(\d{2})/);
+          return m ? `${m[3]}.${m[2]}.${m[1]}` : String(iso);
+        };
+
+        const periodLabel =
+          stmt.periodStart && stmt.periodEnd
+            ? stmt.periodStart === stmt.periodEnd
+              ? fmtDate(stmt.periodStart)
+              : `${fmtDate(stmt.periodStart)} – ${fmtDate(stmt.periodEnd)}`
+            : String(stmt.statementMonth || "");
+
+        const pageW = doc.page.width - 72; // 523.28 pt
+        const leftX = 36;
+
+        // Top Header
+        doc
+          .font(fonts.bold)
+          .fontSize(14)
+          .fillColor("#1d1d1f")
+          .text(
+            `${stmt.bankName || "Bancă"} — ${periodLabel} (${cur})`,
+            leftX,
+            36,
+            { width: pageW - 150 }
           );
-          res.send(storedStmt.buffer);
-          return;
+
+        doc
+          .font(fonts.bold)
+          .fontSize(8.5)
+          .fillColor("#525255")
+          .text(
+            isPsd2Stmt
+              ? "FIȘĂ TRANZACȚII PSD2"
+              : `FIȘĂ TRANZACȚII (${fileTypeLower.toUpperCase()})`,
+            leftX + pageW - 145,
+            38,
+            { width: 145, align: "right" }
+          );
+
+        let curY = doc.y + 4;
+        const metaParts: string[] = [];
+        if (tenantRow?.name) {
+          metaParts.push(
+            tenantRow.cui
+              ? `${tenantRow.name} (${String(tenantRow.cui).toUpperCase().startsWith("RO") ? tenantRow.cui : `CUI ${tenantRow.cui}`})`
+              : tenantRow.name
+          );
         }
+        if (stmt.iban) metaParts.push(`IBAN: ${stmt.iban}`);
+        if (stmt.fileName) metaParts.push(stmt.fileName);
+
+        doc
+          .font(fonts.reg)
+          .fontSize(8.5)
+          .fillColor("#525255")
+          .text(metaParts.join("  ·  "), leftX, curY, { width: pageW });
+
+        curY = doc.y + 10;
+
+        // 4 Summary Boxes (Monochrome)
+        const computedCredit = txs.reduce(
+          (s, t) => s + (t.credit !== null && t.credit !== undefined ? Number(t.credit) : 0),
+          0
+        );
+        const computedDebit = txs.reduce(
+          (s, t) => s + (t.debit !== null && t.debit !== undefined ? Number(t.debit) : 0),
+          0
+        );
+        const displayCredit =
+          stmt.totalCredit !== null && stmt.totalCredit !== undefined
+            ? Number(stmt.totalCredit)
+            : computedCredit;
+        const displayDebit =
+          stmt.totalDebit !== null && stmt.totalDebit !== undefined
+            ? Number(stmt.totalDebit)
+            : computedDebit;
+
+        const summaryCards = [
+          { label: "Sold inițial", value: fmtAmt(stmt.openingBalance) },
+          { label: "Sume creditate (Încasări)", value: `+${fmtAmt(displayCredit)}` },
+          { label: "Sume debitate (Plăți)", value: `-${fmtAmt(displayDebit)}` },
+          { label: "Sold final", value: fmtAmt(stmt.closingBalance) },
+        ];
+
+        const cardGap = 8;
+        const cardW = (pageW - cardGap * 3) / 4;
+        const cardH = 38;
+        summaryCards.forEach((c, idx) => {
+          const cx = leftX + idx * (cardW + cardGap);
+          doc
+            .roundedRect(cx, curY, cardW, cardH, 6)
+            .fillAndStroke("#f7f7f8", "#e5e5ea");
+          doc
+            .font(fonts.reg)
+            .fontSize(7.5)
+            .fillColor("#6e6e73")
+            .text(c.label, cx + 8, curY + 6, { width: cardW - 16, lineBreak: false });
+          doc
+            .font(fonts.bold)
+            .fontSize(10)
+            .fillColor("#1d1d1f")
+            .text(c.value, cx + 8, curY + 19, { width: cardW - 16, lineBreak: false });
+        });
+
+        curY += cardH + 14;
+
+        // Table columns (total = 523 pt)
+        const cols = {
+          nr: { x: leftX, w: 22 },
+          date: { x: leftX + 22, w: 54 },
+          partner: { x: leftX + 76, w: 122 },
+          descr: { x: leftX + 198, w: 175 },
+          debit: { x: leftX + 373, w: 74 },
+          credit: { x: leftX + 447, w: 76 },
+        };
+
+        const drawTableHeader = (yPos: number): number => {
+          doc.rect(leftX, yPos, pageW, 18).fill("#f2f2f7");
+          doc.font(fonts.bold).fontSize(7.5).fillColor("#3a3a3c");
+          doc.text("Nr.", cols.nr.x + 3, yPos + 5, { width: cols.nr.w - 4 });
+          doc.text("Dată", cols.date.x + 2, yPos + 5, { width: cols.date.w - 4 });
+          doc.text("Partener / Operațiune", cols.partner.x + 2, yPos + 5, {
+            width: cols.partner.w - 4,
+          });
+          doc.text("Descriere din extras", cols.descr.x + 2, yPos + 5, {
+            width: cols.descr.w - 4,
+          });
+          doc.text("Debit (Plată)", cols.debit.x, yPos + 5, {
+            width: cols.debit.w - 4,
+            align: "right",
+          });
+          doc.text("Credit (Încasare)", cols.credit.x, yPos + 5, {
+            width: cols.credit.w - 4,
+            align: "right",
+          });
+          doc
+            .moveTo(leftX, yPos + 18)
+            .lineTo(leftX + pageW, yPos + 18)
+            .lineWidth(0.6)
+            .strokeColor("#d1d1d6")
+            .stroke();
+          return yPos + 22;
+        };
+
+        curY = drawTableHeader(curY);
+
+        const opLabels: Record<string, string> = {
+          incasare: "Încasare",
+          plata: "Plată",
+          card: "Card POS",
+          comision: "Comision",
+          schimb_valutar: "Schimb valutar",
+        };
+
+        if (txs.length === 0) {
+          doc
+            .font(fonts.reg)
+            .fontSize(9)
+            .fillColor("#6e6e73")
+            .text("Nicio tranzacție înregistrată în această perioadă.", leftX, curY + 10, {
+              width: pageW,
+              align: "center",
+            });
+        } else {
+          for (let i = 0; i < txs.length; i++) {
+            const tx = txs[i];
+            const matchedInv = recMaps?.byTransactionId?.get(Number(tx.id));
+            const partnerTitle =
+              tx.counterparty ||
+              opLabels[String(tx.operationType || "")] ||
+              (tx.direction === "credit" ? "Încasare" : "Plată");
+            const subLines: string[] = [];
+            if (tx.counterpartyIban) subLines.push(String(tx.counterpartyIban));
+            if (tx.reference) subLines.push(String(tx.reference));
+            if (matchedInv) {
+              subLines.push(
+                `${matchedInv.direction === "in" ? "Achitat" : "Încasat"}: ${matchedInv.invoiceNumber}`
+              );
+            }
+            const partnerFull = subLines.length
+              ? `${partnerTitle}\n${subLines.join("\n")}`
+              : partnerTitle;
+            const rawDescr = String(tx.rawDescription || tx.reference || "—");
+
+            doc.font(fonts.reg).fontSize(7.5);
+            const hPartner = doc.heightOfString(partnerFull, {
+              width: cols.partner.w - 6,
+            });
+            const hDescr = doc.heightOfString(rawDescr, {
+              width: cols.descr.w - 6,
+            });
+            const rowH = Math.max(18, Math.ceil(Math.max(hPartner, hDescr)) + 8);
+
+            if (curY + rowH > doc.page.height - 52) {
+              doc.addPage();
+              curY = drawTableHeader(36);
+            }
+
+            if (i % 2 === 1) {
+              doc.rect(leftX, curY - 2, pageW, rowH).fill("#fafafa");
+            }
+
+            doc
+              .font(fonts.reg)
+              .fontSize(7.5)
+              .fillColor("#6e6e73")
+              .text(String(i + 1), cols.nr.x + 3, curY + 2, {
+                width: cols.nr.w - 4,
+              });
+
+            doc
+              .font(fonts.bold)
+              .fontSize(7.5)
+              .fillColor("#1d1d1f")
+              .text(fmtDate(tx.txDate), cols.date.x + 2, curY + 2, {
+                width: cols.date.w - 4,
+              });
+
+            doc
+              .font(fonts.bold)
+              .fontSize(7.5)
+              .fillColor("#1d1d1f")
+              .text(partnerTitle, cols.partner.x + 2, curY + 2, {
+                width: cols.partner.w - 6,
+              });
+            if (subLines.length > 0) {
+              const afterTitleY = doc.y;
+              doc
+                .font(fonts.reg)
+                .fontSize(6.8)
+                .fillColor("#525255")
+                .text(subLines.join("\n"), cols.partner.x + 2, afterTitleY, {
+                  width: cols.partner.w - 6,
+                });
+            }
+
+            doc
+              .font(fonts.reg)
+              .fontSize(7.3)
+              .fillColor("#3a3a3c")
+              .text(rawDescr, cols.descr.x + 2, curY + 2, {
+                width: cols.descr.w - 6,
+              });
+
+            const debitVal =
+              tx.debit !== null && tx.debit !== undefined && Number(tx.debit) > 0
+                ? `-${fmtAmt(tx.debit)}`
+                : "—";
+            const creditVal =
+              tx.credit !== null && tx.credit !== undefined && Number(tx.credit) > 0
+                ? `+${fmtAmt(tx.credit)}`
+                : "—";
+
+            doc
+              .font(debitVal !== "—" ? fonts.bold : fonts.reg)
+              .fontSize(7.5)
+              .fillColor(debitVal !== "—" ? "#1d1d1f" : "#8e8e93")
+              .text(debitVal, cols.debit.x, curY + 2, {
+                width: cols.debit.w - 4,
+                align: "right",
+              });
+
+            doc
+              .font(creditVal !== "—" ? fonts.bold : fonts.reg)
+              .fontSize(7.5)
+              .fillColor(creditVal !== "—" ? "#1d1d1f" : "#8e8e93")
+              .text(creditVal, cols.credit.x, curY + 2, {
+                width: cols.credit.w - 4,
+                align: "right",
+              });
+
+            doc
+              .moveTo(leftX, curY + rowH - 2)
+              .lineTo(leftX + pageW, curY + rowH - 2)
+              .lineWidth(0.35)
+              .strokeColor("#e5e5ea")
+              .stroke();
+
+            curY += rowH;
+          }
+        }
+
+        // Page footers (temporarily zero bottom margin so PDFKit never spawns a blank trailing page)
+        const pageRange = doc.bufferedPageRange();
+        for (let p = 0; p < pageRange.count; p++) {
+          doc.switchToPage(pageRange.start + p);
+          const prevBottom = doc.page.margins.bottom;
+          doc.page.margins.bottom = 0;
+          doc
+            .font(fonts.reg)
+            .fontSize(7)
+            .fillColor("#8e8e93")
+            .text(
+              `Fișă tranzacții generată din datele bancare sincronizate în FacturaSPV${
+                isPsd2Stmt ? " (Open Banking PSD2)" : ""
+              }  ·  Pagina ${p + 1} din ${pageRange.count}`,
+              leftX,
+              doc.page.height - 28,
+              { width: pageW, align: "center", lineBreak: false }
+            );
+          doc.page.margins.bottom = prevBottom;
+        }
+
+        doc.end();
+        const pdfBuffer = await donePromise;
+
+        const isDownload =
+          req.query.download === "1" || req.query.download === "true";
+        const baseFileName = String(
+          stmt.fileName || `Extras_${stmt.bankName}_${stmt.statementMonth}`
+        ).replace(/\.[a-z0-9]{2,5}$/i, "");
+        const pdfFileName = `${baseFileName}.pdf`;
+
+        res.setHeader("Content-Type", "application/pdf");
+        res.setHeader(
+          "Content-Disposition",
+          `${isDownload ? "attachment" : "inline"}; filename="${safeHeaderFilename(pdfFileName)}"`
+        );
+        res.send(pdfBuffer);
+        return;
       }
 
       res.status(404).json({

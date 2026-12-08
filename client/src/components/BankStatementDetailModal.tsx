@@ -1,7 +1,9 @@
-import { Loader2, X, Eye, Download, FileText } from "lucide-react";
+import { Loader2, X, Eye, Download, FileText, Printer } from "lucide-react";
 import { Link } from "wouter";
+import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { formatStatementPeriodLabel } from "@/lib/statementMonthGroups";
+import { printSingleBankStatement } from "@/components/BankStatementPrintQueueModal";
 
 interface BankStatementDetailModalProps {
   statementId: number | null;
@@ -50,7 +52,38 @@ export default function BankStatementDetailModal({
   const header = data?.header;
   const transactions = data?.transactions || [];
   const currency = stmt?.currency || "RON";
-  const isPdf = String(stmt?.fileType || "").toLowerCase() === "pdf";
+  const fileTypeLower = String(stmt?.fileType || "").toLowerCase();
+  const isPdf = fileTypeLower === "pdf";
+  const isPsd2 = fileTypeLower === "psd2";
+
+  const handleFallbackDownload = async (s: any) => {
+    try {
+      const token = localStorage.getItem("authToken");
+      const res = await fetch(`/api/pdf/bank-statement/${s.id}?download=1`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        credentials: "include",
+      });
+      if (!res.ok) throw new Error("Fișier indisponibil");
+      const blob = await res.blob();
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = blobUrl;
+      const rawName =
+        s.fileName || `Extras_${s.bankName}_${s.statementMonth}`;
+      a.download =
+        String(s.fileType || "").toLowerCase() === "psd2" &&
+        !rawName.toLowerCase().endsWith(".pdf")
+          ? `${rawName}.pdf`
+          : rawName;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(blobUrl);
+      toast.success("Extras descărcat!");
+    } catch (err: any) {
+      toast.error(err?.message || "Eroare la descărcarea extrasului");
+    }
+  };
 
   const computedCredit = transactions.reduce(
     (sum: number, t: any) => sum + (t.credit || 0),
@@ -106,8 +139,8 @@ export default function BankStatementDetailModal({
             )}
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            {stmt && isPdf && onOpenPdf && (
+          <div className="flex items-center gap-2 shrink-0 flex-wrap">
+            {stmt && (isPdf || isPsd2) && onOpenPdf && (
               <button
                 type="button"
                 onClick={() =>
@@ -118,27 +151,40 @@ export default function BankStatementDetailModal({
                       stmt.statementMonth
                     )}`,
                     pdfUrl: `/api/pdf/bank-statement/${stmt.id}`,
-                    filename: stmt.fileName,
+                    filename:
+                      isPsd2 && stmt.fileName && !stmt.fileName.toLowerCase().endsWith(".pdf")
+                        ? `${stmt.fileName}.pdf`
+                        : stmt.fileName,
                   })
                 }
                 className="apple-btn-glass h-8 px-3 rounded-full inline-flex items-center gap-1.5 text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer"
               >
-                <Eye className="w-3.5 h-3.5" />
-                <span>PDF original</span>
+                <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{isPsd2 ? "Previzualizează PDF" : "PDF original"}</span>
               </button>
             )}
-            {stmt &&
-              String(stmt.fileType || "").toLowerCase() !== "psd2" &&
-              onDownloadFile && (
-                <button
-                  type="button"
-                  onClick={() => onDownloadFile(stmt)}
-                  className="apple-btn-glass h-8 px-3 rounded-full inline-flex items-center gap-1.5 text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>Descarcă</span>
-                </button>
-              )}
+            {stmt && (
+              <button
+                type="button"
+                onClick={() => printSingleBankStatement(stmt)}
+                className="apple-btn-glass h-8 px-3 rounded-full inline-flex items-center gap-1.5 text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer"
+              >
+                <Printer className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Printează</span>
+              </button>
+            )}
+            {stmt && (
+              <button
+                type="button"
+                onClick={() =>
+                  onDownloadFile ? onDownloadFile(stmt) : handleFallbackDownload(stmt)
+                }
+                className="apple-btn-glass h-8 px-3 rounded-full inline-flex items-center gap-1.5 text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Descarcă</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={onClose}

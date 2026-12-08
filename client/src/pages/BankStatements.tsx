@@ -22,6 +22,7 @@ import {
   ExternalLink,
   ChevronDown,
   Package,
+  Printer,
 } from "lucide-react";
 import { Link } from "wouter";
 import { toast } from "sonner";
@@ -31,6 +32,10 @@ import DocumentModalPreview from "@/components/DocumentModalPreview";
 import BankStatementDetailModal from "@/components/BankStatementDetailModal";
 import OpenBankingModal from "@/components/OpenBankingModal";
 import { BankBalancesStrip } from "@/components/BankBalancesStrip";
+import BankStatementPrintQueueModal, {
+  printSingleBankStatement,
+  type PrintableStatementItem,
+} from "@/components/BankStatementPrintQueueModal";
 import {
   groupStatementsByMonth,
   formatStatementPeriodLabel,
@@ -170,6 +175,8 @@ export default function BankStatements() {
   const [collapsedMonths, setCollapsedMonths] = useState<Record<string, boolean>>({});
   const [downloadingMonthZip, setDownloadingMonthZip] = useState<string | null>(null);
   const [showOpenBankingModal, setShowOpenBankingModal] = useState(false);
+  const [printQueueItems, setPrintQueueItems] = useState<PrintableStatementItem[]>([]);
+  const [showPrintQueue, setShowPrintQueue] = useState(false);
 
   const [previewDoc, setPreviewDoc] = useState<{
     isOpen: boolean;
@@ -681,7 +688,16 @@ export default function BankStatements() {
       const blobUrl = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = blobUrl;
-      a.download = stmt.fileName || `Extras_${stmt.bankName}_${stmt.statementMonth}.${stmt.fileType || "pdf"}`;
+      const rawType = String(stmt.fileType || "pdf").toLowerCase();
+      const isPsd2 = rawType === "psd2";
+      const rawName = String(
+        stmt.fileName ||
+          `Extras_${stmt.bankName}_${stmt.statementMonth}.${isPsd2 ? "pdf" : rawType}`
+      );
+      a.download =
+        isPsd2 && !rawName.toLowerCase().endsWith(".pdf")
+          ? `${rawName}.pdf`
+          : rawName;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
@@ -691,6 +707,22 @@ export default function BankStatements() {
       toast.error(err?.message || "Eroare la descărcarea extrasului");
     }
   };
+
+  const handlePrintStatements = useCallback((targetItems: any[]) => {
+    const printable = (targetItems || []).filter(
+      (s: any) => String(s?.fileType || "").toLowerCase() !== "zip"
+    );
+    if (printable.length === 0) {
+      toast.error("Nu există extrase de printat.");
+      return;
+    }
+    if (printable.length === 1) {
+      printSingleBankStatement(printable[0]);
+      return;
+    }
+    setPrintQueueItems(printable);
+    setShowPrintQueue(true);
+  }, []);
 
   const copyIban = (iban: string) => {
     navigator.clipboard.writeText(iban);
@@ -728,10 +760,19 @@ export default function BankStatements() {
         if (res.ok && !ct.includes("text/html")) {
           const blob = await res.blob();
           if (blob.size > 0) {
-            const baseSafeName = String(
+            const rawType = String(st.fileType || "pdf").toLowerCase();
+            const isPsd2 = rawType === "psd2";
+            const rawCandidate = String(
               st.fileName ||
-                `Extras_${st.bankName}_${st.statementMonth || monthKey}.${st.fileType || "pdf"}`
-            ).replace(/[^a-zA-Z0-9._-]/g, "_");
+                `Extras_${st.bankName}_${st.statementMonth || monthKey}.${
+                  isPsd2 ? "pdf" : rawType
+                }`
+            );
+            const normalizedName =
+              isPsd2 && !rawCandidate.toLowerCase().endsWith(".pdf")
+                ? `${rawCandidate}.pdf`
+                : rawCandidate;
+            const baseSafeName = normalizedName.replace(/[^a-zA-Z0-9._-]/g, "_");
             let finalName = baseSafeName;
             let suffix = 2;
             while (usedNames.has(finalName.toLowerCase())) {
@@ -842,6 +883,35 @@ export default function BankStatements() {
               />
               <span>Sincronizează PSD2</span>
             </button>
+          )}
+
+          {filteredItems.length > 0 && (
+            <>
+              <button
+                type="button"
+                disabled={downloadingMonthZip === "Toate"}
+                onClick={() => downloadMonthZip("Toate", filteredItems)}
+                className="apple-btn-glass inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-full text-[12.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer disabled:opacity-50"
+                title="Descarcă toate extrasele afișate într-o arhivă ZIP"
+              >
+                {downloadingMonthZip === "Toate" ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                )}
+                <span>Descarcă toate</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handlePrintStatements(filteredItems)}
+                className="apple-btn-glass inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-full text-[12.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer"
+                title="Trimite toate extrasele afișate separat la imprimantă"
+              >
+                <Printer className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Printează toate</span>
+              </button>
+            </>
           )}
 
           <Link href="/setari?tab=accountant">
@@ -1065,17 +1135,38 @@ export default function BankStatements() {
             </button>
             <button
               type="button"
-              disabled={downloadingMonthZip === "selected"}
               onClick={() =>
-                downloadMonthZip(
-                  "Selectate",
-                  allItems.filter((i: any) => validSelectedIds.has(i.id))
+                handlePrintStatements(
+                  filteredItems.filter((i: any) => validSelectedIds.has(i.id)).length > 0
+                    ? filteredItems.filter((i: any) => validSelectedIds.has(i.id))
+                    : allItems.filter((i: any) => validSelectedIds.has(i.id))
                 )
               }
+              className="apple-btn-glass px-3.5 h-8 rounded-full text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] inline-flex items-center gap-1.5 cursor-pointer"
+              title="Trimite fiecare extras selectat ca document separat la imprimantă"
+            >
+              <Printer className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Printează separat</span>
+            </button>
+            <button
+              type="button"
+              disabled={downloadingMonthZip === "Selectate"}
+              onClick={() => {
+                const selectedList = allItems.filter((i: any) =>
+                  validSelectedIds.has(i.id)
+                );
+                if (selectedList.length === 1) {
+                  downloadStatementFile(selectedList[0]);
+                } else {
+                  downloadMonthZip("Selectate", selectedList);
+                }
+              }}
               className="apple-btn-prominent px-3.5 h-8 rounded-full text-white text-[12px] font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
             >
               <Download className="w-3.5 h-3.5" />
-              <span>Descarcă ZIP</span>
+              <span>
+                {validSelectedIds.size === 1 ? "Descarcă" : "Descarcă ZIP"}
+              </span>
             </button>
             <button
               type="button"
@@ -1196,6 +1287,19 @@ export default function BankStatements() {
                         )}
                       </div>
                     ))}
+
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handlePrintStatements(group.items);
+                      }}
+                      className="apple-btn-glass h-8 px-3 rounded-full inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer"
+                      title={`Printează separat fiecare extras din ${group.monthLabel}`}
+                    >
+                      <Printer className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Printează</span>
+                    </button>
 
                     <button
                       type="button"
@@ -1405,7 +1509,8 @@ export default function BankStatements() {
                                       <span>Dezarhivează</span>
                                     </button>
                                   )}
-                                  {isPdf && (
+                                  {(isPdf ||
+                                    String(stmt.fileType || "").toLowerCase() === "psd2") && (
                                     <button
                                       type="button"
                                       onClick={() =>
@@ -1417,7 +1522,13 @@ export default function BankStatements() {
                                             group.monthLabel
                                           )}`,
                                           pdfUrl: `/api/pdf/bank-statement/${stmt.id}`,
-                                          filename: stmt.fileName,
+                                          filename:
+                                            String(stmt.fileType || "").toLowerCase() ===
+                                              "psd2" &&
+                                            stmt.fileName &&
+                                            !stmt.fileName.toLowerCase().endsWith(".pdf")
+                                              ? `${stmt.fileName}.pdf`
+                                              : stmt.fileName,
                                         })
                                       }
                                       title="Previzualizează PDF"
@@ -1427,17 +1538,26 @@ export default function BankStatements() {
                                       <Eye className="w-3.5 h-3.5" />
                                     </button>
                                   )}
-                                  {String(stmt.fileType || "").toLowerCase() !== "psd2" && (
+                                  {!isZip && (
                                     <button
                                       type="button"
-                                      onClick={() => downloadStatementFile(stmt)}
-                                      title="Descarcă fișierul original"
-                                      aria-label="Descarcă fișierul original"
+                                      onClick={() => printSingleBankStatement(stmt)}
+                                      title="Printează extrasul"
+                                      aria-label="Printează extrasul"
                                       className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#3a3a3c] dark:text-[#ebebf5] cursor-pointer"
                                     >
-                                      <Download className="w-3.5 h-3.5" />
+                                      <Printer className="w-3.5 h-3.5" />
                                     </button>
                                   )}
+                                  <button
+                                    type="button"
+                                    onClick={() => downloadStatementFile(stmt)}
+                                    title="Descarcă extrasul"
+                                    aria-label="Descarcă extrasul"
+                                    className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#3a3a3c] dark:text-[#ebebf5] cursor-pointer"
+                                  >
+                                    <Download className="w-3.5 h-3.5" />
+                                  </button>
                                   <button
                                     type="button"
                                     onClick={() => {
@@ -2256,6 +2376,13 @@ export default function BankStatements() {
           })
         }
         onDownloadFile={(stmt) => downloadStatementFile(stmt)}
+      />
+
+      {/* Sequential Separate-Per-Statement Print Queue Modal */}
+      <BankStatementPrintQueueModal
+        items={printQueueItems}
+        isOpen={showPrintQueue}
+        onClose={() => setShowPrintQueue(false)}
       />
 
       {/* PDF Modal Preview */}
