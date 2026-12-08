@@ -8,6 +8,13 @@ import { tenantOf } from "./tenant";
 import { getDb, getUserRole } from "./db";
 import { bankStatements, tenants } from "../drizzle/schema";
 import { readStoredFileBuffer, deleteStoredFile } from "./fileStore";
+import {
+  ensureBankStatementTransactionsTable,
+  ensureTenantStatementsIndexed,
+  syncStatementTransactions,
+  deleteTransactionsForStatements,
+  parseBankStatementContent,
+} from "./bankStatementTransactions";
 
 let _bankStatementsTableEnsured = false;
 
@@ -301,6 +308,7 @@ export const bankStatementsRouter = router({
       if (!db) return { items: [], savedAccounts: [] };
       const tenantId = tenantOf(ctx);
       await ensureBankStatementsTable(db);
+      await ensureTenantStatementsIndexed(db, tenantId);
 
       const rows = await db
         .select()
@@ -487,8 +495,209 @@ export const bankStatementsRouter = router({
         notes: input.notes?.trim() || null,
       });
 
-      return { id: (res as any).insertId, success: true, skippedDuplicate: false };
+      const newId = Number((res as any).insertId);
+      const [createdRow] = await db
+        .select()
+        .from(bankStatements)
+        .where(and(eq(bankStatements.id, newId), eq(bankStatements.tenantId, tenantId)))
+        .limit(1);
+      if (createdRow) {
+        await syncStatementTransactions(db, createdRow).catch(() => {});
+      }
+
+      return { id: newId, success: true, skippedDuplicate: false };
     }),
+
+  getDetails: protectedProcedure
+    .input(z.object({ id: z.number().int().positive() }))
+    .query(async ({ input, ctx }) => {
+      const db = await getDb();
+      if (!db) {
+        throw new TRPCError({
+          code: "INTERNAL_SERVER_ERROR",
+          message: "Baza de date indisponibilă",
+        });
+      }
+      const tenantId = tenantOf(ctx);
+      await ensureBankStatementsTable(db);
+      await ensureBankStatementTransactionsTable(db);
+
+      const [stmt] = await db
+        .select()
+        .from(bankStatements)
+        .where(and(eq(bankStatements.id, input.id), eq(bankStatements.tenantId, tenantId)))
+        .limit(1);
+
+      if (!stmt) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "Extrasul de cont nu a fost găsit.",
+        });
+      }
+
+      let headerMeta: {
+        companyName: string | null;
+        branch: string | null;
+        accountType: string | null;
+        statementDate: string | null;
+      } = {
+        companyName: null,
+        branch: null,
+        accountType: null,
+        statementDate: null,
+      };
+
+      const stored = stmt.fileUrl
+        ? await readStoredFileBuffer({ tenantId, fileUrl: stmt.fileUrl })
+        : null;
+      if (stored?.buffer && String(stmt.fileType || "").toLowerCase() !== "zip") {
+        const parsed = parseBankStatementContent(stored.buffer, stmt.fileName, {
+          currency: stmt.currency,
+          statementMonth: stmt.statementMonth,
+          openingBalance: stmt.openingBalance,
+          closingBalance: stmt.closingBalance,
+        });
+        headerMeta = {
+          companyName: parsed.header.companyName,
+          branch: parsed.header.branch,
+          accountType: parsed.header.accountType,
+          statementDate: parsed.header.statementDate,
+        };
+      }
+
+      const [existingTxRows]: any = await db.execute(
+        sql`SELECT * FROM bankStatementTransactions WHERE tenantId = ${tenantId} AND statementId = ${stmt.id} ORDER BY txIndex ASC, id ASC`
+      );
+
+      let txRows: any[] = existingTxRows || [];
+      if (txRows.length === 0 && String(stmt.fileType || "").toLowerCase() !== "zip") {
+        await syncStatementTransactions(db, stmt, stored?.buffer || null);
+        const [reloaded]: any = await db.execute(
+          sql`SELECT * FROM bankStatementTransactions WHERE tenantId = ${tenantId} AND statementId = ${stmt.id} ORDER BY txIndex ASC, id ASC`
+        );
+        txRows = reloaded || [];
+      }
+
+      const [freshStmt] = await db
+        .select()
+        .from(bankStatements)
+        .where(and(eq(bankStatements.id, input.id), eq(bankStatements.tenantId, tenantId)))
+        .limit(1);
+
+      const finalStmt = freshStmt || stmt;
+
+      return {
+        statement: {
+          ...finalStmt,
+          openingBalance:
+            finalStmt.openingBalance !== null ? Number(finalStmt.openingBalance) : null,
+          closingBalance:
+            finalStmt.closingBalance !== null ? Number(finalStmt.closingBalance) : null,
+          totalDebit:
+            finalStmt.totalDebit !== null ? Number(finalStmt.totalDebit) : null,
+          totalCredit:
+            finalStmt.totalCredit !== null ? Number(finalStmt.totalCredit) : null,
+        },
+        header: headerMeta,
+        transactions: txRows.map((t: any) => ({
+          id: Number(t.id),
+          txIndex: Number(t.txIndex || 1),
+          txDate: String(t.txDate || ""),
+          rawDate: String(t.rawDate || t.txDate || ""),
+          direction: String(t.direction || "debit") as "credit" | "debit",
+          operationType: String(t.operationType || "plata"),
+          amount: Number(t.amount || 0),
+          debit: t.debit !== null && t.debit !== undefined ? Number(t.debit) : null,
+          credit: t.credit !== null && t.credit !== undefined ? Number(t.credit) : null,
+          runningBalance:
+            t.runningBalance !== null && t.runningBalance !== undefined
+              ? Number(t.runningBalance)
+              : null,
+          counterparty: t.counterparty || null,
+          counterpartyCui: t.counterpartyCui || null,
+          counterpartyIban: t.counterpartyIban || null,
+          counterpartyBank: t.counterpartyBank || null,
+          reference: t.reference || null,
+          operationRef: t.operationRef || null,
+          rawDescription: String(t.rawDescription || ""),
+        })),
+      };
+    }),
+
+  listTransactions: protectedProcedure.query(async ({ ctx }) => {
+    const db = await getDb();
+    if (!db) return { items: [], statements: [] };
+    const tenantId = tenantOf(ctx);
+    await ensureBankStatementsTable(db);
+    await ensureTenantStatementsIndexed(db, tenantId);
+
+    const stmts = await db
+      .select()
+      .from(bankStatements)
+      .where(eq(bankStatements.tenantId, tenantId));
+
+    const stmtMap = new Map<number, any>();
+    for (const s of stmts) {
+      stmtMap.set(s.id, {
+        id: s.id,
+        bankName: s.bankName,
+        iban: s.iban,
+        currency: s.currency,
+        statementMonth: s.statementMonth,
+        periodStart: s.periodStart,
+        periodEnd: s.periodEnd,
+        openingBalance: s.openingBalance !== null ? Number(s.openingBalance) : null,
+        closingBalance: s.closingBalance !== null ? Number(s.closingBalance) : null,
+        totalDebit: s.totalDebit !== null ? Number(s.totalDebit) : null,
+        totalCredit: s.totalCredit !== null ? Number(s.totalCredit) : null,
+        fileName: s.fileName,
+        fileType: s.fileType,
+        fileUrl: s.fileUrl,
+      });
+    }
+
+    const [txRows]: any = await db.execute(
+      sql`SELECT * FROM bankStatementTransactions WHERE tenantId = ${tenantId} ORDER BY statementMonth DESC, txDate ASC, statementId ASC, txIndex ASC`
+    );
+
+    const items = (txRows || []).map((t: any) => {
+      const parent = stmtMap.get(Number(t.statementId));
+      return {
+        id: Number(t.id),
+        statementId: Number(t.statementId),
+        statementMonth: String(parent?.statementMonth || t.statementMonth || ""),
+        txIndex: Number(t.txIndex || 1),
+        txDate: String(t.txDate || ""),
+        rawDate: String(t.rawDate || t.txDate || ""),
+        currency: String(parent?.currency || t.currency || "RON").toUpperCase(),
+        bankName: String(parent?.bankName || t.bankName || "Cont Bancar"),
+        accountIban: parent?.iban || t.accountIban || null,
+        direction: String(t.direction || "debit") as "credit" | "debit",
+        operationType: String(t.operationType || "plata"),
+        amount: Number(t.amount || 0),
+        debit: t.debit !== null && t.debit !== undefined ? Number(t.debit) : null,
+        credit: t.credit !== null && t.credit !== undefined ? Number(t.credit) : null,
+        runningBalance:
+          t.runningBalance !== null && t.runningBalance !== undefined
+            ? Number(t.runningBalance)
+            : null,
+        counterparty: t.counterparty || null,
+        counterpartyCui: t.counterpartyCui || null,
+        counterpartyIban: t.counterpartyIban || null,
+        counterpartyBank: t.counterpartyBank || null,
+        reference: t.reference || null,
+        operationRef: t.operationRef || null,
+        rawDescription: String(t.rawDescription || ""),
+        statementFileName: parent?.fileName || "",
+        statementFileType: parent?.fileType || "pdf",
+      };
+    });
+
+    return {
+      items,
+      statements: Array.from(stmtMap.values()),
+    };
+  }),
 
   update: protectedProcedure
     .input(
@@ -535,6 +744,30 @@ export const bankStatementsRouter = router({
         .set(updateFields)
         .where(and(eq(bankStatements.id, input.id), eq(bankStatements.tenantId, tenantId)));
 
+      if (
+        updateFields.bankName !== undefined ||
+        updateFields.iban !== undefined ||
+        updateFields.currency !== undefined ||
+        updateFields.statementMonth !== undefined
+      ) {
+        const [updatedStmt] = await db
+          .select()
+          .from(bankStatements)
+          .where(and(eq(bankStatements.id, input.id), eq(bankStatements.tenantId, tenantId)))
+          .limit(1);
+        if (updatedStmt) {
+          await ensureBankStatementTransactionsTable(db);
+          await db.execute(sql`
+            UPDATE bankStatementTransactions
+            SET bankName = ${updatedStmt.bankName},
+                accountIban = ${updatedStmt.iban},
+                currency = ${updatedStmt.currency},
+                statementMonth = ${updatedStmt.statementMonth}
+            WHERE tenantId = ${tenantId} AND statementId = ${updatedStmt.id}
+          `);
+        }
+      }
+
       return { success: true };
     }),
 
@@ -580,6 +813,34 @@ export const bankStatementsRouter = router({
             inArray(bankStatements.id, uniqueIds)
           )
         );
+
+      if (
+        updateFields.bankName !== undefined ||
+        updateFields.iban !== undefined ||
+        updateFields.currency !== undefined ||
+        updateFields.statementMonth !== undefined
+      ) {
+        const updatedRows = await db
+          .select()
+          .from(bankStatements)
+          .where(
+            and(
+              eq(bankStatements.tenantId, tenantId),
+              inArray(bankStatements.id, uniqueIds)
+            )
+          );
+        await ensureBankStatementTransactionsTable(db);
+        for (const u of updatedRows) {
+          await db.execute(sql`
+            UPDATE bankStatementTransactions
+            SET bankName = ${u.bankName},
+                accountIban = ${u.iban},
+                currency = ${u.currency},
+                statementMonth = ${u.statementMonth}
+            WHERE tenantId = ${tenantId} AND statementId = ${u.id}
+          `);
+        }
+      }
 
       return { success: true, updatedCount: uniqueIds.length };
     }),
@@ -634,6 +895,7 @@ export const bankStatementsRouter = router({
             inArray(bankStatements.id, matchingIds)
           )
         );
+      await deleteTransactionsForStatements(db, tenantId, matchingIds);
 
       for (const url of fileUrls) {
         await cleanupUnreferencedStatementUpload(db, tenantId, url);
@@ -664,6 +926,7 @@ export const bankStatementsRouter = router({
       await db
         .delete(bankStatements)
         .where(and(eq(bankStatements.id, input.id), eq(bankStatements.tenantId, tenantId)));
+      await deleteTransactionsForStatements(db, tenantId, [existing.id]);
 
       // Clean up physical file if no other record points to it
       const [stillReferenced] = await db

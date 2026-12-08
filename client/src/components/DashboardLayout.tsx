@@ -135,6 +135,7 @@ const navItems: NavItem[] = [
       { href: "/re-facturi", label: "Re-Facturi", icon: FileOutput },
       { href: "/arhiva-facturi", label: "Arhivă Facturi", icon: Archive },
       { href: "/extrase-cont", label: "Extrase de Cont", icon: Landmark },
+      { href: "/evidenta-banca", label: "Evidență Bancă", icon: Coins },
       { href: "/jurnal-spv", label: "Jurnal SPV", icon: ShieldCheck },
       { href: "/evidenta-emailuri", label: "Evidență Emailuri", icon: Mail },
     ],

@@ -1,0 +1,315 @@
+import { Loader2, X, Eye, Download, FileText } from "lucide-react";
+import { trpc } from "@/lib/trpc";
+import { formatStatementPeriodLabel } from "@/lib/statementMonthGroups";
+
+interface BankStatementDetailModalProps {
+  statementId: number | null;
+  onClose: () => void;
+  onOpenPdf?: (doc: { title: string; pdfUrl: string; filename?: string }) => void;
+  onDownloadFile?: (stmt: any) => void;
+}
+
+function formatMoney(val: number | null | undefined, currency = "RON"): string {
+  if (val === null || val === undefined || isNaN(Number(val))) return "—";
+  return `${Number(val).toLocaleString("ro-RO", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })} ${currency}`;
+}
+
+function formatIsoDateRo(iso?: string | null): string {
+  if (!iso) return "—";
+  const m = String(iso).match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (m) return `${m[3]}.${m[2]}.${m[1]}`;
+  return String(iso);
+}
+
+const OP_TYPE_LABELS: Record<string, string> = {
+  incasare: "Încasare",
+  plata: "Plată",
+  card: "Card POS",
+  comision: "Comision",
+  schimb_valutar: "Schimb valutar",
+};
+
+export default function BankStatementDetailModal({
+  statementId,
+  onClose,
+  onOpenPdf,
+  onDownloadFile,
+}: BankStatementDetailModalProps) {
+  const { data, isLoading } = trpc.bankStatements.getDetails.useQuery(
+    { id: statementId ?? 0 },
+    { enabled: Boolean(statementId && statementId > 0) }
+  );
+
+  if (!statementId) return null;
+
+  const stmt = data?.statement;
+  const header = data?.header;
+  const transactions = data?.transactions || [];
+  const currency = stmt?.currency || "RON";
+  const isPdf = String(stmt?.fileType || "").toLowerCase() === "pdf";
+
+  const computedCredit = transactions.reduce(
+    (sum: number, t: any) => sum + (t.credit || 0),
+    0
+  );
+  const computedDebit = transactions.reduce(
+    (sum: number, t: any) => sum + (t.debit || 0),
+    0
+  );
+  const displayCredit =
+    stmt?.totalCredit !== null && stmt?.totalCredit !== undefined
+      ? stmt.totalCredit
+      : computedCredit;
+  const displayDebit =
+    stmt?.totalDebit !== null && stmt?.totalDebit !== undefined
+      ? stmt.totalDebit
+      : computedDebit;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 dark:bg-black/70 backdrop-blur-sm p-3 sm:p-5 overscroll-contain"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="bg-white dark:bg-[#1c1c1e] border border-black/[0.08] dark:border-white/[0.10] rounded-[22px] shadow-2xl w-full max-w-6xl max-h-[92vh] flex flex-col overflow-hidden overscroll-contain">
+        {/* Header */}
+        <div className="px-4 sm:px-5 py-3.5 border-b border-black/[0.06] dark:border-white/[0.08] flex items-center justify-between gap-3 flex-wrap shrink-0">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h2 className="text-[16px] sm:text-[17px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] truncate">
+                {stmt
+                  ? `${stmt.bankName} — ${formatStatementPeriodLabel(
+                      stmt.periodStart,
+                      stmt.periodEnd,
+                      stmt.statementMonth
+                    )}`
+                  : "Detalii extras de cont"}
+              </h2>
+              {stmt?.currency && (
+                <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#f2f2f7] dark:bg-[#2c2c2e] text-[#1d1d1f] dark:text-[#f5f5f7] tabular-nums">
+                  {stmt.currency}
+                </span>
+              )}
+            </div>
+            {stmt && (
+              <div className="text-[12px] text-[#6e6e73] dark:text-[#98989d] mt-0.5 flex items-center gap-2 flex-wrap tabular-nums">
+                {stmt.iban && <span>IBAN: {stmt.iban}</span>}
+                {header?.companyName && <span>· {header.companyName}</span>}
+                {header?.branch && <span>· {header.branch}</span>}
+                <span>· {stmt.fileName}</span>
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {stmt && isPdf && onOpenPdf && (
+              <button
+                type="button"
+                onClick={() =>
+                  onOpenPdf({
+                    title: `Extras ${stmt.bankName} — ${formatStatementPeriodLabel(
+                      stmt.periodStart,
+                      stmt.periodEnd,
+                      stmt.statementMonth
+                    )}`,
+                    pdfUrl: `/api/pdf/bank-statement/${stmt.id}`,
+                    filename: stmt.fileName,
+                  })
+                }
+                className="apple-btn-glass h-8 px-3 rounded-full inline-flex items-center gap-1.5 text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer"
+              >
+                <Eye className="w-3.5 h-3.5" />
+                <span>PDF original</span>
+              </button>
+            )}
+            {stmt && onDownloadFile && (
+              <button
+                type="button"
+                onClick={() => onDownloadFile(stmt)}
+                className="apple-btn-glass h-8 px-3 rounded-full inline-flex items-center gap-1.5 text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Descarcă</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Închide"
+              className="apple-btn-glass w-8 h-8 rounded-full flex items-center justify-center text-[#3a3a3c] dark:text-[#ebebf5] cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Body */}
+        <div className="p-4 sm:p-5 overflow-y-auto flex-1 space-y-3.5 overscroll-contain">
+          {isLoading ? (
+            <div className="py-16 flex items-center justify-center">
+              <Loader2 className="w-6 h-6 animate-spin text-[#6e6e73]" />
+            </div>
+          ) : !stmt ? (
+            <div className="py-12 text-center text-[13px] text-[#6e6e73]">
+              Extrasul nu a fost găsit.
+            </div>
+          ) : (
+            <>
+              {/* Compact 4-card Summary Strip */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 tabular-nums">
+                <div className="rounded-[14px] border border-black/[0.06] dark:border-white/[0.08] bg-[#fafafa] dark:bg-[#242426] px-3.5 py-2 flex flex-col justify-center gap-0.5 min-w-0">
+                  <span className="text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
+                    Sold inițial
+                  </span>
+                  <span className="text-[16px] sm:text-[17px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] leading-tight truncate">
+                    {formatMoney(stmt.openingBalance, currency)}
+                  </span>
+                </div>
+
+                <div className="rounded-[14px] border border-black/[0.06] dark:border-white/[0.08] bg-[#fafafa] dark:bg-[#242426] px-3.5 py-2 flex flex-col justify-center gap-0.5 min-w-0">
+                  <span className="text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
+                    Sume creditate (Încasări)
+                  </span>
+                  <span className="text-[16px] sm:text-[17px] font-bold text-emerald-600 dark:text-emerald-400 leading-tight truncate">
+                    +{formatMoney(displayCredit, currency)}
+                  </span>
+                </div>
+
+                <div className="rounded-[14px] border border-black/[0.06] dark:border-white/[0.08] bg-[#fafafa] dark:bg-[#242426] px-3.5 py-2 flex flex-col justify-center gap-0.5 min-w-0">
+                  <span className="text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
+                    Sume debitate (Plăți)
+                  </span>
+                  <span className="text-[16px] sm:text-[17px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] leading-tight truncate">
+                    -{formatMoney(displayDebit, currency)}
+                  </span>
+                </div>
+
+                <div className="rounded-[14px] border border-black/[0.06] dark:border-white/[0.08] bg-[#fafafa] dark:bg-[#242426] px-3.5 py-2 flex flex-col justify-center gap-0.5 min-w-0">
+                  <span className="text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
+                    Sold final
+                  </span>
+                  <span className="text-[16px] sm:text-[17px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] leading-tight truncate">
+                    {formatMoney(stmt.closingBalance, currency)}
+                  </span>
+                </div>
+              </div>
+
+              {/* Transactions Table */}
+              {transactions.length === 0 ? (
+                <div className="rounded-[16px] border border-black/[0.06] dark:border-white/[0.08] p-10 text-center space-y-2">
+                  <FileText className="w-5 h-5 text-[#8e8e93] mx-auto" />
+                  <div className="text-[13.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">
+                    Nicio tranzacție individuală detectată în acest fișier
+                  </div>
+                  {isPdf && onOpenPdf && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onOpenPdf({
+                          title: `Extras ${stmt.bankName}`,
+                          pdfUrl: `/api/pdf/bank-statement/${stmt.id}`,
+                          filename: stmt.fileName,
+                        })
+                      }
+                      className="apple-btn-prominent h-8 px-4 rounded-full text-white text-[12px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Eye className="w-3.5 h-3.5" />
+                      <span>Deschide PDF-ul original</span>
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div className="rounded-[16px] border border-black/[0.06] dark:border-white/[0.08] overflow-hidden">
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse">
+                      <thead className="bg-[#fafafa] dark:bg-white/[0.03] border-b border-black/[0.06] dark:border-white/[0.08]">
+                        <tr>
+                          <th className="px-3 py-2.5 text-[11.5px] font-medium text-[#6e6e73] dark:text-[#98989d] w-10 text-center">
+                            Nr.
+                          </th>
+                          <th className="px-3 py-2.5 text-[11.5px] font-medium text-[#6e6e73] dark:text-[#98989d] whitespace-nowrap">
+                            Dată
+                          </th>
+                          <th className="px-3 py-2.5 text-[11.5px] font-medium text-[#6e6e73] dark:text-[#98989d] min-w-[190px]">
+                            Partener / Operațiune
+                          </th>
+                          <th className="px-3 py-2.5 text-[11.5px] font-medium text-[#6e6e73] dark:text-[#98989d] min-w-[280px]">
+                            Descriere din extras
+                          </th>
+                          <th className="px-3 py-2.5 text-[11.5px] font-medium text-[#6e6e73] dark:text-[#98989d] text-right whitespace-nowrap">
+                            Debit (Plată)
+                          </th>
+                          <th className="px-3 py-2.5 text-[11.5px] font-medium text-[#6e6e73] dark:text-[#98989d] text-right whitespace-nowrap">
+                            Credit (Încasare)
+                          </th>
+                          <th className="px-3 py-2.5 text-[11.5px] font-medium text-[#6e6e73] dark:text-[#98989d] text-right whitespace-nowrap">
+                            Sold
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-black/[0.045] dark:divide-white/[0.06]">
+                        {transactions.map((tx: any, idx: number) => (
+                          <tr
+                            key={tx.id || idx}
+                            className="hover:bg-[#f5f5f7]/70 dark:hover:bg-white/[0.03] align-top"
+                          >
+                            <td className="px-3 py-3 text-center text-[12px] text-[#8e8e93] tabular-nums">
+                              {idx + 1}
+                            </td>
+                            <td className="px-3 py-3 whitespace-nowrap tabular-nums text-[12.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">
+                              <div>{formatIsoDateRo(tx.txDate)}</div>
+                              <div className="text-[11px] font-normal text-[#8e8e93]">
+                                {OP_TYPE_LABELS[tx.operationType] || "Operațiune"}
+                              </div>
+                            </td>
+                            <td className="px-3 py-3 min-w-[190px] max-w-[250px]">
+                              <div className="text-[13px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] break-words">
+                                {tx.counterparty ||
+                                  OP_TYPE_LABELS[tx.operationType] ||
+                                  "—"}
+                              </div>
+                              {(tx.counterpartyCui || tx.counterpartyIban) && (
+                                <div className="text-[11px] text-[#6e6e73] dark:text-[#98989d] tabular-nums mt-0.5 break-all">
+                                  {tx.counterpartyCui ? `CUI ${tx.counterpartyCui}` : ""}
+                                  {tx.counterpartyCui && tx.counterpartyIban ? " · " : ""}
+                                  {tx.counterpartyIban || ""}
+                                </div>
+                              )}
+                              {tx.reference && tx.reference !== tx.rawDescription && (
+                                <div className="text-[11.5px] text-[#3a3a3c] dark:text-[#ebebf5] mt-0.5 break-words">
+                                  {tx.reference}
+                                </div>
+                              )}
+                            </td>
+                            <td className="px-3 py-3 text-[12px] text-[#3a3a3c] dark:text-[#d1d1d6] leading-relaxed break-words">
+                              {tx.rawDescription}
+                            </td>
+                            <td className="px-3 py-3 text-right whitespace-nowrap tabular-nums text-[13px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">
+                              {tx.debit ? `-${formatMoney(tx.debit, currency)}` : "—"}
+                            </td>
+                            <td className="px-3 py-3 text-right whitespace-nowrap tabular-nums text-[13px] font-semibold text-emerald-600 dark:text-emerald-400">
+                              {tx.credit ? `+${formatMoney(tx.credit, currency)}` : "—"}
+                            </td>
+                            <td className="px-3 py-3 text-right whitespace-nowrap tabular-nums text-[12.5px] text-[#6e6e73] dark:text-[#98989d]">
+                              {tx.runningBalance !== null
+                                ? formatMoney(tx.runningBalance, currency)
+                                : "—"}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

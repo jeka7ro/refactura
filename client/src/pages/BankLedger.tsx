@@ -1,0 +1,716 @@
+import { useState, useMemo } from "react";
+import {
+  Search,
+  Eye,
+  RefreshCw,
+  Loader2,
+  Calendar,
+  X,
+  ChevronDown,
+  FileSpreadsheet,
+  FileText,
+} from "lucide-react";
+import { Link } from "wouter";
+import { toast } from "sonner";
+import * as XLSX from "xlsx";
+import { trpc } from "@/lib/trpc";
+import DocumentModalPreview from "@/components/DocumentModalPreview";
+import BankStatementDetailModal from "@/components/BankStatementDetailModal";
+import { formatStatementMonthLabel } from "@/lib/statementMonthGroups";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+
+const CURRENCY_ORDER: Record<string, number> = {
+  RON: 0,
+  LEI: 0,
+  EUR: 1,
+  USD: 2,
+  GBP: 3,
+  CHF: 4,
+};
+
+function currencyRank(cur?: string | null): number {
+  const c = String(cur || "RON").trim().toUpperCase();
+  return c in CURRENCY_ORDER ? CURRENCY_ORDER[c] : 99;
+}
+
+function formatMoney(val: number | null | undefined, currency = "RON"): string {
+  if (val === null || val === undefined || isNaN(Number(val))) return "—";
+  return `${Number(val).toLocaleString("ro-RO", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })} ${currency}`;
+}
+
+function formatIsoDateRo(iso?: string | null): string {
+  if (!iso) return "—";
+  const m = String(iso).match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (m) return `${m[3]}.${m[2]}.${m[1]}`;
+  return String(iso);
+}
+
+const OP_TYPE_LABELS: Record<string, string> = {
+  incasare: "Încasare",
+  plata: "Plată",
+  card: "Card POS",
+  comision: "Comision",
+  schimb_valutar: "Schimb valutar",
+};
+
+export default function BankLedger() {
+  const [search, setSearch] = useState("");
+  const [monthFilter, setMonthFilter] = useState("all");
+  const [currencyFilter, setCurrencyFilter] = useState("all");
+  const [typeFilter, setTypeFilter] = useState("all");
+  const [collapsedMonths, setCollapsedMonths] = useState<Record<string, boolean>>({});
+  const [detailStatementId, setDetailStatementId] = useState<number | null>(null);
+  const [previewDoc, setPreviewDoc] = useState<{
+    isOpen: boolean;
+    title: string;
+    pdfUrl: string | null;
+    filename?: string;
+  }>({
+    isOpen: false,
+    title: "",
+    pdfUrl: null,
+  });
+
+  const { data, isLoading, refetch } = trpc.bankStatements.listTransactions.useQuery();
+  const allItems = data?.items || [];
+
+  const availableMonths = useMemo(() => {
+    const s = new Set<string>();
+    allItems.forEach((t: any) => {
+      if (t.statementMonth) s.add(t.statementMonth);
+    });
+    return Array.from(s).sort((a, b) => b.localeCompare(a));
+  }, [allItems]);
+
+  const filteredItems = useMemo(() => {
+    return allItems.filter((t: any) => {
+      if (monthFilter !== "all" && t.statementMonth !== monthFilter) return false;
+      if (
+        currencyFilter !== "all" &&
+        String(t.currency || "RON").toUpperCase() !== currencyFilter
+      ) {
+        return false;
+      }
+      if (typeFilter === "credit" && t.direction !== "credit") return false;
+      if (typeFilter === "debit" && t.direction !== "debit") return false;
+      if (typeFilter === "card" && t.operationType !== "card") return false;
+      if (typeFilter === "comision" && t.operationType !== "comision") return false;
+
+      if (search.trim()) {
+        const q = search.trim().toLowerCase();
+        const hay = `${t.counterparty || ""} ${t.counterpartyCui || ""} ${
+          t.counterpartyIban || ""
+        } ${t.counterpartyBank || ""} ${t.reference || ""} ${
+          t.rawDescription || ""
+        } ${t.bankName || ""} ${t.accountIban || ""} ${t.txDate || ""}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [allItems, monthFilter, currencyFilter, typeFilter, search]);
+
+  const totalsByCurrency = useMemo(() => {
+    const map = new Map<string, { currency: string; credit: number; debit: number }>();
+    for (const t of filteredItems) {
+      const cur = String(t.currency || "RON").toUpperCase();
+      const entry = map.get(cur) || { currency: cur, credit: 0, debit: 0 };
+      entry.credit += Number(t.credit || 0);
+      entry.debit += Number(t.debit || 0);
+      map.set(cur, entry);
+    }
+    return Array.from(map.values()).sort(
+      (a, b) =>
+        currencyRank(a.currency) - currencyRank(b.currency) ||
+        a.currency.localeCompare(b.currency)
+    );
+  }, [filteredItems]);
+
+  const uniqueStatementsCount = useMemo(() => {
+    const s = new Set<number>();
+    filteredItems.forEach((t: any) => s.add(Number(t.statementId)));
+    return s.size;
+  }, [filteredItems]);
+
+  const monthGroups = useMemo(() => {
+    const byMonth = new Map<string, any[]>();
+    for (const t of filteredItems) {
+      const ym = String(t.statementMonth || "0000-00");
+      const list = byMonth.get(ym);
+      if (list) list.push(t);
+      else byMonth.set(ym, [t]);
+    }
+    const sortedMonths = Array.from(byMonth.keys()).sort((a, b) => b.localeCompare(a));
+
+    return sortedMonths.map((monthKey) => {
+      const raw = byMonth.get(monthKey) || [];
+      const items = [...raw].sort((a, b) => {
+        const aRank = currencyRank(a.currency);
+        const bRank = currencyRank(b.currency);
+        if (aRank !== bRank) return aRank - bRank;
+        if (a.currency !== b.currency) return a.currency.localeCompare(b.currency);
+
+        const aAcc = String(a.accountIban || a.bankName || "").toUpperCase();
+        const bAcc = String(b.accountIban || b.bankName || "").toUpperCase();
+        if (aAcc !== bAcc) return aAcc.localeCompare(bAcc);
+
+        if (a.txDate !== b.txDate) return a.txDate.localeCompare(b.txDate);
+        if (a.statementId !== b.statementId) return a.statementId - b.statementId;
+        return a.txIndex - b.txIndex;
+      });
+
+      const curMap = new Map<string, { currency: string; credit: number; debit: number }>();
+      for (const it of items) {
+        const cur = String(it.currency || "RON").toUpperCase();
+        const entry = curMap.get(cur) || { currency: cur, credit: 0, debit: 0 };
+        entry.credit += Number(it.credit || 0);
+        entry.debit += Number(it.debit || 0);
+        curMap.set(cur, entry);
+      }
+
+      return {
+        monthKey,
+        monthLabel: formatStatementMonthLabel(monthKey),
+        items,
+        summaries: Array.from(curMap.values()),
+      };
+    });
+  }, [filteredItems]);
+
+  const hasActiveFilters =
+    monthFilter !== "all" ||
+    currencyFilter !== "all" ||
+    typeFilter !== "all" ||
+    search.trim() !== "";
+
+  const handleExportExcel = () => {
+    if (filteredItems.length === 0) {
+      toast.error("Nu există tranzacții de exportat.");
+      return;
+    }
+    const rows = filteredItems.map((t: any, idx: number) => ({
+      "Nr.": idx + 1,
+      Data: formatIsoDateRo(t.txDate),
+      Luna: t.statementMonth,
+      Bancă: t.bankName,
+      "Cont IBAN": t.accountIban || "",
+      Monedă: t.currency,
+      Tip: OP_TYPE_LABELS[t.operationType] || t.operationType,
+      "Partener / Beneficiar": t.counterparty || "",
+      "CUI Partener": t.counterpartyCui || "",
+      "IBAN Partener": t.counterpartyIban || "",
+      "Detalii / Referință": t.reference || "",
+      "Debit (Plată)": t.debit !== null ? Number(t.debit.toFixed(2)) : "",
+      "Credit (Încasare)": t.credit !== null ? Number(t.credit.toFixed(2)) : "",
+      "Sold după tranzacție":
+        t.runningBalance !== null ? Number(t.runningBalance.toFixed(2)) : "",
+      "Descriere exactă din extras": t.rawDescription || "",
+      "Fișier extras": t.statementFileName || "",
+    }));
+
+    const ws = XLSX.utils.json_to_sheet(rows);
+    ws["!cols"] = [
+      { wch: 6 },
+      { wch: 12 },
+      { wch: 10 },
+      { wch: 18 },
+      { wch: 28 },
+      { wch: 8 },
+      { wch: 14 },
+      { wch: 28 },
+      { wch: 14 },
+      { wch: 28 },
+      { wch: 30 },
+      { wch: 15 },
+      { wch: 15 },
+      { wch: 18 },
+      { wch: 65 },
+      { wch: 36 },
+    ];
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "Evidenta Banca");
+    XLSX.writeFile(wb, `Evidenta_Banca_${monthFilter === "all" ? "Toate" : monthFilter}.xlsx`);
+    toast.success("Fișierul Excel a fost exportat.");
+  };
+
+  return (
+    <div className="p-3 sm:p-5 max-w-full space-y-4 overflow-x-hidden">
+      {/* Header */}
+      <div className="flex items-center justify-between gap-3 flex-wrap px-0.5">
+        <div className="flex items-center gap-3 flex-wrap min-w-0">
+          <div className="min-w-0">
+            <h1 className="text-[22px] sm:text-[26px] font-bold tracking-[-0.026em] text-[#1d1d1f] dark:text-[#f5f5f7] leading-tight">
+              Evidență Bancă
+            </h1>
+            <p className="text-[12px] text-[#6e6e73] dark:text-[#98989d] mt-0.5 tabular-nums">
+              <strong className="text-[#1d1d1f] dark:text-[#f5f5f7] font-semibold">
+                {filteredItems.length}
+              </strong>{" "}
+              tranzacții din{" "}
+              <strong className="text-[#1d1d1f] dark:text-[#f5f5f7] font-semibold">
+                {uniqueStatementsCount}
+              </strong>{" "}
+              extrase
+            </p>
+          </div>
+
+          <div className="apple-segmented shrink-0">
+            <Link href="/extrase-cont">
+              <span
+                data-active={false}
+                className="apple-segmented-item px-3.5 inline-flex items-center cursor-pointer"
+              >
+                Extrase
+              </span>
+            </Link>
+            <button
+              type="button"
+              data-active={true}
+              className="apple-segmented-item px-3.5 cursor-default"
+            >
+              Evidență Bancă
+            </button>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 flex-wrap">
+          <button
+            type="button"
+            onClick={handleExportExcel}
+            disabled={filteredItems.length === 0}
+            className="apple-btn-glass flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-full text-[12.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer disabled:opacity-50"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5" />
+            <span>Export Excel</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => refetch()}
+            className="apple-btn-glass flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-full text-[12.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? "animate-spin" : ""}`} />
+            <span>Actualizează</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Compact KPI Strip */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 tabular-nums">
+        <div className="apple-surface px-3.5 py-2 flex flex-col justify-center gap-0.5 min-w-0">
+          <span className="text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
+            Tranzacții
+          </span>
+          <span className="text-[17px] sm:text-[18px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-[-0.02em] leading-tight">
+            {filteredItems.length}
+          </span>
+        </div>
+
+        <div className="apple-surface px-3.5 py-2 flex flex-col justify-center gap-0.5 min-w-0">
+          <span className="text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
+            Încasări
+          </span>
+          <div className="text-[14px] sm:text-[16px] font-bold text-emerald-600 dark:text-emerald-400 tracking-[-0.015em] leading-tight truncate">
+            {totalsByCurrency.length === 0
+              ? "0,00 RON"
+              : totalsByCurrency
+                  .map((c) => `+${formatMoney(c.credit, c.currency)}`)
+                  .join(" · ")}
+          </div>
+        </div>
+
+        <div className="apple-surface px-3.5 py-2 flex flex-col justify-center gap-0.5 min-w-0">
+          <span className="text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
+            Plăți & Comisioane
+          </span>
+          <div className="text-[14px] sm:text-[16px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-[-0.015em] leading-tight truncate">
+            {totalsByCurrency.length === 0
+              ? "0,00 RON"
+              : totalsByCurrency
+                  .map((c) => `-${formatMoney(c.debit, c.currency)}`)
+                  .join(" · ")}
+          </div>
+        </div>
+
+        <div className="apple-surface px-3.5 py-2 flex flex-col justify-center gap-0.5 min-w-0">
+          <span className="text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
+            Extrase sursă
+          </span>
+          <span className="text-[17px] sm:text-[18px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-[-0.02em] leading-tight">
+            {uniqueStatementsCount}
+          </span>
+        </div>
+      </div>
+
+      {/* Filters Toolbar */}
+      <div className="apple-surface px-3 py-2.5">
+        <div className="flex flex-wrap items-center gap-2 w-full min-w-0">
+          <div className="apple-segmented max-w-full overflow-x-auto no-scrollbar shrink-0">
+            {[
+              { id: "all", label: "Toate valutele" },
+              { id: "RON", label: "RON" },
+              { id: "EUR", label: "EUR" },
+              { id: "USD", label: "USD" },
+            ].map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                data-active={currencyFilter === c.id}
+                onClick={() => setCurrencyFilter(c.id)}
+                className="apple-segmented-item px-3 shrink-0"
+              >
+                {c.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="apple-segmented max-w-full overflow-x-auto no-scrollbar shrink-0">
+            {[
+              { id: "all", label: "Toate" },
+              { id: "credit", label: "Încasări" },
+              { id: "debit", label: "Plăți" },
+              { id: "card", label: "Card POS" },
+              { id: "comision", label: "Comisioane" },
+            ].map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                data-active={typeFilter === t.id}
+                onClick={() => setTypeFilter(t.id)}
+                className="apple-segmented-item px-3 shrink-0"
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="ml-auto flex flex-wrap sm:flex-nowrap items-center gap-2 w-full lg:w-auto lg:flex-1 justify-end min-w-0">
+            <Select value={monthFilter} onValueChange={setMonthFilter}>
+              <SelectTrigger
+                data-filtered={monthFilter !== "all"}
+                className="apple-pill-control h-[34px] w-auto min-w-[150px] px-3 shrink-0"
+              >
+                <Calendar className="w-3.5 h-3.5 text-[#6e6e73] dark:text-[#98989d] shrink-0 mr-1.5" />
+                <SelectValue placeholder="Toate lunile" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">Toate lunile</SelectItem>
+                {availableMonths.map((m) => (
+                  <SelectItem key={m} value={m}>
+                    {formatStatementMonthLabel(m)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+
+            <div className="relative flex-1 min-w-[160px] max-w-full sm:max-w-[300px]">
+              <Search className="w-3.5 h-3.5 text-[#8e8e93] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Caută partener, CUI, IBAN, factură..."
+                style={{ paddingLeft: 34, paddingRight: search ? 32 : 14 }}
+                className="apple-pill-control rounded-full w-full h-[34px] outline-none text-[16px] sm:text-[13px] text-[#1d1d1f] dark:text-white placeholder:text-[#8e8e93]"
+              />
+              {search && (
+                <button
+                  type="button"
+                  onClick={() => setSearch("")}
+                  aria-label="Șterge căutarea"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full flex items-center justify-center hover:bg-black/[0.06] dark:hover:bg-white/[0.12] cursor-pointer"
+                >
+                  <X className="w-3 h-3 text-[#6e6e73] dark:text-[#98989d]" />
+                </button>
+              )}
+            </div>
+
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMonthFilter("all");
+                  setCurrencyFilter("all");
+                  setTypeFilter("all");
+                  setSearch("");
+                }}
+                title="Resetează filtrele"
+                className="apple-pill-control w-[34px] h-[34px] shrink-0 flex items-center justify-center text-[#6e6e73] hover:text-[#1d1d1f] dark:text-[#98989d] dark:hover:text-white cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Transactions by Month */}
+      {isLoading ? (
+        <div className="apple-surface py-16 flex items-center justify-center">
+          <Loader2 className="w-6 h-6 animate-spin text-[#6e6e73]" />
+        </div>
+      ) : filteredItems.length === 0 ? (
+        <div className="apple-surface p-12 text-center space-y-2">
+          <div className="text-[14px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">
+            {hasActiveFilters
+              ? "Nicio tranzacție bancară nu corespunde filtrelor"
+              : "Nicio tranzacție extrasă încă"}
+          </div>
+          {!hasActiveFilters && (
+            <div>
+              <Link href="/extrase-cont">
+                <span className="apple-btn-prominent inline-flex items-center gap-1.5 h-8 px-4 rounded-full text-white text-[12px] font-semibold cursor-pointer mt-1">
+                  Mergi la Extrase de Cont
+                </span>
+              </Link>
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="space-y-3.5">
+          {monthGroups.map((group) => {
+            const isCollapsed = Boolean(collapsedMonths[group.monthKey]);
+            return (
+              <div key={group.monthKey} className="apple-surface overflow-hidden">
+                <div
+                  role="button"
+                  tabIndex={0}
+                  onClick={() =>
+                    setCollapsedMonths((prev) => ({
+                      ...prev,
+                      [group.monthKey]: !prev[group.monthKey],
+                    }))
+                  }
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      setCollapsedMonths((prev) => ({
+                        ...prev,
+                        [group.monthKey]: !prev[group.monthKey],
+                      }));
+                    }
+                  }}
+                  className="px-4 py-3 bg-[#fafafa]/90 dark:bg-white/[0.025] border-b border-black/[0.05] dark:border-white/[0.07] flex items-center justify-between gap-3 flex-wrap cursor-pointer hover:bg-[#f2f4f7]/80 dark:hover:bg-white/[0.04] transition-colors select-none"
+                >
+                  <div className="flex items-center gap-2 flex-wrap min-w-0">
+                    <span className="text-[15px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-[-0.015em]">
+                      {group.monthLabel}
+                    </span>
+                    <span className="px-2.5 py-0.5 rounded-full text-[11.5px] font-semibold bg-black/[0.05] dark:bg-white/[0.09] text-[#3a3a3c] dark:text-[#ebebf5] tabular-nums">
+                      {group.items.length}{" "}
+                      {group.items.length === 1 ? "tranzacție" : "tranzacții"}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-2 flex-wrap ml-auto">
+                    {group.summaries.map((s) => (
+                      <div
+                        key={s.currency}
+                        className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white dark:bg-[#2c2c2e] border border-black/[0.06] dark:border-white/[0.09] text-[11.5px] tabular-nums"
+                      >
+                        <span className="font-semibold text-[#6e6e73] dark:text-[#98989d]">
+                          {s.currency}:
+                        </span>
+                        <span className="font-semibold text-emerald-600 dark:text-emerald-400">
+                          +{formatMoney(s.credit, s.currency)}
+                        </span>
+                        <span className="text-[#8e8e93]">/</span>
+                        <span className="font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">
+                          -{formatMoney(s.debit, s.currency)}
+                        </span>
+                      </div>
+                    ))}
+                    <ChevronDown
+                      className={`w-4 h-4 text-[#6e6e73] dark:text-[#98989d] transition-transform duration-200 ${
+                        isCollapsed ? "-rotate-90" : "rotate-0"
+                      }`}
+                    />
+                  </div>
+                </div>
+
+                {!isCollapsed && (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse">
+                      <thead className="bg-[#fafafa]/50 dark:bg-white/[0.015] border-b border-black/[0.05] dark:border-white/[0.07]">
+                        <tr>
+                          <th className="px-2.5 py-2.5 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] w-10 text-center">
+                            Nr.
+                          </th>
+                          <th className="px-3 py-2.5 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] whitespace-nowrap">
+                            Dată
+                          </th>
+                          <th className="px-3 py-2.5 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] whitespace-nowrap">
+                            Cont
+                          </th>
+                          <th className="px-3 py-2.5 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] min-w-[190px]">
+                            Partener / Operațiune
+                          </th>
+                          <th className="px-3 py-2.5 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] min-w-[260px]">
+                            Descriere din extras
+                          </th>
+                          <th className="px-3 py-2.5 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] text-right whitespace-nowrap">
+                            Plată (Debit)
+                          </th>
+                          <th className="px-3 py-2.5 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] text-right whitespace-nowrap">
+                            Încasare (Credit)
+                          </th>
+                          <th className="px-3 py-2.5 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] text-right whitespace-nowrap">
+                            Sold
+                          </th>
+                          <th className="px-3 py-2.5 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] text-right whitespace-nowrap">
+                            Extras
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-black/[0.045] dark:divide-white/[0.06]">
+                        {group.items.map((tx: any, idx: number) => {
+                          const isPdf =
+                            String(tx.statementFileType || "").toLowerCase() === "pdf";
+                          return (
+                            <tr
+                              key={tx.id}
+                              onClick={(e) => {
+                                const target = e.target as HTMLElement;
+                                if (target.closest("button, a")) return;
+                                setDetailStatementId(tx.statementId);
+                              }}
+                              className="hover:bg-[#f5f5f7]/80 dark:hover:bg-white/[0.035] transition-colors cursor-pointer align-top"
+                            >
+                              <td className="px-2.5 py-3 text-center text-[12px] text-[#8e8e93] tabular-nums">
+                                {idx + 1}
+                              </td>
+                              <td className="px-3 py-3 whitespace-nowrap tabular-nums">
+                                <div className="text-[13px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">
+                                  {formatIsoDateRo(tx.txDate)}
+                                </div>
+                                <div className="text-[11px] text-[#8e8e93]">
+                                  {OP_TYPE_LABELS[tx.operationType] || "Operațiune"}
+                                </div>
+                              </td>
+                              <td className="px-3 py-3 whitespace-nowrap">
+                                <div className="flex items-center gap-1.5">
+                                  <span className="text-[12.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">
+                                    {tx.bankName}
+                                  </span>
+                                  <span className="px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-[#f2f2f7] dark:bg-[#2c2c2e] text-[#3a3a3c] dark:text-[#ebebf5] tabular-nums">
+                                    {tx.currency}
+                                  </span>
+                                </div>
+                                {tx.accountIban && (
+                                  <div className="text-[11px] text-[#6e6e73] dark:text-[#98989d] tabular-nums mt-0.5">
+                                    {tx.accountIban}
+                                  </div>
+                                )}
+                              </td>
+                              <td className="px-3 py-3 min-w-[190px] max-w-[250px]">
+                                <div className="text-[13px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] break-words">
+                                  {tx.counterparty ||
+                                    OP_TYPE_LABELS[tx.operationType] ||
+                                    "—"}
+                                </div>
+                                {(tx.counterpartyCui || tx.counterpartyIban) && (
+                                  <div className="text-[11px] text-[#6e6e73] dark:text-[#98989d] tabular-nums mt-0.5 break-all">
+                                    {tx.counterpartyCui ? `CUI ${tx.counterpartyCui}` : ""}
+                                    {tx.counterpartyCui && tx.counterpartyIban ? " · " : ""}
+                                    {tx.counterpartyIban || ""}
+                                  </div>
+                                )}
+                                {tx.reference && tx.reference !== tx.rawDescription && (
+                                  <div className="text-[11.5px] text-[#3a3a3c] dark:text-[#ebebf5] mt-0.5 break-words">
+                                    {tx.reference}
+                                  </div>
+                                )}
+                              </td>
+                              <td className="px-3 py-3 text-[12px] text-[#3a3a3c] dark:text-[#d1d1d6] leading-relaxed break-words max-w-[380px]">
+                                {tx.rawDescription}
+                              </td>
+                              <td className="px-3 py-3 text-right whitespace-nowrap tabular-nums text-[13px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">
+                                {tx.debit ? `-${formatMoney(tx.debit, tx.currency)}` : "—"}
+                              </td>
+                              <td className="px-3 py-3 text-right whitespace-nowrap tabular-nums text-[13px] font-semibold text-emerald-600 dark:text-emerald-400">
+                                {tx.credit ? `+${formatMoney(tx.credit, tx.currency)}` : "—"}
+                              </td>
+                              <td className="px-3 py-3 text-right whitespace-nowrap tabular-nums text-[12.5px] text-[#6e6e73] dark:text-[#98989d]">
+                                {tx.runningBalance !== null
+                                  ? formatMoney(tx.runningBalance, tx.currency)
+                                  : "—"}
+                              </td>
+                              <td className="px-3 py-3 text-right whitespace-nowrap">
+                                <div className="inline-flex items-center justify-end gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => setDetailStatementId(tx.statementId)}
+                                    title="Vezi extrasul complet"
+                                    aria-label="Vezi extrasul complet"
+                                    className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#3a3a3c] dark:text-[#ebebf5] cursor-pointer"
+                                  >
+                                    <FileText className="w-3.5 h-3.5" />
+                                  </button>
+                                  {isPdf && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setPreviewDoc({
+                                          isOpen: true,
+                                          title: `Extras ${tx.bankName} — ${formatIsoDateRo(
+                                            tx.txDate
+                                          )}`,
+                                          pdfUrl: `/api/pdf/bank-statement/${tx.statementId}`,
+                                          filename: tx.statementFileName,
+                                        })
+                                      }
+                                      title="Previzualizează PDF original"
+                                      aria-label="Previzualizează PDF original"
+                                      className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#3a3a3c] dark:text-[#ebebf5] cursor-pointer"
+                                    >
+                                      <Eye className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Statement Detail Modal */}
+      <BankStatementDetailModal
+        statementId={detailStatementId}
+        onClose={() => setDetailStatementId(null)}
+        onOpenPdf={(doc) =>
+          setPreviewDoc({
+            isOpen: true,
+            title: doc.title,
+            pdfUrl: doc.pdfUrl,
+            filename: doc.filename,
+          })
+        }
+      />
+
+      {/* PDF Modal Preview */}
+      <DocumentModalPreview
+        isOpen={previewDoc.isOpen}
+        onClose={() => setPreviewDoc((p) => ({ ...p, isOpen: false, pdfUrl: null }))}
+        title={previewDoc.title}
+        pdfUrl={previewDoc.pdfUrl}
+        filename={previewDoc.filename}
+        type="invoice"
+      />
+    </div>
+  );
+}

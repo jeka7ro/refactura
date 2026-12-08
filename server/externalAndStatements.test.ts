@@ -10,6 +10,11 @@ import {
   findDuplicateBankStatement,
   buildBulkBankStatementPatch,
 } from "./bankStatementsRouter";
+import {
+  enrichTransactionDetails,
+  parseBankStatementContent,
+  parseBankTxDate,
+} from "./bankStatementTransactions";
 import { groupStatementsByMonth } from "../client/src/lib/statementMonthGroups";
 import { detectPartnerCountry, toSagaXmlBuffer } from "./sagaXmlGenerator";
 import {
@@ -478,5 +483,94 @@ describe("External Non-SPV Invoice & Bank Statement Parsers", () => {
     ).toEqual({
       notes: null,
     });
+  });
+
+  it("extracts structured counterparty, CUI, IBAN, and reference while preserving verbatim bank descriptions", () => {
+    expect(parseBankTxDate("15 octombrie 2026")).toBe("2026-10-15");
+
+    const ronIn = enrichTransactionDetails(
+      "Incasare Instant in RON 00577651084 WOOD GLASS SRL CUI: 28396216 CONT RO43INGB0000999915654676 LA ING BANK ROMANIA E2E 00000000000000212884641 REF. client ae53f84acafebdc41608ded plata factura 9 INSTANT INTER NONREF",
+      "credit"
+    );
+    expect(ronIn).toMatchObject({
+      operationType: "incasare",
+      counterparty: "WOOD GLASS SRL",
+      counterpartyCui: "28396216",
+      counterpartyIban: "RO43INGB0000999915654676",
+      counterpartyBank: "ING BANK ROMANIA",
+      reference: "plata factura 9",
+      operationRef: "00577651084",
+    });
+
+    const sepaEur = enrichTransactionDetails(
+      "+GPP 6251612734 SCT REF. 6251612734 EUR 40 00 DAVIDE CHAPE SRL 09D44628A6E2A6EF8F618A2 INV-0007 VI/N/0113/Uv8jLYoAPM5a09",
+      "credit"
+    );
+    expect(sepaEur).toMatchObject({
+      operationType: "incasare",
+      counterparty: "DAVIDE CHAPE SRL",
+      reference: "INV-0007",
+      operationRef: "6251612734",
+    });
+
+    const cardPos = enrichTransactionDetails(
+      "+CMS CLT-3566937222 Card 5586-84XX-XXXX-1396 2026.10.14 DIGI ROMANIA SA ROM-BUCURESTI 71004909 Auth code 631838 204 52 RON CUMPARARE PRIN POS",
+      "debit"
+    );
+    expect(cardPos).toMatchObject({
+      operationType: "card",
+      counterparty: "DIGI ROMANIA SA",
+      operationRef: "CLT-3566937222",
+    });
+
+    const fee = enrichTransactionDetails("MicroStar/GeniusIMM Package Fee", "debit");
+    expect(fee.operationType).toBe("comision");
+  });
+
+  it("parses MT940 and CSV bank statement transactions with continuous running balances", () => {
+    const mt940 = [
+      ":20:STMT202610",
+      ":25:RO31BACX0000001999343001",
+      ":28C:10/1",
+      ":60F:C261009RON1000,00",
+      ":61:2610091009C500,50NTRFNONREF",
+      ":86:Incasare in RON 00576268182 CLIENT TEST SRL CUI: 12345678 CONT RO58BTRLRONCRT0504796701 LA BANCA TRANSILVANIA E2E 1 CV FACT 10",
+      ":61:2610091009D49,00NMSC",
+      ":86:MicroStar/GeniusIMM Package Fee",
+      ":62F:C261009RON1451,50",
+    ].join("\n");
+
+    const parsedMt = parseBankStatementContent(Buffer.from(mt940, "utf8"), "extras.mt940");
+    expect(parsedMt.header.openingBalance).toBe(1000);
+    expect(parsedMt.header.closingBalance).toBe(1451.5);
+    expect(parsedMt.transactions).toHaveLength(2);
+    expect(parsedMt.transactions[0]).toMatchObject({
+      txDate: "2026-10-09",
+      direction: "credit",
+      credit: 500.5,
+      runningBalance: 1500.5,
+      counterparty: "CLIENT TEST SRL",
+      counterpartyCui: "12345678",
+    });
+    expect(parsedMt.transactions[1]).toMatchObject({
+      txDate: "2026-10-09",
+      direction: "debit",
+      operationType: "comision",
+      debit: 49,
+      runningBalance: 1451.5,
+    });
+
+    const csv = [
+      "Data;Descriere;Debit;Credit",
+      "15.10.2026;Incasare in RON 00577547760 GURMAND PLAMADEALA SRL CUI: 36803566 CONT RO40RZBR0000060023604914 LA RAIFFEISEN BANK;;1716,26",
+      "15.10.2026;MicroStar Package Fee;49,00;",
+    ].join("\n");
+    const parsedCsv = parseBankStatementContent(Buffer.from(csv, "utf8"), "extras.csv", {
+      currency: "RON",
+      openingBalance: 100,
+    });
+    expect(parsedCsv.transactions).toHaveLength(2);
+    expect(parsedCsv.transactions[0].runningBalance).toBe(1816.26);
+    expect(parsedCsv.transactions[1].runningBalance).toBe(1767.26);
   });
 });

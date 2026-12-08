@@ -28,6 +28,7 @@ import { toast } from "sonner";
 import JSZip from "jszip";
 import { trpc } from "@/lib/trpc";
 import DocumentModalPreview from "@/components/DocumentModalPreview";
+import BankStatementDetailModal from "@/components/BankStatementDetailModal";
 import {
   groupStatementsByMonth,
   formatStatementPeriodLabel,
@@ -145,6 +146,7 @@ export default function BankStatements() {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [editingStmt, setEditingStmt] = useState<any | null>(null);
+  const [detailStatementId, setDetailStatementId] = useState<number | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<any | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
@@ -691,16 +693,36 @@ export default function BankStatements() {
     >
       {/* Header */}
       <div className="flex items-center justify-between gap-3 flex-wrap px-0.5">
-        <div className="min-w-0">
-          <h1 className="text-[22px] sm:text-[26px] font-bold tracking-[-0.026em] text-[#1d1d1f] dark:text-[#f5f5f7] leading-tight">
-            Extrase de Cont
-          </h1>
-          <p className="text-[12px] text-[#6e6e73] dark:text-[#98989d] mt-0.5 tabular-nums">
-            <strong className="text-[#1d1d1f] dark:text-[#f5f5f7] font-semibold">
-              {allItems.length}
-            </strong>{" "}
-            extrase
-          </p>
+        <div className="flex items-center gap-3 flex-wrap min-w-0">
+          <div className="min-w-0">
+            <h1 className="text-[22px] sm:text-[26px] font-bold tracking-[-0.026em] text-[#1d1d1f] dark:text-[#f5f5f7] leading-tight">
+              Extrase de Cont
+            </h1>
+            <p className="text-[12px] text-[#6e6e73] dark:text-[#98989d] mt-0.5 tabular-nums">
+              <strong className="text-[#1d1d1f] dark:text-[#f5f5f7] font-semibold">
+                {allItems.length}
+              </strong>{" "}
+              extrase
+            </p>
+          </div>
+
+          <div className="apple-segmented shrink-0">
+            <button
+              type="button"
+              data-active={true}
+              className="apple-segmented-item px-3.5 cursor-default"
+            >
+              Extrase
+            </button>
+            <Link href="/evidenta-banca">
+              <span
+                data-active={false}
+                className="apple-segmented-item px-3.5 inline-flex items-center cursor-pointer"
+              >
+                Evidență Bancă
+              </span>
+            </Link>
+          </div>
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
@@ -1129,7 +1151,15 @@ export default function BankStatements() {
                           return (
                             <tr
                               key={stmt.id}
+                              onClick={(e) => {
+                                if (isZip) return;
+                                const target = e.target as HTMLElement;
+                                if (target.closest("button, input, a, label")) return;
+                                setDetailStatementId(stmt.id);
+                              }}
                               className={`transition-colors ${
+                                !isZip ? "cursor-pointer" : ""
+                              } ${
                                 isSelected
                                   ? "bg-[#0071e3]/[0.05] dark:bg-[#0a84ff]/[0.10]"
                                   : "hover:bg-[#f5f5f7]/80 dark:hover:bg-white/[0.035]"
@@ -1207,6 +1237,14 @@ export default function BankStatements() {
                                     <div className="text-[11px] text-[#8e8e93] tabular-nums">
                                       {(stmt.fileType || "pdf").toUpperCase()}
                                       {stmt.fileSize ? ` · ${formatFileSize(stmt.fileSize)}` : ""}
+                                      {typeof stmt.transactionsCount === "number" &&
+                                      stmt.transactionsCount > 0
+                                        ? ` · ${stmt.transactionsCount} ${
+                                            stmt.transactionsCount === 1
+                                              ? "tranzacție"
+                                              : "tranzacții"
+                                          }`
+                                        : ""}
                                       {stmt.notes ? ` · ${stmt.notes}` : ""}
                                     </div>
                                   </div>
@@ -2060,6 +2098,21 @@ export default function BankStatements() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      {/* Statement Transactions Detail Modal */}
+      <BankStatementDetailModal
+        statementId={detailStatementId}
+        onClose={() => setDetailStatementId(null)}
+        onOpenPdf={(doc) =>
+          setPreviewDoc({
+            isOpen: true,
+            title: doc.title,
+            pdfUrl: doc.pdfUrl,
+            filename: doc.filename,
+          })
+        }
+        onDownloadFile={(stmt) => downloadStatementFile(stmt)}
+      />
 
       {/* PDF Modal Preview */}
       <DocumentModalPreview

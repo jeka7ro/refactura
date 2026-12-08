@@ -1,5 +1,19 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-08 12:34 — Click pe extras pentru detalii complete din extras + sub-pagină dedicată Evidență Bancă (`/evidenta-banca`)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  1. **Parser profund de tranzacții bancare cu reconciliere matematică (`server/bankStatementTransactions.ts`, `server/uploadRoute.ts`):**
+     - Extrage toate tranzacțiile scrise în extrasele bancare (`PDF` cu decompresie `/ObjStm`, `ToUnicode` CMap per font și coordonate `(x, y)` pentru coloanele `Data` / `Descriere` / `Debit` / `Credit`, plus `MT940`, `CAMT.053 XML`, `CSV` și `XLSX`), inclusiv partener, CUI, IBAN, bancă, referință plată, tip operațiune (`Încasare`, `Plată`, `Card POS`, `Comision`, `Schimb valutar`), sold după fiecare tranzacție și descrierea 100% exactă din extras (`rawDescription`). Reconciliat matematic `18/18` extrase reale (`26` tranzacții, diferență `0,00`).
+     - Tabelă `bankStatementTransactions` indexată pe `tenantId`, sincronizată automat la încărcare, dezarhivare ZIP, editare și ștergere, plus endpoint-urile `bankStatements.getDetails` și `bankStatements.listTransactions` (`server/bankStatementsRouter.ts`).
+  2. **Click pe orice rând din `Extrase de Cont` (`client/src/components/BankStatementDetailModal.tsx`, `client/src/pages/BankStatements.tsx`):**
+     - Click pe un extras deschide fereastra cu toate informațiile scrise în acel extras (sold inițial, încasări, plăți, sold final, titular/IBAN și tabelul complet al tranzacțiilor cu descrierea exactă din extras + buton rapid spre PDF-ul original).
+  3. **Sub-pagină dedicată `Evidență Bancă` (`client/src/pages/BankLedger.tsx`, `client/src/App.tsx`, `client/src/components/DashboardLayout.tsx`):**
+     - Sub-pagină nouă în meniul `Facturi` (sub `Extrase de Cont`) și comutator direct `Extrase` ↔ `Evidență Bancă` în antetul ambelor pagini, cu grupare pe luni și sortare pe valute (`RON` → `EUR` → `USD`), filtre după valută / tip mișcare / lună / căutare liberă și `Export Excel (.xlsx)`.
+- **Fișiere:** `server/{bankStatementTransactions.ts,bankStatementsRouter.ts,uploadRoute.ts,externalAndStatements.test.ts}`, `client/src/components/{BankStatementDetailModal.tsx,DashboardLayout.tsx}`, `client/src/pages/{BankStatements.tsx,BankLedger.tsx}`, `client/src/App.tsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npx vitest run` (`17/17` passed), `npm run build` (`0` erori) și verificare Playwright pe `/extrase-cont` și `/evidenta-banca` (Desktop + Mobile `320–430px`, Light + Dark Mode), fără `git push`.
+
 ### 2026-12-08 12:18 — Select All (pe lună și global), Bulk Edit, Bulk Delete și Bulk ZIP în Extrase de Cont
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

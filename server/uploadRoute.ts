@@ -7,6 +7,7 @@ import AdmZip from "adm-zip";
 import { sql } from "drizzle-orm";
 import { resolveRequestTenant } from "./fileAuth";
 import { saveStoredFile, readStoredFileBuffer } from "./fileStore";
+import { parseBankStatementContent } from "./bankStatementTransactions";
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -1397,6 +1398,37 @@ export function extractBankStatementMetadata(buf: Buffer, originalName: string) 
       /(?:Sume\s+creditate|Rulaj\s+creditor|Total\s+credit)\s*[:\-]?\s*(-?[0-9]{1,3}(?:[.,][0-9]{3})*[.,][0-9]{2}|-?[0-9]+[.,][0-9]{2})/i
     );
     if (credMatch) totalCredit = parseFlexibleAmount(credMatch[1]);
+  }
+
+  if (ext !== ".zip") {
+    try {
+      const deep = parseBankStatementContent(buf, originalName, {
+        currency,
+        statementMonth,
+        openingBalance,
+        closingBalance,
+      });
+      if (!iban && deep.header.iban) iban = deep.header.iban;
+      if (!bankName && deep.header.bankName) bankName = deep.header.bankName;
+      if (deep.header.currency) currency = deep.header.currency;
+      if (!periodStart && deep.header.periodStart) periodStart = deep.header.periodStart;
+      if (!periodEnd && deep.header.periodEnd) periodEnd = deep.header.periodEnd;
+      if (deep.header.openingBalance !== null) {
+        openingBalance = deep.header.openingBalance.toFixed(2);
+      }
+      if (deep.header.closingBalance !== null) {
+        closingBalance = deep.header.closingBalance.toFixed(2);
+      }
+      if (deep.header.totalDebit !== null) {
+        totalDebit = deep.header.totalDebit.toFixed(2);
+      }
+      if (deep.header.totalCredit !== null) {
+        totalCredit = deep.header.totalCredit.toFixed(2);
+      }
+      if (deep.transactions.length > 0) {
+        transactionsCount = deep.transactions.length;
+      }
+    } catch {}
   }
 
   return {
