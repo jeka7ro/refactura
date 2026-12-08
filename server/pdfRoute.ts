@@ -3631,6 +3631,203 @@ export function registerPdfRoute(app: any) {
     }
   });
 
+  // Helper: Renders each tenant's OWN configured brand header (logoBase64, logoBgColor, logoSubtitle, themeColor — identical to Invoice & NIR PDFs)
+  const drawTenantStatementBrandHeader = (opts: {
+    doc: any;
+    fonts: { reg: string; bold: string };
+    tenantId: number;
+    companyName: string;
+    tenantSettings: Record<string, any>;
+    leftX: number;
+    pageW: number;
+    topY: number;
+    docTitle: string;
+    bankLabel: string;
+    sourceSubtitle: string;
+    dateLabelTitle: string;
+    dateLabelValue: string;
+    periodLabelValue: string;
+  }): { nextY: number; accentColor: string } => {
+    const {
+      doc,
+      fonts,
+      tenantId,
+      companyName,
+      tenantSettings,
+      leftX,
+      pageW,
+      topY,
+      docTitle,
+      bankLabel,
+      sourceSubtitle,
+      dateLabelTitle,
+      dateLabelValue,
+      periodLabelValue,
+    } = opts;
+
+    const rawLogo =
+      typeof tenantSettings?.logoBase64 === "string"
+        ? tenantSettings.logoBase64.trim()
+        : "";
+    const hasCustomLogo = Boolean(rawLogo && rawLogo !== "DEFAULT_TEXT_LOGO");
+    const logoHasBackground = Boolean(tenantSettings?.logoHasBackground);
+    const logoBgColor = String(tenantSettings?.logoBgColor || "#0f172a");
+    const logoSubtitle =
+      Number(tenantId) === 1
+        ? String(tenantSettings?.logoSubtitle || "www.getapp.ro").trim()
+        : String(tenantSettings?.logoSubtitle || "").trim();
+    const accentColor = String(
+      tenantSettings?.themeColor ||
+        (tenantSettings?.theme && THEME_MAP[String(tenantSettings.theme)]) ||
+        "#1e3a5f"
+    );
+
+    let leftBottomY = topY + 42;
+    let titleX = leftX;
+
+    if (hasCustomLogo) {
+      const cardW = logoSubtitle ? 128 : 115;
+      const cardH = logoSubtitle ? 38 : 34;
+      const padX = logoHasBackground ? 6 : 0;
+      const padY = logoHasBackground ? 4 : 0;
+
+      if (logoHasBackground) {
+        doc.save();
+        doc.fillColor(logoBgColor);
+        doc.roundedRect(leftX, topY, cardW, cardH, 7).fill();
+        doc.restore();
+      }
+
+      try {
+        const b64 = rawLogo.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, "");
+        const imgBuf = Buffer.from(b64, "base64");
+        doc.image(imgBuf, leftX + padX, topY + padY, {
+          fit: [cardW - padX * 2, cardH - padY * 2],
+          align: "center",
+          valign: "center",
+        });
+      } catch {}
+
+      if (logoSubtitle) {
+        const subHref = /^https?:\/\//i.test(logoSubtitle)
+          ? logoSubtitle
+          : `https://${logoSubtitle}`;
+        doc.save();
+        doc
+          .font(fonts.bold)
+          .fontSize(8.2)
+          .fillColor(logoHasBackground ? logoBgColor : accentColor)
+          .text(logoSubtitle, leftX, topY + cardH + 3, {
+            width: cardW,
+            align: "center",
+            lineBreak: false,
+          });
+        try {
+          doc.link(leftX, topY, cardW, cardH + 14, subHref);
+        } catch {}
+        doc.restore();
+        leftBottomY = topY + cardH + 15;
+      } else {
+        leftBottomY = topY + cardH + 2;
+      }
+
+      titleX = leftX + cardW + 14;
+    } else {
+      // Tenant without an image logo: display their own company brand wordmark on top-left
+      const wordmarkW = 140;
+      doc
+        .font(fonts.bold)
+        .fontSize(11.5)
+        .fillColor(accentColor)
+        .text(companyName, leftX, topY + 4, { width: wordmarkW });
+      const wmEnd = doc.y;
+      if (logoSubtitle) {
+        doc
+          .font(fonts.bold)
+          .fontSize(8)
+          .fillColor("#525255")
+          .text(logoSubtitle, leftX, wmEnd + 2, {
+            width: wordmarkW,
+            lineBreak: false,
+          });
+        leftBottomY = Math.max(leftBottomY, wmEnd + 13);
+      } else {
+        leftBottomY = Math.max(leftBottomY, wmEnd + 4);
+      }
+      titleX = leftX + wordmarkW + 12;
+    }
+
+    const rightColW = 180;
+    const rightColX = leftX + pageW - rightColW;
+    const centerMaxW = Math.max(110, rightColX - titleX - 10);
+
+    let titleFontSize = 15.5;
+    doc.font(fonts.bold);
+    while (
+      titleFontSize > 10.5 &&
+      doc.fontSize(titleFontSize).widthOfString(docTitle) > centerMaxW
+    ) {
+      titleFontSize -= 0.5;
+    }
+
+    doc
+      .font(fonts.bold)
+      .fontSize(titleFontSize)
+      .fillColor("#000000")
+      .text(docTitle, titleX, topY + 2, {
+        width: centerMaxW,
+        lineBreak: false,
+      });
+
+    doc
+      .font(fonts.bold)
+      .fontSize(9)
+      .fillColor("#1d1d1f")
+      .text(bankLabel, titleX, topY + 2 + titleFontSize + 3, {
+        width: centerMaxW,
+        lineBreak: false,
+      });
+
+    doc
+      .font(fonts.reg)
+      .fontSize(7.6)
+      .fillColor("#64748b")
+      .text(sourceSubtitle, titleX, topY + 2 + titleFontSize + 15, {
+        width: centerMaxW,
+      });
+    const centerBottomY = Math.max(doc.y, topY + 44);
+
+    // Top-Right Metadata (Invoice classic style)
+    doc
+      .font(fonts.bold)
+      .fontSize(8)
+      .fillColor("#000000")
+      .text(`${dateLabelTitle}: ${dateLabelValue}`, rightColX, topY + 5, {
+        width: rightColW,
+        align: "right",
+        lineBreak: false,
+      });
+    doc
+      .font(fonts.bold)
+      .fontSize(8)
+      .fillColor("#3a3a3c")
+      .text(`PERIOADA: ${periodLabelValue}`, rightColX, topY + 19, {
+        width: rightColW,
+        align: "right",
+        lineBreak: false,
+      });
+
+    const dividerY = Math.max(leftBottomY, centerBottomY) + 6;
+    doc
+      .moveTo(leftX, dividerY)
+      .lineTo(leftX + pageW, dividerY)
+      .lineWidth(1)
+      .strokeColor(accentColor)
+      .stroke();
+
+    return { nextY: dividerY + 9, accentColor };
+  };
+
   // GET /api/pdf/bank-statements-combined?ids=35,37,40 — Render all selected bank statements together onto one consolidated monochrome A4 document
   router.get("/bank-statements-combined", async (req: Request, res: Response) => {
     try {
@@ -3859,56 +4056,28 @@ export function registerPdfRoute(app: any) {
           : String(sortedStmts[0]?.statementMonth || "—");
       const todayLabel = fmtDate(new Date().toISOString().slice(0, 10));
 
-      // Top Document Header
+      // Top Document Header (Tenant's own brand logo + subtitle + themeColor, identical to Invoices)
       const singleGroup = groups.length === 1 ? groups[0] : null;
-      doc
-        .font(fonts.bold)
-        .fontSize(13)
-        .fillColor("#1d1d1f")
-        .text(
-          singleGroup
-            ? singleGroup.bankName
-            : `EXTRAS DE CONT CUMULAT (${stmts.length} extrase)`,
-          leftX,
-          32,
-          { width: pageW - 205 }
-        );
-      doc
-        .font(fonts.reg)
-        .fontSize(8)
-        .fillColor("#6e6e73")
-        .text(
-          `Extras cumulat · ${stmts.length} extrase selectate pe aceeași fișă`,
-          leftX,
-          49,
-          { width: pageW - 205 }
-        );
+      const { nextY: combinedAfterHeaderY } = drawTenantStatementBrandHeader({
+        doc,
+        fonts,
+        tenantId,
+        companyName,
+        tenantSettings: tenantSettingsObj,
+        leftX,
+        pageW,
+        topY: 26,
+        docTitle: "EXTRAS DE CONT",
+        bankLabel: singleGroup
+          ? singleGroup.bankName
+          : `${groups.length} conturi bancare`,
+        sourceSubtitle: `Extras cumulat · ${stmts.length} extrase selectate`,
+        dateLabelTitle: "DATA GENERĂRII",
+        dateLabelValue: todayLabel,
+        periodLabelValue: globalPeriodLabel,
+      });
 
-      doc
-        .font(fonts.bold)
-        .fontSize(8)
-        .fillColor("#1d1d1f")
-        .text(`DATA GENERĂRII: ${todayLabel}`, leftX + pageW - 200, 34, {
-          width: 200,
-          align: "right",
-        });
-      doc
-        .font(fonts.bold)
-        .fontSize(8)
-        .fillColor("#3a3a3c")
-        .text(`PERIOADA: ${globalPeriodLabel}`, leftX + pageW - 200, 47, {
-          width: 200,
-          align: "right",
-        });
-
-      let curY = 64;
-      doc
-        .moveTo(leftX, curY)
-        .lineTo(leftX + pageW, curY)
-        .lineWidth(0.7)
-        .strokeColor("#d1d1d6")
-        .stroke();
-      curY += 8;
+      let curY = combinedAfterHeaderY;
 
       const drawKeyValLine = (
         x: number,
@@ -3973,16 +4142,7 @@ export function registerPdfRoute(app: any) {
         );
       }
 
-      curY = Math.max(leftMetaY, rightMetaY) + 8;
-
-      if (singleGroup) {
-        doc
-          .font(fonts.bold)
-          .fontSize(12)
-          .fillColor("#1d1d1f")
-          .text("EXTRAS DE CONT CUMULAT", leftX, curY, { width: pageW });
-        curY = doc.y + 4;
-      }
+      curY = Math.max(leftMetaY, rightMetaY) + 6;
 
       const opLabels: Record<string, string> = {
         incasare: "Încasare",
@@ -4564,53 +4724,27 @@ export function registerPdfRoute(app: any) {
         const pageW = doc.page.width - 72; // 523.28 pt
         const leftX = 36;
 
-        // Top Bar: Bank Name + Period / Statement Date
-        doc
-          .font(fonts.bold)
-          .fontSize(13)
-          .fillColor("#1d1d1f")
-          .text(String(stmt.bankName || "Bancă"), leftX, 34, {
-            width: pageW - 200,
-          });
-        doc
-          .font(fonts.reg)
-          .fontSize(8)
-          .fillColor("#6e6e73")
-          .text(
-            isPsd2Stmt
-              ? "Extras electronic sincronizat prin Open Banking PSD2"
-              : `Extras electronic generat din fișierul încărcat (${fileTypeLower.toUpperCase()})`,
-            leftX,
-            51,
-            { width: pageW - 200 }
-          );
+        // Top Brand Header (Tenant's own configured logo + subtitle + themeColor, identical to Invoices)
+        const { nextY: afterBrandHeaderY } = drawTenantStatementBrandHeader({
+          doc,
+          fonts,
+          tenantId: Number(stmt.tenantId || 0),
+          companyName,
+          tenantSettings: tenantSettingsObj,
+          leftX,
+          pageW,
+          topY: 28,
+          docTitle: "EXTRAS DE CONT",
+          bankLabel: String(stmt.bankName || "Bancă"),
+          sourceSubtitle: isPsd2Stmt
+            ? "Sincronizare automată Open Banking PSD2"
+            : `Extras generat din fișierul încărcat (${fileTypeLower.toUpperCase()})`,
+          dateLabelTitle: "DATA EXTRAS CONT",
+          dateLabelValue: statementDateLabel,
+          periodLabelValue: periodRangeLabel,
+        });
 
-        doc
-          .font(fonts.bold)
-          .fontSize(8)
-          .fillColor("#1d1d1f")
-          .text(`DATA EXTRAS CONT: ${statementDateLabel}`, leftX + pageW - 195, 36, {
-            width: 195,
-            align: "right",
-          });
-        doc
-          .font(fonts.bold)
-          .fontSize(8)
-          .fillColor("#3a3a3c")
-          .text(`PERIOADA: ${periodRangeLabel}`, leftX + pageW - 195, 49, {
-            width: 195,
-            align: "right",
-          });
-
-        let curY = 68;
-        doc
-          .moveTo(leftX, curY)
-          .lineTo(leftX + pageW, curY)
-          .lineWidth(0.7)
-          .strokeColor("#d1d1d6")
-          .stroke();
-
-        curY += 10;
+        let curY = afterBrandHeaderY;
 
         // 2-Column Company & Account Metadata Block
         const leftColW = 305;
@@ -4659,15 +4793,7 @@ export function registerPdfRoute(app: any) {
         );
         rightMetaY = drawKeyValLine(rightColX, rightMetaY, rightColW, "MONEDA", cur);
 
-        curY = Math.max(leftMetaY, rightMetaY) + 10;
-
-        // Title: EXTRAS DE CONT
-        doc
-          .font(fonts.bold)
-          .fontSize(13)
-          .fillColor("#1d1d1f")
-          .text("EXTRAS DE CONT", leftX, curY, { width: pageW });
-        curY = doc.y + 6;
+        curY = Math.max(leftMetaY, rightMetaY) + 8;
 
         // SUMAR CONT section (matching exact accounting order: Sold inițial | Sume debitate | Sume creditate | Sold final)
         doc

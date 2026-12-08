@@ -1,5 +1,13 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-08 21:38 — Identitate vizuală per tenant (logo firmă, subtitlu ex. `www.getapp.ro` și `themeColor` ca la facturi) pe PDF-urile extraselor PSD2 individuale și cumulate
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - Adăugat `drawTenantStatementBrandHeader` în `server/pdfRoute.ts` și aplicat atât pe PDF-ul extrasului individual (`GET /api/pdf/bank-statement/:id`), cât și pe PDF-ul cumulat pe o pagină (`GET /api/pdf/bank-statements-combined`), astfel încât fiecare tenant își afișează **propriul logo și propria identitate vizuală configurată în `tenants.settings`** (`logoBase64`, cardul `logoBgColor` / `logoHasBackground`, `logoSubtitle` — ex. `GetApp` + `www.getapp.ro` la Tenant 1, logo-ul propriu sau denumirea firmei la ceilalți tenanți — și linia de separație în `themeColor`), exact ca pe facturi și NIR-uri.
+- **Fișiere:** `server/pdfRoute.ts`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npm run build` (`0` erori) și inspecție vizuală reală a PDF-urilor randate (`1` pagină A4, logo lizibil și aliniat), fără `git push`.
+
 ### 2026-12-08 21:30 — Înlocuire automată fără dubluri a fișelor zilnice PSD2 când utilizatorul încarcă ulterior PDF-ul original semnat din bancă
 - **Autor:** Antigravity
 - **Ce s-a făcut:**
