@@ -33,6 +33,20 @@ async function assertOpenBankingWriteAccess(ctx: any, tenantId: number) {
   }
 }
 
+function extractClientPublicIp(req: any): string | null {
+  const candidates = [
+    req?.headers?.["cf-connecting-ip"],
+    req?.headers?.["true-client-ip"],
+    req?.headers?.["x-real-ip"],
+    req?.headers?.["x-forwarded-for"],
+    req?.ip,
+  ];
+  const joined = candidates
+    .filter((v) => typeof v === "string" && v.trim().length > 0)
+    .join(",");
+  return joined || null;
+}
+
 function extractRequestOrigin(req: any, explicitOrigin?: string | null): string {
   const envCb = String(process.env.OPEN_BANKING_CALLBACK_URL || "").trim();
   if (envCb && /^https:\/\/[A-Za-z0-9._:-]+/i.test(envCb)) {
@@ -342,9 +356,7 @@ export const openBankingRouter = router({
       await assertOpenBankingWriteAccess(ctx, tenantId);
 
       const redirectOrigin = extractRequestOrigin(ctx.req, input.origin);
-      const psuIp =
-        String(ctx.req?.headers?.["x-forwarded-for"] || ctx.req?.ip || "").trim() ||
-        null;
+      const psuIp = extractClientPublicIp(ctx.req);
       const psuUserAgent =
         String(ctx.req?.headers?.["user-agent"] || "").trim() || null;
 
@@ -390,9 +402,7 @@ export const openBankingRouter = router({
       const tenantId = tenantOf(ctx);
       await assertOpenBankingWriteAccess(ctx, tenantId);
 
-      const psuIp =
-        String(ctx.req?.headers?.["x-forwarded-for"] || ctx.req?.ip || "").trim() ||
-        null;
+      const psuIp = extractClientPublicIp(ctx.req);
       const psuUserAgent =
         String(ctx.req?.headers?.["user-agent"] || "").trim() || null;
 
@@ -448,8 +458,7 @@ export function registerOpenBankingRoutes(app: Express): void {
       ? String(req.query.error_description)
       : null;
 
-    const psuIp =
-      String(req.headers["x-forwarded-for"] || req.ip || "").trim() || null;
+    const psuIp = extractClientPublicIp(req);
     const psuUserAgent = String(req.headers["user-agent"] || "").trim() || null;
 
     const outcome = await completeEnableBankingCallback({

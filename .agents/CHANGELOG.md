@@ -1,5 +1,15 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-08 17:52 — Filtrare IP public `Psu-Ip-Address` (Cloudflare/Railway vs `localhost ::1`) + deploy pe `https://facturaspv.ro`
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - Rezolvat cauza `TECHNICAL ERROR` în UniCredit PSD2 la inițierea din `localhost:3000`: filtrat adresele loopback/private (`::1`, `127.0.0.1`, `10.*`) din headerul obligatoriu `Psu-Ip-Address` (`sanitizePublicPsuIp` în `server/openBankingService.ts`) și prioritizat `cf-connecting-ip` / `true-client-ip` / `x-real-ip` / `x-forwarded-for` în `server/openBankingRouter.ts`.
+  - Înlocuit separatorul `:` cu `-` în `state` OAuth (`createOpenBankingOAuthState`, păstrând compatibilitatea retroactivă în `verifyOpenBankingOAuthState`).
+  - Push pe `origin/main` la cererea explicită a utilizatorului pentru activarea rutei `https://facturaspv.ro/api/open-banking/callback` în producție.
+- **Fișiere:** `server/openBankingService.ts`, `server/openBankingRouter.ts`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (pushed to `origin/main` la cererea explicită a utilizatorului)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npx vitest run server/externalAndStatements.test.ts` (`21/21` passed), `npm run build` (`0` erori).
+
 ### 2026-12-08 17:47 — Verificare live Enable Banking Production (`Active`) cu UniCredit Bank RO și formatare clară erori FastAPI 422
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

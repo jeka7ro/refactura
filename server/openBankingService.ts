@@ -207,8 +207,9 @@ async function enableBankingRequest<T = any>(
   if (options?.body !== undefined) {
     headers["Content-Type"] = "application/json";
   }
-  if (options?.psuIp) {
-    headers["Psu-Ip-Address"] = String(options.psuIp).split(",")[0].trim();
+  const cleanPsuIp = sanitizePublicPsuIp(options?.psuIp);
+  if (cleanPsuIp) {
+    headers["Psu-Ip-Address"] = cleanPsuIp;
   }
   if (options?.psuUserAgent) {
     headers["Psu-User-Agent"] = String(options.psuUserAgent).slice(0, 250);
@@ -256,12 +257,40 @@ async function enableBankingRequest<T = any>(
   return parsed as T;
 }
 
+function sanitizePublicPsuIp(rawIp?: string | null): string | null {
+  if (!rawIp) return null;
+  const parts = String(rawIp)
+    .split(",")
+    .map((s) => s.trim().replace(/^::ffff:/i, ""))
+    .filter(Boolean);
+  for (const ip of parts) {
+    const lower = ip.toLowerCase();
+    if (
+      lower === "::1" ||
+      lower === "localhost" ||
+      lower.startsWith("127.") ||
+      lower.startsWith("10.") ||
+      lower.startsWith("192.168.") ||
+      /^172\.(1[6-9]|2\d|3[01])\./.test(lower) ||
+      lower.startsWith("fe80:") ||
+      lower.startsWith("fc") ||
+      lower.startsWith("fd")
+    ) {
+      continue;
+    }
+    if (/^[0-9a-fA-F:.]{3,45}$/.test(ip)) {
+      return ip;
+    }
+  }
+  return null;
+}
+
 // ─── Signed OAuth State (HMAC-SHA256 CSRF Protection) ─────────────────────────
 
 export function createOpenBankingOAuthState(tenantId: number): string {
   const nonce = crypto.randomBytes(12).toString("hex");
   const expiresAt = Date.now() + 30 * 60 * 1000; // 30 minutes for bank SCA approval
-  const payload = `${tenantId}:${nonce}:${expiresAt}`;
+  const payload = `${tenantId}-${nonce}-${expiresAt}`;
   const sig = crypto
     .createHmac("sha256", getEffectiveJwtSecret())
     .update(payload)
@@ -279,7 +308,8 @@ export function verifyOpenBankingOAuthState(stateStr: string): {
     if (dotIdx <= 0) return null;
     const payload = stateStr.slice(0, dotIdx);
     const sig = stateStr.slice(dotIdx + 1);
-    const [tStr, nonce, expStr] = payload.split(":");
+    const sep = payload.includes("-") ? "-" : ":";
+    const [tStr, nonce, expStr] = payload.split(sep);
     const tenantId = parseInt(tStr, 10);
     const expiresAt = parseInt(expStr, 10);
     if (!Number.isFinite(tenantId) || tenantId <= 0 || !nonce || !Number.isFinite(expiresAt)) {
