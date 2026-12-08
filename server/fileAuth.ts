@@ -300,6 +300,80 @@ export async function requirePdfAccess(
       return;
     }
 
+    // Printare / export cumulat extrase de cont pe o singură fișă A4: verifică autentificarea și proprietatea fiecărui ID solicitat
+    if (req.method === "GET" && req.path === "/bank-statements-combined") {
+      const rawIds = String(req.query?.ids || "")
+        .split(",")
+        .map((s) => parseInt(s.trim(), 10))
+        .filter((n) => Number.isFinite(n) && n > 0);
+      const uniqueIds = Array.from(new Set(rawIds)).slice(0, 250);
+      if (uniqueIds.length === 0) {
+        res.status(400).json({ error: "Selectează cel puțin un extras de cont." });
+        return;
+      }
+
+      const auth = await authenticateFileRequest(req);
+      if (!auth) {
+        res.status(401).json({ error: "Neautentificat. Autentifică-te din nou." });
+        return;
+      }
+
+      const db = await getDb();
+      if (!db) {
+        res.status(500).json({ error: "DB unavailable" });
+        return;
+      }
+      const { ensureBankStatementsTable } = await import("./bankStatementsRouter");
+      await ensureBankStatementsTable(db);
+      const schema = await import("../drizzle/schema");
+      const { inArray } = await import("drizzle-orm");
+
+      const foundRows = await db
+        .select({ id: schema.bankStatements.id, tenantId: schema.bankStatements.tenantId })
+        .from(schema.bankStatements)
+        .where(inArray(schema.bankStatements.id, uniqueIds));
+
+      if (foundRows.length !== uniqueIds.length) {
+        res.status(404).json({ error: "Documentul nu a fost găsit" });
+        return;
+      }
+
+      const distinctTenants = Array.from(
+        new Set(foundRows.map((r) => Number(r.tenantId)))
+      );
+      if (distinctTenants.length !== 1) {
+        res.status(403).json({ error: "Acces interzis." });
+        return;
+      }
+      const docTenantId = distinctTenants[0];
+      if (hasExplicitTenantQuery && requestedTenantId !== docTenantId) {
+        res.status(403).json({ error: "Acces interzis la firma solicitată." });
+        return;
+      }
+
+      if (auth.role === "superadmin") {
+        (req as any).fileAuth = { ...auth, tenantId: docTenantId };
+        next();
+        return;
+      }
+      if (auth.role === "accountant") {
+        if (auth.tenantId !== docTenantId) {
+          res.status(404).json({ error: "Documentul nu a fost găsit" });
+          return;
+        }
+        (req as any).fileAuth = { ...auth, tenantId: docTenantId };
+        next();
+        return;
+      }
+      if (!(await canAccessTenantOwner(db, auth, docTenantId))) {
+        res.status(404).json({ error: "Documentul nu a fost găsit" });
+        return;
+      }
+      (req as any).fileAuth = { ...auth, tenantId: docTenantId };
+      next();
+      return;
+    }
+
     const m = req.path.match(/^\/([a-z-]+)\/(\d+)/i);
     if (!m) {
       res.status(404).json({ error: "Resursă inexistentă" });

@@ -3631,6 +3631,684 @@ export function registerPdfRoute(app: any) {
     }
   });
 
+  // GET /api/pdf/bank-statements-combined?ids=35,37,40 — Render all selected bank statements together onto one consolidated monochrome A4 document
+  router.get("/bank-statements-combined", async (req: Request, res: Response) => {
+    try {
+      const rawIds = String(req.query.ids || "")
+        .split(",")
+        .map((s) => parseInt(s.trim(), 10))
+        .filter((n) => Number.isFinite(n) && n > 0);
+      const uniqueIds = Array.from(new Set(rawIds)).slice(0, 250);
+      if (uniqueIds.length === 0) {
+        res.status(400).json({ error: "Niciun extras selectat." });
+        return;
+      }
+
+      const fileAuth = (req as any).fileAuth;
+      const tenantId = Number(fileAuth?.tenantId || 0);
+      if (!tenantId) {
+        res.status(401).json({ error: "Neautentificat" });
+        return;
+      }
+
+      const { getDb } = await import("./db");
+      const db = await getDb();
+      if (!db) {
+        res.status(500).json({ error: "Baza de date indisponibilă" });
+        return;
+      }
+
+      const { ensureBankStatementsTable } = await import("./bankStatementsRouter");
+      await ensureBankStatementsTable(db);
+      const {
+        ensureBankStatementTransactionsTable,
+        ensureTenantStatementsIndexed,
+      } = await import("./bankStatementTransactions");
+      const { getTenantBankReconciliationMaps } = await import(
+        "./bankInvoiceReconciliation"
+      );
+      const { bankStatements, tenants } = await import("../drizzle/schema");
+      const { and, eq, inArray, sql } = await import("drizzle-orm");
+
+      await ensureBankStatementTransactionsTable(db);
+
+      const stmts = await db
+        .select()
+        .from(bankStatements)
+        .where(
+          and(
+            eq(bankStatements.tenantId, tenantId),
+            inArray(bankStatements.id, uniqueIds)
+          )
+        );
+
+      if (stmts.length === 0) {
+        res.status(404).json({ error: "Extrasele nu au fost găsite." });
+        return;
+      }
+
+      const hasNonPsd2 = stmts.some(
+        (s) => String(s.fileType || "").toLowerCase() !== "psd2"
+      );
+      if (hasNonPsd2) {
+        await ensureTenantStatementsIndexed(db, tenantId).catch(() => {});
+      }
+
+      const [tenantRow] = await db
+        .select({
+          name: tenants.name,
+          cui: tenants.cui,
+          address: tenants.address,
+          settings: tenants.settings,
+        })
+        .from(tenants)
+        .where(eq(tenants.id, tenantId))
+        .limit(1);
+
+      let tenantSettingsObj: Record<string, any> = {};
+      if (tenantRow?.settings) {
+        try {
+          tenantSettingsObj = JSON.parse(String(tenantRow.settings)) || {};
+        } catch {}
+      }
+      const normRoDiacritics = (s: string) =>
+        s
+          .replace(/\u015E/g, "Ș")
+          .replace(/\u015F/g, "ș")
+          .replace(/\u0162/g, "Ț")
+          .replace(/\u0163/g, "ț");
+
+      const companyName = normRoDiacritics(
+        String(tenantRow?.name || tenantSettingsObj.companyName || "—").trim()
+      );
+      const rawCui = String(
+        tenantRow?.cui || tenantSettingsObj.cui || ""
+      ).trim();
+      const companyCui = rawCui
+        ? rawCui.toUpperCase().startsWith("RO")
+          ? rawCui.toUpperCase()
+          : rawCui
+        : "";
+      const companyAddress = normRoDiacritics(
+        String(tenantRow?.address || tenantSettingsObj.address || "").trim()
+      );
+
+      // Fetch all transactions for the selected statements
+      const idListSql = sql.join(
+        stmts.map((s) => sql`${s.id}`),
+        sql`, `
+      );
+      const [allTxRows]: any = await db.execute(sql`
+        SELECT *
+        FROM bankStatementTransactions
+        WHERE tenantId = ${tenantId}
+          AND statementId IN (${idListSql})
+        ORDER BY COALESCE(txDate, '') ASC, statementId ASC, txIndex ASC, id ASC
+      `);
+      const txsByStmt = new Map<number, any[]>();
+      for (const tx of allTxRows || []) {
+        const sid = Number(tx.statementId);
+        const list = txsByStmt.get(sid) || [];
+        list.push(tx);
+        txsByStmt.set(sid, list);
+      }
+
+      const recMaps = await getTenantBankReconciliationMaps(db, tenantId).catch(
+        () => null
+      );
+
+      // Group selected statements by (currency, cleanIban || bankName) and sort chronologically inside each group
+      const curRank = (c: string) =>
+        c === "RON" ? 0 : c === "EUR" ? 1 : c === "USD" ? 2 : 3;
+      const groupsMap = new Map<
+        string,
+        {
+          currency: string;
+          iban: string;
+          bankName: string;
+          statements: typeof stmts;
+        }
+      >();
+
+      const sortedStmts = [...stmts].sort((a, b) => {
+        const ca = String(a.currency || "RON").toUpperCase();
+        const cb = String(b.currency || "RON").toUpperCase();
+        if (curRank(ca) !== curRank(cb)) return curRank(ca) - curRank(cb);
+        if (ca !== cb) return ca.localeCompare(cb);
+        const ia = String(a.iban || a.bankName || "").replace(/\s+/g, "").toUpperCase();
+        const ib = String(b.iban || b.bankName || "").replace(/\s+/g, "").toUpperCase();
+        if (ia !== ib) return ia.localeCompare(ib);
+        const da = String(a.periodStart || `${a.statementMonth}-01`);
+        const dbStr = String(b.periodStart || `${b.statementMonth}-01`);
+        if (da !== dbStr) return da.localeCompare(dbStr);
+        return Number(a.id) - Number(b.id);
+      });
+
+      for (const st of sortedStmts) {
+        const cur = String(st.currency || "RON").toUpperCase();
+        const cleanIban = String(st.iban || "").replace(/\s+/g, "").toUpperCase();
+        const bName = String(st.bankName || "Bancă").trim();
+        const gKey = `${cur}|${cleanIban || bName}`;
+        const existing = groupsMap.get(gKey);
+        if (existing) {
+          existing.statements.push(st);
+        } else {
+          groupsMap.set(gKey, {
+            currency: cur,
+            iban: cleanIban,
+            bankName: bName,
+            statements: [st],
+          });
+        }
+      }
+
+      const groups = Array.from(groupsMap.values());
+
+      const PDFDocument = (await import("pdfkit")).default;
+      const doc = new PDFDocument({
+        size: "A4",
+        margin: 34,
+        bufferPages: true,
+        info: {
+          Title: `Extras de cont cumulat (${stmts.length} extrase)`,
+          Author: "FacturaSPV",
+        },
+      });
+      const fonts = attachSafeRobotoFonts(doc);
+
+      const chunks: Buffer[] = [];
+      doc.on("data", (c: Buffer) => chunks.push(c));
+      const donePromise = new Promise<Buffer>((resolve, reject) => {
+        doc.on("end", () => resolve(Buffer.concat(chunks)));
+        doc.on("error", reject);
+      });
+
+      const fmtNum = (n: any): string => {
+        if (n === null || n === undefined || n === "" || Number.isNaN(Number(n))) {
+          return "—";
+        }
+        return Number(n).toLocaleString("ro-RO", {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2,
+        });
+      };
+      const fmtAmt = (n: any, cur: string): string => {
+        const formatted = fmtNum(n);
+        return formatted === "—" ? "—" : `${formatted} ${cur}`;
+      };
+      const fmtDate = (iso: any): string => {
+        if (!iso) return "—";
+        const m = String(iso).match(/^(\d{4})-(\d{2})-(\d{2})/);
+        return m ? `${m[3]}.${m[2]}.${m[1]}` : String(iso);
+      };
+
+      const leftX = 34;
+      const pageW = doc.page.width - 68;
+
+      const allStarts = sortedStmts
+        .map((s) => String(s.periodStart || ""))
+        .filter(Boolean)
+        .sort();
+      const allEnds = sortedStmts
+        .map((s) => String(s.periodEnd || s.periodStart || ""))
+        .filter(Boolean)
+        .sort();
+      const globalPeriodLabel =
+        allStarts.length > 0 && allEnds.length > 0
+          ? `${fmtDate(allStarts[0])} - ${fmtDate(allEnds[allEnds.length - 1])}`
+          : String(sortedStmts[0]?.statementMonth || "—");
+      const todayLabel = fmtDate(new Date().toISOString().slice(0, 10));
+
+      // Top Document Header
+      const singleGroup = groups.length === 1 ? groups[0] : null;
+      doc
+        .font(fonts.bold)
+        .fontSize(13)
+        .fillColor("#1d1d1f")
+        .text(
+          singleGroup
+            ? singleGroup.bankName
+            : `EXTRAS DE CONT CUMULAT (${stmts.length} extrase)`,
+          leftX,
+          32,
+          { width: pageW - 205 }
+        );
+      doc
+        .font(fonts.reg)
+        .fontSize(8)
+        .fillColor("#6e6e73")
+        .text(
+          `Extras cumulat · ${stmts.length} extrase selectate pe aceeași fișă`,
+          leftX,
+          49,
+          { width: pageW - 205 }
+        );
+
+      doc
+        .font(fonts.bold)
+        .fontSize(8)
+        .fillColor("#1d1d1f")
+        .text(`DATA GENERĂRII: ${todayLabel}`, leftX + pageW - 200, 34, {
+          width: 200,
+          align: "right",
+        });
+      doc
+        .font(fonts.bold)
+        .fontSize(8)
+        .fillColor("#3a3a3c")
+        .text(`PERIOADA: ${globalPeriodLabel}`, leftX + pageW - 200, 47, {
+          width: 200,
+          align: "right",
+        });
+
+      let curY = 64;
+      doc
+        .moveTo(leftX, curY)
+        .lineTo(leftX + pageW, curY)
+        .lineWidth(0.7)
+        .strokeColor("#d1d1d6")
+        .stroke();
+      curY += 8;
+
+      const drawKeyValLine = (
+        x: number,
+        y: number,
+        w: number,
+        label: string,
+        value: string
+      ): number => {
+        const lineText = `${label}: ${value}`;
+        doc.font(fonts.reg).fontSize(7.8);
+        const h = doc.heightOfString(lineText, { width: w });
+        doc
+          .font(fonts.bold)
+          .fontSize(7.6)
+          .fillColor("#525255")
+          .text(`${label}: `, x, y, { width: w, continued: true })
+          .font(fonts.reg)
+          .fontSize(7.8)
+          .fillColor("#1d1d1f")
+          .text(value);
+        return y + Math.max(11, Math.ceil(h) + 2);
+      };
+
+      const leftColW = 305;
+      const rightColX = leftX + leftColW + 14;
+      const rightColW = pageW - leftColW - 14;
+
+      let leftMetaY = curY;
+      leftMetaY = drawKeyValLine(leftX, leftMetaY, leftColW, "DENUMIRE COMPANIE", companyName);
+      if (companyCui) {
+        leftMetaY = drawKeyValLine(leftX, leftMetaY, leftColW, "CUI", companyCui);
+      }
+      if (companyAddress) {
+        leftMetaY = drawKeyValLine(leftX, leftMetaY, leftColW, "ADRESA", companyAddress);
+      }
+
+      let rightMetaY = curY;
+      if (singleGroup) {
+        rightMetaY = drawKeyValLine(rightColX, rightMetaY, rightColW, "TIP CONT", "Cont Curent");
+        rightMetaY = drawKeyValLine(
+          rightColX,
+          rightMetaY,
+          rightColW,
+          "IBAN",
+          singleGroup.iban || "—"
+        );
+        rightMetaY = drawKeyValLine(rightColX, rightMetaY, rightColW, "MONEDA", singleGroup.currency);
+      } else {
+        rightMetaY = drawKeyValLine(
+          rightColX,
+          rightMetaY,
+          rightColW,
+          "CONTURI INCLUSE",
+          `${groups.length} (${groups.map((g) => g.currency).join(", ")})`
+        );
+        rightMetaY = drawKeyValLine(
+          rightColX,
+          rightMetaY,
+          rightColW,
+          "EXTRASE CUMULATE",
+          String(stmts.length)
+        );
+      }
+
+      curY = Math.max(leftMetaY, rightMetaY) + 8;
+
+      if (singleGroup) {
+        doc
+          .font(fonts.bold)
+          .fontSize(12)
+          .fillColor("#1d1d1f")
+          .text("EXTRAS DE CONT CUMULAT", leftX, curY, { width: pageW });
+        curY = doc.y + 4;
+      }
+
+      const opLabels: Record<string, string> = {
+        incasare: "Încasare",
+        plata: "Plată",
+        card: "Card POS",
+        comision: "Comision",
+        schimb_valutar: "Schimb valutar",
+      };
+
+      const cols = {
+        date: { x: leftX, w: 60 },
+        descr: { x: leftX + 60, w: 255 },
+        debit: { x: leftX + 315, w: 70 },
+        credit: { x: leftX + 385, w: 70 },
+        balance: { x: leftX + 455, w: 72 },
+      };
+
+      for (let gIdx = 0; gIdx < groups.length; gIdx++) {
+        const grp = groups[gIdx];
+        const cur = grp.currency;
+        const grpTxs: any[] = [];
+        for (const st of grp.statements) {
+          const sTxs = txsByStmt.get(Number(st.id)) || [];
+          grpTxs.push(...sTxs);
+        }
+
+        if (gIdx > 0) {
+          curY += 10;
+          if (curY + 110 > doc.page.height - 48) {
+            doc.addPage();
+            curY = 34;
+          }
+        }
+
+        if (!singleGroup) {
+          const grpStarts = grp.statements
+            .map((s) => String(s.periodStart || ""))
+            .filter(Boolean)
+            .sort();
+          const grpEnds = grp.statements
+            .map((s) => String(s.periodEnd || s.periodStart || ""))
+            .filter(Boolean)
+            .sort();
+          const grpPeriod =
+            grpStarts.length > 0 && grpEnds.length > 0
+              ? `${fmtDate(grpStarts[0])} - ${fmtDate(grpEnds[grpEnds.length - 1])}`
+              : "";
+          doc
+            .font(fonts.bold)
+            .fontSize(9.5)
+            .fillColor("#1d1d1f")
+            .text(
+              `${grp.bankName} · ${cur}${grp.iban ? ` · IBAN: ${grp.iban}` : ""}${
+                grpPeriod ? ` (${grpPeriod})` : ""
+              }`,
+              leftX,
+              curY,
+              { width: pageW }
+            );
+          curY = doc.y + 4;
+        } else {
+          doc
+            .font(fonts.bold)
+            .fontSize(8)
+            .fillColor("#3a3a3c")
+            .text("SUMAR CONT", leftX, curY, { width: pageW });
+          curY = doc.y + 3;
+        }
+
+        const firstWithOpening = grp.statements.find(
+          (s) => s.openingBalance !== null && s.openingBalance !== undefined
+        );
+        const lastWithClosing = [...grp.statements]
+          .reverse()
+          .find((s) => s.closingBalance !== null && s.closingBalance !== undefined);
+
+        const sumDebit = grp.statements.reduce((acc, s) => {
+          if (s.totalDebit !== null && s.totalDebit !== undefined) {
+            return acc + Number(s.totalDebit);
+          }
+          const stTxs = txsByStmt.get(Number(s.id)) || [];
+          return acc + stTxs.reduce((a, t) => a + Number(t.debit || 0), 0);
+        }, 0);
+
+        const sumCredit = grp.statements.reduce((acc, s) => {
+          if (s.totalCredit !== null && s.totalCredit !== undefined) {
+            return acc + Number(s.totalCredit);
+          }
+          const stTxs = txsByStmt.get(Number(s.id)) || [];
+          return acc + stTxs.reduce((a, t) => a + Number(t.credit || 0), 0);
+        }, 0);
+
+        const summaryCards = [
+          {
+            label: "Sold inițial",
+            value: fmtAmt(firstWithOpening?.openingBalance ?? null, cur),
+          },
+          { label: "Sume debitate", value: fmtAmt(sumDebit, cur) },
+          { label: "Sume creditate", value: fmtAmt(sumCredit, cur) },
+          {
+            label: "Sold final",
+            value: fmtAmt(lastWithClosing?.closingBalance ?? null, cur),
+          },
+        ];
+
+        const cardGap = 8;
+        const cardW = (pageW - cardGap * 3) / 4;
+        const cardH = 34;
+        summaryCards.forEach((c, idx) => {
+          const cx = leftX + idx * (cardW + cardGap);
+          doc
+            .roundedRect(cx, curY, cardW, cardH, 5)
+            .fillAndStroke("#f7f7f8", "#e5e5ea");
+          doc
+            .font(fonts.reg)
+            .fontSize(7.2)
+            .fillColor("#6e6e73")
+            .text(c.label, cx + 8, curY + 5, { width: cardW - 16, lineBreak: false });
+          doc
+            .font(fonts.bold)
+            .fontSize(9.5)
+            .fillColor("#1d1d1f")
+            .text(c.value, cx + 8, curY + 17, { width: cardW - 16, lineBreak: false });
+        });
+
+        curY += cardH + 8;
+
+        const drawTableHeader = (yPos: number): number => {
+          doc.rect(leftX, yPos, pageW, 17).fill("#f2f2f7");
+          doc.font(fonts.bold).fontSize(7.3).fillColor("#3a3a3c");
+          doc.text("Data", cols.date.x + 4, yPos + 4.5, { width: cols.date.w - 6 });
+          doc.text("Descriere", cols.descr.x + 4, yPos + 4.5, {
+            width: cols.descr.w - 8,
+          });
+          doc.text(`Debit (${cur})`, cols.debit.x, yPos + 4.5, {
+            width: cols.debit.w - 4,
+            align: "right",
+          });
+          doc.text(`Credit (${cur})`, cols.credit.x, yPos + 4.5, {
+            width: cols.credit.w - 4,
+            align: "right",
+          });
+          doc.text(`Sold (${cur})`, cols.balance.x, yPos + 4.5, {
+            width: cols.balance.w - 4,
+            align: "right",
+          });
+          doc
+            .moveTo(leftX, yPos + 17)
+            .lineTo(leftX + pageW, yPos + 17)
+            .lineWidth(0.6)
+            .strokeColor("#d1d1d6")
+            .stroke();
+          return yPos + 20;
+        };
+
+        curY = drawTableHeader(curY);
+
+        if (grpTxs.length === 0) {
+          doc
+            .font(fonts.reg)
+            .fontSize(8.5)
+            .fillColor("#6e6e73")
+            .text("Nicio tranzacție indexată pe extrasele selectate.", leftX, curY + 4, {
+              width: pageW,
+              align: "center",
+            });
+          curY += 20;
+        } else {
+          for (let i = 0; i < grpTxs.length; i++) {
+            const tx = grpTxs[i];
+            const matchedInv = recMaps?.byTransactionId?.get(Number(tx.id));
+            const partnerTitle =
+              tx.counterparty ||
+              opLabels[String(tx.operationType || "")] ||
+              (tx.direction === "credit" ? "Încasare" : "Plată");
+            const rawDescr = normRoDiacritics(
+              String(tx.rawDescription || tx.reference || "—")
+                .replace(/[ \t]{2,}/g, " ")
+                .trim()
+            );
+            const detailLines: string[] = [rawDescr];
+            if (matchedInv) {
+              detailLines.push(
+                `${
+                  matchedInv.direction === "in"
+                    ? "Factură achitată"
+                    : "Factură încasată"
+                }: ${matchedInv.invoiceNumber}`
+              );
+            }
+            const descrBody = detailLines.join("\n");
+
+            doc.font(fonts.bold).fontSize(7.5);
+            const hTitle = doc.heightOfString(partnerTitle, {
+              width: cols.descr.w - 8,
+            });
+            doc.font(fonts.reg).fontSize(7.1);
+            const hBody = doc.heightOfString(descrBody, {
+              width: cols.descr.w - 8,
+            });
+            const rowH = Math.max(18, Math.ceil(hTitle + hBody) + 8);
+
+            if (curY + rowH > doc.page.height - 48) {
+              doc.addPage();
+              curY = drawTableHeader(34);
+            }
+
+            if (i % 2 === 1) {
+              doc.rect(leftX, curY - 2, pageW, rowH).fill("#fafafa");
+            }
+
+            doc
+              .font(fonts.bold)
+              .fontSize(7.4)
+              .fillColor("#1d1d1f")
+              .text(fmtDate(tx.txDate), cols.date.x + 4, curY + 1.5, {
+                width: cols.date.w - 6,
+              });
+
+            doc
+              .font(fonts.bold)
+              .fontSize(7.5)
+              .fillColor("#1d1d1f")
+              .text(partnerTitle, cols.descr.x + 4, curY + 1.5, {
+                width: cols.descr.w - 8,
+              });
+            const afterTitleY = doc.y + 0.5;
+            doc
+              .font(fonts.reg)
+              .fontSize(7.1)
+              .fillColor("#3a3a3c")
+              .text(descrBody, cols.descr.x + 4, afterTitleY, {
+                width: cols.descr.w - 8,
+              });
+
+            const hasDebit =
+              tx.debit !== null && tx.debit !== undefined && Number(tx.debit) > 0;
+            const hasCredit =
+              tx.credit !== null && tx.credit !== undefined && Number(tx.credit) > 0;
+            const hasRunBal =
+              tx.runningBalance !== null &&
+              tx.runningBalance !== undefined &&
+              !Number.isNaN(Number(tx.runningBalance));
+
+            doc
+              .font(hasDebit ? fonts.bold : fonts.reg)
+              .fontSize(7.5)
+              .fillColor(hasDebit ? "#1d1d1f" : "#8e8e93")
+              .text(hasDebit ? fmtNum(tx.debit) : "—", cols.debit.x, curY + 1.5, {
+                width: cols.debit.w - 4,
+                align: "right",
+              });
+
+            doc
+              .font(hasCredit ? fonts.bold : fonts.reg)
+              .fontSize(7.5)
+              .fillColor(hasCredit ? "#1d1d1f" : "#8e8e93")
+              .text(hasCredit ? fmtNum(tx.credit) : "—", cols.credit.x, curY + 1.5, {
+                width: cols.credit.w - 4,
+                align: "right",
+              });
+
+            doc
+              .font(hasRunBal ? fonts.bold : fonts.reg)
+              .fontSize(7.5)
+              .fillColor(hasRunBal ? "#1d1d1f" : "#8e8e93")
+              .text(
+                hasRunBal ? fmtNum(tx.runningBalance) : "—",
+                cols.balance.x,
+                curY + 1.5,
+                {
+                  width: cols.balance.w - 4,
+                  align: "right",
+                }
+              );
+
+            doc
+              .moveTo(leftX, curY + rowH - 2)
+              .lineTo(leftX + pageW, curY + rowH - 2)
+              .lineWidth(0.35)
+              .strokeColor("#e5e5ea")
+              .stroke();
+
+            curY += rowH;
+          }
+        }
+      }
+
+      // Page footers (zero bottom margin temporarily so PDFKit never creates an extra blank page)
+      const pageRange = doc.bufferedPageRange();
+      for (let p = 0; p < pageRange.count; p++) {
+        doc.switchToPage(pageRange.start + p);
+        const prevBottom = doc.page.margins.bottom;
+        doc.page.margins.bottom = 0;
+        doc
+          .font(fonts.reg)
+          .fontSize(7)
+          .fillColor("#8e8e93")
+          .text(
+            `Extras de cont cumulat (${stmts.length} extrase selectate) — FacturaSPV  ·  Pagina ${p + 1} din ${pageRange.count}`,
+            leftX,
+            doc.page.height - 26,
+            { width: pageW, align: "center", lineBreak: false }
+          );
+        doc.page.margins.bottom = prevBottom;
+      }
+
+      doc.end();
+      const pdfBuffer = await donePromise;
+
+      const isDownload =
+        req.query.download === "1" || req.query.download === "true";
+      const pdfFileName = `Extras_Cumulat_${stmts.length}_extrase.pdf`;
+
+      res.setHeader("Content-Type", "application/pdf");
+      res.setHeader(
+        "Content-Disposition",
+        `${isDownload ? "attachment" : "inline"}; filename="${safeHeaderFilename(pdfFileName)}"`
+      );
+      res.send(pdfBuffer);
+    } catch (e: any) {
+      console.error("[PDF Combined Bank Statements Route] Error:", e.message);
+      if (!res.headersSent) res.status(500).json({ error: e.message });
+    }
+  });
+
   // GET /api/pdf/bank-statement/:id — Stream original uploaded bank statement file (or generate clean monochrome transaction sheet PDF for PSD2 / non-PDF print)
   router.get("/bank-statement/:id", async (req: Request, res: Response) => {
     try {

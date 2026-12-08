@@ -1,5 +1,15 @@
 import { useEffect, useRef, useState, useCallback } from "react";
-import { Printer, Loader2, X, Check, RotateCcw, SkipForward } from "lucide-react";
+import {
+  Printer,
+  Loader2,
+  X,
+  Check,
+  RotateCcw,
+  SkipForward,
+  FileText,
+  Files,
+  Pause,
+} from "lucide-react";
 import { toast } from "sonner";
 import { formatStatementPeriodLabel } from "@/lib/statementMonthGroups";
 
@@ -29,6 +39,31 @@ export async function fetchStatementPrintablePdfBlobUrl(
     const errPayload = await res.json().catch(() => null);
     throw new Error(
       errPayload?.error || "Fișierul PDF al extrasului nu a putut fi încărcat."
+    );
+  }
+  const buf = await res.arrayBuffer();
+  const pdfBlob = new Blob([buf], { type: "application/pdf" });
+  return URL.createObjectURL(pdfBlob);
+}
+
+export async function fetchCombinedStatementsPrintablePdfBlobUrl(
+  statementIds: number[]
+): Promise<string> {
+  const token =
+    typeof window !== "undefined" ? localStorage.getItem("authToken") : null;
+  const idsParam = statementIds.join(",");
+  const res = await fetch(
+    `/api/pdf/bank-statements-combined?ids=${encodeURIComponent(idsParam)}&print=1`,
+    {
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+      credentials: "include",
+    }
+  );
+  const ct = (res.headers.get("content-type") || "").toLowerCase();
+  if (!res.ok || ct.includes("text/html")) {
+    const errPayload = await res.json().catch(() => null);
+    throw new Error(
+      errPayload?.error || "Fișierul PDF cumulat nu a putut fi generat."
     );
   }
   const buf = await res.arrayBuffer();
@@ -109,6 +144,8 @@ export default function BankStatementPrintQueueModal({
   isOpen,
   onClose,
 }: BankStatementPrintQueueModalProps) {
+  const [printMode, setPrintMode] = useState<"choose" | "separate">("choose");
+  const [isCombining, setIsCombining] = useState(false);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [isLoadingPdf, setIsLoadingPdf] = useState(false);
   const [autoAdvance, setAutoAdvance] = useState(true);
@@ -177,7 +214,14 @@ export default function BankStatementPrintQueueModal({
     setCurrentIndex(0);
     setCompletedAll(false);
     setErrorMsg(null);
-    sendIndexToPrint(0);
+    setIsCombining(false);
+
+    if (items.length === 1) {
+      setPrintMode("separate");
+      sendIndexToPrint(0);
+    } else {
+      setPrintMode("choose");
+    }
 
     return () => {
       clearAutoTimer();
@@ -185,6 +229,40 @@ export default function BankStatementPrintQueueModal({
       cleanupBlobs();
     };
   }, [isOpen, items, sendIndexToPrint, clearAutoTimer, cleanupBlobs]);
+
+  const handleChooseCombinedOnePage = useCallback(async () => {
+    if (isCombining || items.length === 0) return;
+    setErrorMsg(null);
+    setIsCombining(true);
+    try {
+      const blobUrl = await fetchCombinedStatementsPrintablePdfBlobUrl(
+        items.map((x) => x.id)
+      );
+      setIsCombining(false);
+      triggerPdfBlobUrlPrint(blobUrl, () => {
+        onClose();
+      });
+      window.setTimeout(() => {
+        try {
+          URL.revokeObjectURL(blobUrl);
+        } catch {}
+      }, 120_000);
+    } catch (err: any) {
+      setIsCombining(false);
+      setErrorMsg(
+        err?.message || "Eroare la generarea PDF-ului cumulat pentru printare."
+      );
+    }
+  }, [isCombining, items, onClose]);
+
+  const handleChooseSeparateEach = useCallback(() => {
+    if (isCombining || items.length === 0) return;
+    setErrorMsg(null);
+    setCurrentIndex(0);
+    setCompletedAll(false);
+    setPrintMode("separate");
+    sendIndexToPrint(0);
+  }, [isCombining, items.length, sendIndexToPrint]);
 
   const handleAdvanceNext = useCallback(() => {
     clearAutoTimer();
@@ -232,6 +310,127 @@ export default function BankStatementPrintQueueModal({
   }, [isOpen, completedAll, autoAdvance, handleAdvanceNext]);
 
   if (!isOpen || items.length === 0) return null;
+
+  if (printMode === "choose") {
+    return (
+      <div
+        className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 dark:bg-black/70 backdrop-blur-sm p-3 sm:p-5 overscroll-contain"
+        onClick={(e) => {
+          if (e.target === e.currentTarget && !isCombining) {
+            onClose();
+          }
+        }}
+      >
+        <div className="bg-white dark:bg-[#1c1c1e] border border-black/[0.08] dark:border-white/[0.10] rounded-[22px] shadow-2xl w-full max-w-lg flex flex-col overflow-hidden overscroll-contain tabular-nums">
+          {/* Header */}
+          <div className="px-4 sm:px-5 py-3.5 border-b border-black/[0.06] dark:border-white/[0.08] flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <h2 className="text-[15.5px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] truncate">
+                Cum vrei să printezi cele {items.length} extrase?
+              </h2>
+              <p className="text-[11.5px] text-[#6e6e73] dark:text-[#98989d] mt-0.5">
+                Alege între o singură fișă cumulată sau câte un document separat per extras.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              disabled={isCombining}
+              onClick={onClose}
+              title="Închide"
+              aria-label="Închide"
+              className="apple-btn-glass w-8 h-8 rounded-full flex items-center justify-center text-[#3a3a3c] dark:text-[#ebebf5] shrink-0 cursor-pointer disabled:opacity-50"
+            >
+              <X className="w-4 h-4" aria-hidden="true" />
+            </button>
+          </div>
+
+          {/* Choice Options */}
+          <div className="p-4 sm:p-5 space-y-2.5">
+            {/* Option 1: All together on one page */}
+            <div
+              role="button"
+              tabIndex={0}
+              aria-label="Printează toate pe o pagină (cumulat)"
+              onClick={handleChooseCombinedOnePage}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  handleChooseCombinedOnePage();
+                }
+              }}
+              className={`group rounded-2xl border border-black/[0.08] dark:border-white/[0.10] bg-[#f8f8fa] dark:bg-[#242426] hover:bg-[#f0f0f4] dark:hover:bg-[#2c2c2e] px-3.5 py-3 flex items-center justify-between gap-3 transition-colors select-none touch-manipulation ${
+                isCombining ? "opacity-70 pointer-events-none" : "cursor-pointer"
+              }`}
+            >
+              <div className="flex items-start gap-3 min-w-0">
+                <span className="w-9 h-9 rounded-full bg-white dark:bg-[#1c1c1e] border border-black/[0.06] dark:border-white/[0.08] flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] shrink-0 mt-0.5">
+                  {isCombining ? (
+                    <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <FileText className="w-4 h-4" aria-hidden="true" />
+                  )}
+                </span>
+                <div className="min-w-0">
+                  <div className="text-[13.5px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7]">
+                    Toate pe o pagină (cumulat)
+                  </div>
+                  <div className="text-[11.5px] text-[#6e6e73] dark:text-[#98989d] leading-snug mt-0.5">
+                    Unește tranzacțiile celor {items.length} extrase într-un singur document A4 continuu.
+                  </div>
+                </div>
+              </div>
+
+              <span className="w-8 h-8 rounded-full bg-white dark:bg-[#1c1c1e] border border-black/[0.06] dark:border-white/[0.08] flex items-center justify-center text-[#3a3a3c] dark:text-[#ebebf5] shrink-0">
+                <Printer className="w-3.5 h-3.5" aria-hidden="true" />
+              </span>
+            </div>
+
+            {/* Option 2: Separate (each statement individually) */}
+            <div
+              role="button"
+              tabIndex={0}
+              aria-label="Printează separat fiecare extras"
+              onClick={handleChooseSeparateEach}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  handleChooseSeparateEach();
+                }
+              }}
+              className={`group rounded-2xl border border-black/[0.08] dark:border-white/[0.10] bg-[#f8f8fa] dark:bg-[#242426] hover:bg-[#f0f0f4] dark:hover:bg-[#2c2c2e] px-3.5 py-3 flex items-center justify-between gap-3 transition-colors select-none touch-manipulation ${
+                isCombining ? "opacity-70 pointer-events-none" : "cursor-pointer"
+              }`}
+            >
+              <div className="flex items-start gap-3 min-w-0">
+                <span className="w-9 h-9 rounded-full bg-white dark:bg-[#1c1c1e] border border-black/[0.06] dark:border-white/[0.08] flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] shrink-0 mt-0.5">
+                  <Files className="w-4 h-4" aria-hidden="true" />
+                </span>
+                <div className="min-w-0">
+                  <div className="text-[13.5px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7]">
+                    Separat (fiecare extras individual)
+                  </div>
+                  <div className="text-[11.5px] text-[#6e6e73] dark:text-[#98989d] leading-snug mt-0.5">
+                    Trimite fiecare extras ca document A4 separat la imprimantă (1 extras = 1 foaie).
+                  </div>
+                </div>
+              </div>
+
+              <span className="w-8 h-8 rounded-full bg-white dark:bg-[#1c1c1e] border border-black/[0.06] dark:border-white/[0.08] flex items-center justify-center text-[#3a3a3c] dark:text-[#ebebf5] shrink-0">
+                <Printer className="w-3.5 h-3.5" aria-hidden="true" />
+              </span>
+            </div>
+
+            {errorMsg && (
+              <div className="pt-1 text-[11.5px] font-medium text-rose-600 dark:text-rose-400">
+                {errorMsg}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   const currentItem = items[currentIndex];
   const progressPct = completedAll
@@ -320,9 +519,11 @@ export default function BankStatementPrintQueueModal({
                   <button
                     type="button"
                     onClick={clearAutoTimer}
-                    className="underline text-[11.5px] cursor-pointer"
+                    title="Pauză avansare automată"
+                    aria-label="Pauză avansare automată"
+                    className="apple-btn-glass w-6 h-6 rounded-full inline-flex items-center justify-center text-[#3a3a3c] dark:text-[#ebebf5] cursor-pointer shrink-0"
                   >
-                    Pauză
+                    <Pause className="w-3 h-3" aria-hidden="true" />
                   </button>
                 </div>
               )}
