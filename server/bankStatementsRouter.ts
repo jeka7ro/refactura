@@ -474,6 +474,78 @@ export const bankStatementsRouter = router({
       );
 
       if (duplicate) {
+        const isExistingPsd2 =
+          String(duplicate.fileType || "").toLowerCase() === "psd2";
+        const incomingType =
+          input.fileType.trim().toLowerCase().slice(0, 20) || "pdf";
+
+        // If an official bank file (PDF/MT940/CSV) is uploaded for a day previously synced via PSD2,
+        // upgrade the PSD2 row in-place to the official original bank document without creating duplicates!
+        if (isExistingPsd2 && incomingType !== "psd2") {
+          await rollbackReconciliationsForStatements(db, tenantId, [duplicate.id]);
+          await db
+            .update(bankStatements)
+            .set({
+              bankName: input.bankName.trim(),
+              iban: cleanIban,
+              currency: resolvedCurrency,
+              statementNumber: input.statementNumber?.trim() || null,
+              statementMonth: cleanMonth,
+              periodStart: resolvedStart,
+              periodEnd: resolvedEnd,
+              openingBalance: (normOpen ?? duplicate.openingBalance) as any,
+              closingBalance: (normClose ?? duplicate.closingBalance) as any,
+              totalDebit: (normalizeDecimalOrNull(input.totalDebit) ??
+                duplicate.totalDebit) as any,
+              totalCredit: (normalizeDecimalOrNull(input.totalCredit) ??
+                duplicate.totalCredit) as any,
+              transactionsCount:
+                input.transactionsCount ?? duplicate.transactionsCount ?? null,
+              fileKey: input.fileKey.trim(),
+              fileUrl: safeFileUrl,
+              fileName: input.fileName.trim(),
+              fileType: incomingType,
+              fileSize: input.fileSize ?? null,
+              notes: input.notes?.trim() || null,
+            })
+            .where(
+              and(
+                eq(bankStatements.id, duplicate.id),
+                eq(bankStatements.tenantId, tenantId)
+              )
+            );
+
+          const [upgradedRow] = await db
+            .select()
+            .from(bankStatements)
+            .where(
+              and(
+                eq(bankStatements.id, duplicate.id),
+                eq(bankStatements.tenantId, tenantId)
+              )
+            )
+            .limit(1);
+          if (upgradedRow) {
+            await syncStatementTransactions(db, upgradedRow).catch(() => {});
+          }
+          const rec = await reconcileTenantBankTransactions(db, tenantId, {
+            focusStatementId: duplicate.id,
+          }).catch(() => ({
+            totalMatched: 0,
+            newlyMarkedCount: 0,
+            newlyMarkedForStatement: [],
+          }));
+
+          return {
+            id: duplicate.id,
+            success: true,
+            skippedDuplicate: false,
+            upgradedFromPsd2: true,
+            autoReconciledCount: rec.newlyMarkedCount,
+            matchedForStatement: rec.newlyMarkedForStatement,
+          };
+        }
+
         if (duplicate.fileUrl !== safeFileUrl) {
           await cleanupUnreferencedStatementUpload(db, tenantId, safeFileUrl);
         }
@@ -1141,6 +1213,57 @@ export const bankStatementsRouter = router({
 
         const dup = findDuplicateBankStatement(candObj, existingForTenant);
         if (dup) {
+          if (String(dup.fileType || "").toLowerCase() === "psd2") {
+            await rollbackReconciliationsForStatements(db, tenantId, [dup.id]);
+            await db
+              .update(bankStatements)
+              .set({
+                bankName: resolvedBank,
+                iban: resolvedIban,
+                currency: resolvedCurrency,
+                statementNumber: candObj.statementNumber,
+                statementMonth: resolvedMonth,
+                periodStart: resolvedStart,
+                periodEnd: resolvedEnd,
+                openingBalance: (normOpen ?? dup.openingBalance) as any,
+                closingBalance: (normClose ?? dup.closingBalance) as any,
+                totalDebit: (normalizeDecimalOrNull(extMeta.totalDebit) ??
+                  dup.totalDebit) as any,
+                totalCredit: (normalizeDecimalOrNull(extMeta.totalCredit) ??
+                  dup.totalCredit) as any,
+                transactionsCount:
+                  extMeta.transactionsCount ?? dup.transactionsCount ?? null,
+                fileKey: item.fileKey,
+                fileUrl: item.fileUrl,
+                fileName: item.fileName,
+                fileType: item.fileType,
+                fileSize: item.fileSize,
+                notes: existing.notes || null,
+              })
+              .where(
+                and(
+                  eq(bankStatements.id, dup.id),
+                  eq(bankStatements.tenantId, tenantId)
+                )
+              );
+            const [upgradedRow] = await db
+              .select()
+              .from(bankStatements)
+              .where(
+                and(
+                  eq(bankStatements.id, dup.id),
+                  eq(bankStatements.tenantId, tenantId)
+                )
+              )
+              .limit(1);
+            if (upgradedRow) {
+              await syncStatementTransactions(db, upgradedRow).catch(() => {});
+              const idxInPool = existingForTenant.findIndex((x) => x.id === dup.id);
+              if (idxInPool >= 0) existingForTenant[idxInPool] = upgradedRow;
+            }
+            createdIds.push(dup.id);
+            continue;
+          }
           skippedDuplicates++;
           await cleanupUnreferencedStatementUpload(db, tenantId, item.fileUrl);
           continue;

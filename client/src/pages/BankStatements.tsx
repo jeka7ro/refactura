@@ -547,7 +547,11 @@ export default function BankStatements() {
         let localSkipped = 0;
         const uniqueNextDrafts: DraftStatement[] = [];
         for (const nd of nextDrafts) {
-          const dupInExisting = allItems.some((ex: any) => isSameDraftOrExisting(nd, ex));
+          const dupInExisting = allItems.some(
+            (ex: any) =>
+              String(ex.fileType || "").toLowerCase() !== "psd2" &&
+              isSameDraftOrExisting(nd, ex)
+          );
           const dupInDrafts =
             drafts.some((ex) => isSameDraftOrExisting(nd, ex)) ||
             uniqueNextDrafts.some((ex) => isSameDraftOrExisting(nd, ex));

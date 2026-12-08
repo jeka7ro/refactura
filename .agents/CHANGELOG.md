@@ -1,5 +1,13 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-08 21:30 — Înlocuire automată fără dubluri a fișelor zilnice PSD2 când utilizatorul încarcă ulterior PDF-ul original semnat din bancă
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - Actualizat deduplicarea la încărcare (`server/uploadRoute.ts`, `client/src/pages/BankStatements.tsx`) și salvarea în `server/bankStatementsRouter.ts` (`create` și `unpackZip`), astfel încât dacă o zi a fost deja sincronizată automat prin Open Banking PSD2 (`fileType = 'psd2'`), iar ulterior utilizatorul încarcă PDF-ul original descărcat din portalul băncii pentru acea zi, rândul PSD2 este promovat/înlocuit automat pe loc cu PDF-ul original al băncii, fără a fi respins ca dublură și fără a dubla tranzacțiile sau reconcilierile facturilor.
+- **Fișiere:** `server/bankStatementsRouter.ts`, `server/uploadRoute.ts`, `client/src/pages/BankStatements.tsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npx vitest run server/externalAndStatements.test.ts` (`21/21` passed), `npm run build` (`0` erori), fără `git push`.
+
 ### 2026-12-08 21:10 — Programare verificare automată bancă/casă zilnic la ora 08:00 dimineața (`Europe/Bucharest`)
 - **Autor:** Antigravity
 - **Ce s-a făcut:**
@@ -8,6 +16,19 @@
 - **Fișiere:** `server/openBankingService.ts`, `client/src/components/OpenBankingModal.tsx`, `.agents/CHANGELOG.md`
 - **Ramură / Commit:** `main` (commit local)
 - **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npx vitest run server/externalAndStatements.test.ts` (`21/21` passed), `npm run build` (`0` erori), fără `git push`.
+
+### 2026-12-08 21:08 — Selector în aplicație la printarea mai multor extrase: `Toate pe o pagină (cumulat)` vs `Separat (fiecare extras individual)`
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  1. **Dialog Apple HIG de alegere a modului de printare (`client/src/components/BankStatementPrintQueueModal.tsx`):**
+     - Atunci când utilizatorul printează 2 sau mai multe extrase (din antetul paginii, din bara de selecție sau de pe o lună), aplicația întreabă mai întâi printr-o fereastră nativă din interfață (fără `alert`/`confirm` de browser, cu buton de închidere strict icon-only `w-8 h-8 rounded-full`):
+       - **`Toate pe o pagină (cumulat)`** — unește toate tranzacțiile din extrasele selectate într-un singur document A4 continuu (un singur job de printare).
+       - **`Separat (fiecare extras individual)`** — trimite fiecare extras ca document A4 separat la imprimantă (`1 extras = 1 foaie`).
+  2. **Endpoint PDF cumulat securizat multi-tenant (`GET /api/pdf/bank-statements-combined?ids=...` în `server/pdfRoute.ts` și `server/fileAuth.ts`):**
+     - Verifică autentificarea și proprietatea pe firmă pentru fiecare ID din `ids`, grupează curat pe cont/monedă fără a amesteca valute diferite și generează fișa A4 cumulată cu `Sold inițial`, `Sume debitate`, `Sume creditate`, `Sold final` și toate tranzacțiile în ordine cronologică pe aceeași pagină.
+- **Fișiere:** `client/src/components/BankStatementPrintQueueModal.tsx`, `server/pdfRoute.ts`, `server/fileAuth.ts`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npm run build` (`0` erori), verificare `pypdf` pe PDF-ul cumulat (`1` pagină A4, `401` neautentificat) și verificare Playwright Desktop/Mobil Light/Dark (`0` erori, `0` overflow), fără `git push`.
 
 ### 2026-12-08 21:08 — Selector în aplicație la printarea mai multor extrase: `Toate pe o pagină (cumulat)` vs `Separat (fiecare extras individual)`
 - **Autor:** Antigravity

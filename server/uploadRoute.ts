@@ -1704,7 +1704,12 @@ export function registerUploadRoute(app: Express) {
               .select()
               .from(bankStatements)
               .where(eq(bankStatements.tenantId, tenantId));
-            dedupPool.push(...existingRows);
+            // Exclude PSD2 auto-synced rows from upload dedup pool so official bank PDFs can seamlessly upgrade them
+            dedupPool.push(
+              ...existingRows.filter(
+                (r: any) => String(r.fileType || "").toLowerCase() !== "psd2"
+              )
+            );
           }
         } catch {}
 
