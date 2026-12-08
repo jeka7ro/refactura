@@ -4,7 +4,7 @@
 - **Autor:** Antigravity
 - **Ce s-a făcut:**
   - Transformat toate butoanele din containerele de acțiune în controale circulare Apple icon-only (`w-8 h-8` / `w-9 h-9 rounded-full`, fără text în butoane, cu `title` + `aria-label`): bara de selecție multiplă, antetele lunilor (`Printează`, `ZIP`), antetul paginilor `Extrase de Cont` și `Evidență Bancă`, bara de filtre (`Selectează toate`), modalul de detaliu al extrasului, coada de printare și secțiunea `Solduri Conturi Bancare` din `Dashboard`.
-- **Fișiere:** `client/src/pages/{BankStatements.tsx,BankLedger.tsx}`, `client/src/components/{BankStatementDetailModal.tsx,BankStatementPrintQueueModal.tsx,BankBalancesStrip.tsx}`, `.agents/CHANGELOG.md`
+- **Fișiere:** `client/src/pages/{BankStatements.tsx,BankLedger.tsx}`, `client/src/components/{BankStatementDetailModal.tsx,BankStatementPrintQueueModal.tsx,BankBalancesStrip.tsx,OpenBankingModal.tsx}`, `.agents/CHANGELOG.md`
 - **Ramură / Commit:** `main` (commit local)
 - **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npm run build` (`0` erori) și verificare Playwright Desktop/Mobil Light/Dark (`0` erori, `0` overflow), fără `git push`.
 

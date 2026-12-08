@@ -294,15 +294,17 @@ export default function OpenBankingModal({
                 <button
                   type="button"
                   onClick={() => setShowConfigPanel((v) => !v)}
-                  className="apple-btn-glass h-8 px-3 rounded-full inline-flex items-center gap-1.5 text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer"
+                  title="Configurare API"
+                  aria-label="Configurare API"
+                  className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#3a3a3c] dark:text-[#ebebf5] cursor-pointer"
                 >
-                  <Settings2 className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span className="hidden sm:inline">Configurare API</span>
+                  <Settings2 className="w-4 h-4" aria-hidden="true" />
                 </button>
               )}
               <button
                 type="button"
                 onClick={onClose}
+                title="Închide"
                 aria-label="Închide"
                 className="apple-btn-glass w-8 h-8 rounded-full flex items-center justify-center text-[#3a3a3c] dark:text-[#ebebf5] cursor-pointer"
               >
@@ -530,7 +532,9 @@ export default function OpenBankingModal({
                         type="button"
                         onClick={() => syncNowMutation.mutate({ daysBack: 90 })}
                         disabled={syncNowMutation.isPending}
-                        className="apple-btn-prominent h-8 px-3.5 rounded-full text-white text-[12px] font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                        title="Sincronizează toate conturile"
+                        aria-label="Sincronizează toate conturile"
+                        className="apple-btn-prominent w-8 h-8 rounded-full text-white inline-flex items-center justify-center cursor-pointer disabled:opacity-50"
                       >
                         <RefreshCw
                           className={`w-3.5 h-3.5 ${
@@ -538,7 +542,6 @@ export default function OpenBankingModal({
                           }`}
                           aria-hidden="true"
                         />
-                        <span>Sincronizează Toate Conturile</span>
                       </button>
                     </div>
 
@@ -591,7 +594,9 @@ export default function OpenBankingModal({
                                     })
                                   }
                                   disabled={syncNowMutation.isPending}
-                                  className="apple-btn-glass h-8 px-3 rounded-full inline-flex items-center gap-1.5 text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer disabled:opacity-50"
+                                  title="Sincronizează conturile acestei bănci"
+                                  aria-label="Sincronizează conturile acestei bănci"
+                                  className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#3a3a3c] dark:text-[#ebebf5] cursor-pointer disabled:opacity-50"
                                 >
                                   <RefreshCw
                                     className={`w-3.5 h-3.5 ${
@@ -599,7 +604,6 @@ export default function OpenBankingModal({
                                     }`}
                                     aria-hidden="true"
                                   />
-                                  <span>Sincronizează</span>
                                 </button>
                               ) : (
                                 <button
