@@ -1,5 +1,14 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-08 17:47 — Verificare live Enable Banking Production (`Active`) cu UniCredit Bank RO și formatare clară erori FastAPI 422
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - Verificat live în producție `listEnableBankingAspsps("RO")` (`28` bănci românești active, cu `UniCredit Bank` pe poziția 1) și handshake-ul complet `POST /auth` (`https://auth.enablebanking.com/ais/start`) pentru `UniCredit Bank` (`business`, callback `https://facturaspv.ro/api/open-banking/callback`).
+  - Îmbunătățit formatarea mesajelor de eroare structurate în `enableBankingRequest` (`server/openBankingService.ts`).
+- **Fișiere:** `server/openBankingService.ts`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npm run build` (`0` erori), handshake live Enable Banking Production verificat (`0` erori), fără `git push`.
+
 ### 2026-12-08 17:27 — Setat domeniul canonic de producție `https://facturaspv.ro` pentru callback-ul Open Banking PSD2
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

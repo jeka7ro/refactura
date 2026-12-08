@@ -231,13 +231,25 @@ async function enableBankingRequest<T = any>(
   }
 
   if (!res.ok) {
-    const detail =
+    const rawDetail =
       parsed?.detail ||
       parsed?.message ||
       parsed?.error_description ||
       parsed?.error ||
       (typeof parsed?.raw === "string" ? parsed.raw.slice(0, 200) : "") ||
       `HTTP ${res.status}`;
+    const detail =
+      typeof rawDetail === "string"
+        ? rawDetail
+        : Array.isArray(rawDetail)
+          ? rawDetail
+              .map((item: any) =>
+                item?.msg
+                  ? `${Array.isArray(item.loc) ? item.loc.join(".") + ": " : ""}${item.msg}`
+                  : JSON.stringify(item)
+              )
+              .join("; ")
+          : JSON.stringify(rawDetail);
     throw new Error(`Enable Banking API (${res.status}): ${detail}`);
   }
 
