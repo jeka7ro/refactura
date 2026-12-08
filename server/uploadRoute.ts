@@ -1430,8 +1430,11 @@ const STATEMENT_UNPACK_EXTS = new Set([
 export async function unpackBankStatementZipBuffer(
   zipBuffer: Buffer,
   tenantId: number,
-  uploadDirs: string[]
+  uploadDirs: string[],
+  existingDedupPool?: Array<Record<string, any>>,
+  stats?: { skippedDuplicates: number }
 ) {
+  const { findDuplicateBankStatement } = await import("./bankStatementsRouter");
   const zip = new AdmZip(zipBuffer);
   const rawEntries = zip.getEntries();
   if (rawEntries.length > 300) {
@@ -1482,6 +1485,29 @@ export async function unpackBankStatementZipBuffer(
 
     const baseName = path.posix.basename(entry.entryName.replace(/\\/g, "/"));
     const ext = baseName.split(".").pop()?.toLowerCase() || "pdf";
+    const extracted = extractBankStatementMetadata(entryBuf, baseName);
+
+    if (existingDedupPool) {
+      const cand = {
+        iban: extracted.iban,
+        bankName: extracted.bankName,
+        currency: extracted.currency,
+        statementNumber: extracted.statementNumber,
+        statementMonth: extracted.statementMonth,
+        periodStart: extracted.periodStart,
+        periodEnd: extracted.periodEnd,
+        openingBalance: extracted.openingBalance,
+        closingBalance: extracted.closingBalance,
+        fileName: baseName,
+        fileSize: entryBuf.length,
+      };
+      if (findDuplicateBankStatement(cand, existingDedupPool)) {
+        if (stats) stats.skippedDuplicates += 1;
+        continue;
+      }
+      existingDedupPool.push(cand);
+    }
+
     const safeBase = baseName.replace(/[^a-zA-Z0-9._-]/g, "_");
     const key = `t${tenantId}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}-${safeBase}`;
 
@@ -1497,7 +1523,6 @@ export async function unpackBankStatementZipBuffer(
       buffer: entryBuf,
     });
 
-    const extracted = extractBankStatementMetadata(entryBuf, baseName);
     unpacked.push({
       fileKey: key,
       fileUrl,
@@ -1634,20 +1659,58 @@ export function registerUploadRoute(app: Express) {
           await fs.promises.mkdir(d, { recursive: true }).catch(() => {});
         }
 
+        const { findDuplicateBankStatement, ensureBankStatementsTable } = await import("./bankStatementsRouter");
+        const dedupPool: Array<Record<string, any>> = [];
+        try {
+          const { getDb } = await import("./db");
+          const db = await getDb();
+          if (db && tenantId) {
+            await ensureBankStatementsTable(db);
+            const { bankStatements } = await import("../drizzle/schema");
+            const { eq } = await import("drizzle-orm");
+            const existingRows = await db
+              .select()
+              .from(bankStatements)
+              .where(eq(bankStatements.tenantId, tenantId));
+            dedupPool.push(...existingRows);
+          }
+        } catch {}
+
         const uploaded = [];
+        const dedupStats = { skippedDuplicates: 0 };
         for (const file of files) {
           const ext = file.originalname.split(".").pop()?.toLowerCase() || "pdf";
           if (ext === "zip") {
             const unpackedItems = await unpackBankStatementZipBuffer(
               file.buffer,
               tenantId,
-              uploadDirs
+              uploadDirs,
+              dedupPool,
+              dedupStats
             );
-            if (unpackedItems.length > 0) {
-              uploaded.push(...unpackedItems);
-              continue;
-            }
+            uploaded.push(...unpackedItems);
+            continue;
           }
+
+          const extracted = extractBankStatementMetadata(file.buffer, file.originalname);
+          const cand = {
+            iban: extracted.iban,
+            bankName: extracted.bankName,
+            currency: extracted.currency,
+            statementNumber: extracted.statementNumber,
+            statementMonth: extracted.statementMonth,
+            periodStart: extracted.periodStart,
+            periodEnd: extracted.periodEnd,
+            openingBalance: extracted.openingBalance,
+            closingBalance: extracted.closingBalance,
+            fileName: file.originalname,
+            fileSize: file.size,
+          };
+          if (findDuplicateBankStatement(cand, dedupPool)) {
+            dedupStats.skippedDuplicates += 1;
+            continue;
+          }
+          dedupPool.push(cand);
 
           const safeOriginal = file.originalname.replace(/[^a-zA-Z0-9._-]/g, "_");
           const key = `t${tenantId}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}-${safeOriginal}`;
@@ -1665,7 +1728,6 @@ export function registerUploadRoute(app: Express) {
             buffer: file.buffer,
           });
 
-          const extracted = extractBankStatementMetadata(file.buffer, file.originalname);
           uploaded.push({
             fileKey: key,
             fileUrl,
@@ -1676,7 +1738,10 @@ export function registerUploadRoute(app: Express) {
           });
         }
 
-        res.json({ files: uploaded });
+        res.json({
+          files: uploaded,
+          skippedDuplicates: dedupStats.skippedDuplicates,
+        });
       } catch (err: any) {
         console.error("[Bank Statement Upload] Error:", err);
         res.status(500).json({ error: err.message || "Eroare la încărcarea extrasului de cont" });

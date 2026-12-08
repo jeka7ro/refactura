@@ -142,6 +142,123 @@ function normalizeDecimalOrNull(val?: string | number | null): string | null {
   return num.toFixed(2);
 }
 
+export interface BankStatementDedupCandidate {
+  iban?: string | null;
+  bankName?: string | null;
+  currency?: string | null;
+  statementNumber?: string | null;
+  statementMonth?: string | null;
+  periodStart?: string | null;
+  periodEnd?: string | null;
+  openingBalance?: string | number | null;
+  closingBalance?: string | number | null;
+  fileName?: string | null;
+  fileSize?: number | null;
+}
+
+const GENERIC_STATEMENT_FILENAMES = new Set([
+  "extras.pdf",
+  "statement.pdf",
+  "extras_cont.pdf",
+  "bank_statement.pdf",
+  "document.pdf",
+  "export.pdf",
+  "export.csv",
+]);
+
+export function findDuplicateBankStatement<T extends BankStatementDedupCandidate>(
+  candidate: BankStatementDedupCandidate,
+  existingList: T[]
+): T | null {
+  const candName = String(candidate.fileName || "").trim().toLowerCase();
+  const candSize = Number(candidate.fileSize || 0);
+  const candIban = String(candidate.iban || "").replace(/\s+/g, "").toUpperCase();
+  const candCur = String(candidate.currency || "RON").trim().toUpperCase();
+  const candMonth = String(candidate.statementMonth || "").trim();
+  const candStart = String(candidate.periodStart || "").trim();
+  const candEnd = String(candidate.periodEnd || "").trim();
+  const candNum = String(candidate.statementNumber || "").trim().toLowerCase();
+  const candOpen = normalizeDecimalOrNull(candidate.openingBalance);
+  const candClose = normalizeDecimalOrNull(candidate.closingBalance);
+
+  for (const ex of existingList) {
+    const exName = String(ex.fileName || "").trim().toLowerCase();
+    const exSize = Number(ex.fileSize || 0);
+
+    // 1. Exact original filename match (with matching file size when available, or non-generic bank export filename)
+    if (candName && exName && candName === exName) {
+      if (candSize > 0 && exSize > 0) {
+        if (candSize === exSize) return ex;
+      } else if (!GENERIC_STATEMENT_FILENAMES.has(candName)) {
+        return ex;
+      }
+    }
+
+    // 2. Semantic accounting identity match (same IBAN + currency + period + balances/statementNumber)
+    const exIban = String(ex.iban || "").replace(/\s+/g, "").toUpperCase();
+    const exCur = String(ex.currency || "RON").trim().toUpperCase();
+    const exMonth = String(ex.statementMonth || "").trim();
+    const exStart = String(ex.periodStart || "").trim();
+    const exEnd = String(ex.periodEnd || "").trim();
+
+    if (
+      candIban &&
+      exIban &&
+      candIban === exIban &&
+      candCur === exCur &&
+      candMonth &&
+      candMonth === exMonth &&
+      candStart &&
+      candStart === exStart &&
+      candEnd &&
+      candEnd === exEnd
+    ) {
+      const exNum = String(ex.statementNumber || "").trim().toLowerCase();
+      if (candNum && exNum && candNum === exNum) {
+        return ex;
+      }
+      const exOpen = normalizeDecimalOrNull(ex.openingBalance);
+      const exClose = normalizeDecimalOrNull(ex.closingBalance);
+      const hasBalances =
+        (candOpen !== null || candClose !== null) &&
+        (exOpen !== null || exClose !== null);
+      if (hasBalances && candOpen === exOpen && candClose === exClose) {
+        return ex;
+      }
+    }
+  }
+
+  return null;
+}
+
+async function cleanupUnreferencedStatementUpload(
+  db: any,
+  tenantId: number,
+  fileUrl: string
+) {
+  if (!fileUrl || !fileUrl.startsWith("/uploads/bank_statements/")) return;
+  const [stillRef] = await db
+    .select({ id: bankStatements.id })
+    .from(bankStatements)
+    .where(eq(bankStatements.fileUrl, fileUrl))
+    .limit(1);
+  if (stillRef) return;
+
+  await deleteStoredFile({ tenantId, fileUrl });
+  const baseName = path.basename(fileUrl);
+  if (baseName.startsWith(`t${tenantId}-`) && !baseName.includes("..")) {
+    for (const rootDir of [
+      path.resolve(process.cwd(), "dist", "public", "uploads", "bank_statements"),
+      path.resolve(process.cwd(), "client", "public", "uploads", "bank_statements"),
+    ]) {
+      const cand = path.resolve(rootDir, baseName);
+      if (cand.startsWith(rootDir + path.sep) && fs.existsSync(cand)) {
+        await fs.promises.unlink(cand).catch(() => {});
+      }
+    }
+  }
+}
+
 export const bankStatementsRouter = router({
   list: protectedProcedure
     .input(
@@ -287,17 +404,52 @@ export const bankStatementsRouter = router({
       const defaultStart = `${cleanMonth}-01`;
       const defaultEnd = `${cleanMonth}-${lastDayOfMonth}`;
 
+      const resolvedCurrency = input.currency.trim().toUpperCase().slice(0, 10) || "RON";
+      const resolvedStart = input.periodStart?.trim() || defaultStart;
+      const resolvedEnd = input.periodEnd?.trim() || defaultEnd;
+      const normOpen = normalizeDecimalOrNull(input.openingBalance);
+      const normClose = normalizeDecimalOrNull(input.closingBalance);
+
+      const existingForTenant = await db
+        .select()
+        .from(bankStatements)
+        .where(eq(bankStatements.tenantId, tenantId));
+
+      const duplicate = findDuplicateBankStatement(
+        {
+          iban: cleanIban,
+          bankName: input.bankName.trim(),
+          currency: resolvedCurrency,
+          statementNumber: input.statementNumber?.trim() || null,
+          statementMonth: cleanMonth,
+          periodStart: resolvedStart,
+          periodEnd: resolvedEnd,
+          openingBalance: normOpen,
+          closingBalance: normClose,
+          fileName: input.fileName.trim(),
+          fileSize: input.fileSize ?? null,
+        },
+        existingForTenant
+      );
+
+      if (duplicate) {
+        if (duplicate.fileUrl !== safeFileUrl) {
+          await cleanupUnreferencedStatementUpload(db, tenantId, safeFileUrl);
+        }
+        return { id: duplicate.id, success: true, skippedDuplicate: true };
+      }
+
       const [res] = await db.insert(bankStatements).values({
         tenantId,
         bankName: input.bankName.trim(),
         iban: cleanIban,
-        currency: input.currency.trim().toUpperCase().slice(0, 10) || "RON",
+        currency: resolvedCurrency,
         statementNumber: input.statementNumber?.trim() || null,
         statementMonth: cleanMonth,
-        periodStart: input.periodStart?.trim() || defaultStart,
-        periodEnd: input.periodEnd?.trim() || defaultEnd,
-        openingBalance: normalizeDecimalOrNull(input.openingBalance) as any,
-        closingBalance: normalizeDecimalOrNull(input.closingBalance) as any,
+        periodStart: resolvedStart,
+        periodEnd: resolvedEnd,
+        openingBalance: normOpen as any,
+        closingBalance: normClose as any,
         totalDebit: normalizeDecimalOrNull(input.totalDebit) as any,
         totalCredit: normalizeDecimalOrNull(input.totalCredit) as any,
         transactionsCount: input.transactionsCount ?? null,
@@ -309,7 +461,7 @@ export const bankStatementsRouter = router({
         notes: input.notes?.trim() || null,
       });
 
-      return { id: (res as any).insertId, success: true };
+      return { id: (res as any).insertId, success: true, skippedDuplicate: false };
     }),
 
   update: protectedProcedure
@@ -514,7 +666,15 @@ export const bankStatementsRouter = router({
         });
       }
 
+      const existingForTenant = (
+        await db
+          .select()
+          .from(bankStatements)
+          .where(eq(bankStatements.tenantId, tenantId))
+      ).filter((r: any) => r.id !== existing.id);
+
       const createdIds: number[] = [];
+      let skippedDuplicates = 0;
       for (const item of unpackedItems) {
         const extMeta = item.extracted;
         const resolvedMonth =
@@ -532,20 +692,46 @@ export const bankStatementsRouter = router({
           existing.bankName ||
           (resolvedIban ? detectBankFromIban(resolvedIban) : null) ||
           "Cont Bancar";
+        const resolvedCurrency = (extMeta.currency || existing.currency || "RON")
+          .toUpperCase()
+          .slice(0, 10);
+        const resolvedStart = extMeta.periodStart || `${resolvedMonth}-01`;
+        const resolvedEnd = extMeta.periodEnd || `${resolvedMonth}-${lastDay}`;
+        const normOpen = normalizeDecimalOrNull(extMeta.openingBalance);
+        const normClose = normalizeDecimalOrNull(extMeta.closingBalance);
+
+        const candObj = {
+          iban: resolvedIban,
+          bankName: resolvedBank,
+          currency: resolvedCurrency,
+          statementNumber: extMeta.statementNumber || existing.statementNumber || null,
+          statementMonth: resolvedMonth,
+          periodStart: resolvedStart,
+          periodEnd: resolvedEnd,
+          openingBalance: normOpen,
+          closingBalance: normClose,
+          fileName: item.fileName,
+          fileSize: item.fileSize,
+        };
+
+        const dup = findDuplicateBankStatement(candObj, existingForTenant);
+        if (dup) {
+          skippedDuplicates++;
+          await cleanupUnreferencedStatementUpload(db, tenantId, item.fileUrl);
+          continue;
+        }
 
         const [ins] = await db.insert(bankStatements).values({
           tenantId,
           bankName: resolvedBank,
           iban: resolvedIban,
-          currency: (extMeta.currency || existing.currency || "RON")
-            .toUpperCase()
-            .slice(0, 10),
-          statementNumber: extMeta.statementNumber || existing.statementNumber || null,
+          currency: resolvedCurrency,
+          statementNumber: candObj.statementNumber,
           statementMonth: resolvedMonth,
-          periodStart: extMeta.periodStart || `${resolvedMonth}-01`,
-          periodEnd: extMeta.periodEnd || `${resolvedMonth}-${lastDay}`,
-          openingBalance: normalizeDecimalOrNull(extMeta.openingBalance) as any,
-          closingBalance: normalizeDecimalOrNull(extMeta.closingBalance) as any,
+          periodStart: resolvedStart,
+          periodEnd: resolvedEnd,
+          openingBalance: normOpen as any,
+          closingBalance: normClose as any,
           totalDebit: normalizeDecimalOrNull(extMeta.totalDebit) as any,
           totalCredit: normalizeDecimalOrNull(extMeta.totalCredit) as any,
           transactionsCount: extMeta.transactionsCount ?? null,
@@ -556,7 +742,9 @@ export const bankStatementsRouter = router({
           fileSize: item.fileSize,
           notes: existing.notes || null,
         });
-        createdIds.push(Number((ins as any).insertId));
+        const newId = Number((ins as any).insertId);
+        createdIds.push(newId);
+        existingForTenant.push({ id: newId, ...candObj, fileUrl: item.fileUrl } as any);
       }
 
       await db
@@ -584,6 +772,11 @@ export const bankStatementsRouter = router({
         }
       }
 
-      return { success: true, count: createdIds.length, createdIds };
+      return {
+        success: true,
+        count: createdIds.length,
+        skippedDuplicates,
+        createdIds,
+      };
     }),
 });

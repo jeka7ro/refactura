@@ -1,5 +1,17 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-08 12:08 — Blocare completă dubluri la importul de Extrase de Cont și sortare automată după valută (`RON` → `EUR` → `USD`) în cadrul fiecărei luni
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  1. **Eliminat importul dublurilor la Extrase de Cont (`server/uploadRoute.ts`, `server/bankStatementsRouter.ts`, `client/src/pages/BankStatements.tsx`):**
+     - Blocat propagarea evenimentului `drop` (`e.stopPropagation()`) din fereastra de upload către pagina `BankStatements.tsx` (ca un fișier tras cu mouse-ul în modal să nu mai fie încărcat de două ori).
+     - Adăugat detecția dublurilor (`findDuplicateBankStatement` după nume+dimensiune fișier sau `IBAN + valută + lună + perioadă + sold inițial/final/nr. extras`) atât la upload (`/api/upload-bank-statement`, inclusiv la dezarhivarea `.zip`, fără a mai consuma spațiu pe disc sau în `stored_files`), cât și în lista de drafturi și în `bankStatements.create` / `bankStatements.unpackZip`.
+  2. **Sortare după valută în cadrul fiecărei luni contabile (`client/src/lib/statementMonthGroups.ts`):**
+     - În interiorul fiecărei luni (atât în `Extrase de Cont`, cât și în `Portalul Contabil`), extrasele sunt grupate și sortate mai întâi după valută (`RON`, apoi `EUR`, apoi `USD`, apoi restul valutelor) și cont IBAN, iar în cadrul fiecărei valute cronologic (`01 → 31`), astfel încât soldurile inițiale și finale curg continuu fără să mai alterneze `RON` cu `EUR`.
+- **Fișiere:** `client/src/lib/statementMonthGroups.ts`, `client/src/pages/BankStatements.tsx`, `server/{bankStatementsRouter.ts,uploadRoute.ts,externalAndStatements.test.ts}`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npx vitest run` (`14/14` passed), `npm run build` (`0` erori) și verificare live Playwright pe `/extrase-cont` (`Septembrie 2026`: toate `6` extrasele `RON` primele în ordine `02.09 → 29.09`, urmate de toate `5` extrasele `EUR` în ordine `07.09 → 30.09`, și re-upload dublură ignorat cu `0` rânduri noi), fără `git push`.
+
 ### 2026-12-08 10:56 — Carduri KPI compacte (`~52px`) și eliminare texte `echiv. BNR` / subtexte umplutură pe toate paginile din secțiunea Facturi
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

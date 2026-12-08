@@ -49,6 +49,20 @@ export function formatStatementPeriodLabel(
   return s || e || fallback || "—";
 }
 
+const STATEMENT_CURRENCY_ORDER: Record<string, number> = {
+  RON: 0,
+  LEI: 0,
+  EUR: 1,
+  USD: 2,
+  GBP: 3,
+  CHF: 4,
+};
+
+function getCurrencySortRank(currency?: string | null): number {
+  const cur = String(currency || "RON").trim().toUpperCase();
+  return cur in STATEMENT_CURRENCY_ORDER ? STATEMENT_CURRENCY_ORDER[cur] : 99;
+}
+
 export function groupStatementsByMonth<T extends Record<string, any>>(
   statements: T[]
 ): StatementMonthGroup<T>[] {
@@ -67,8 +81,25 @@ export function groupStatementsByMonth<T extends Record<string, any>>(
 
   return sortedMonths.map((monthKey) => {
     const rawList = byMonth.get(monthKey) || [];
-    // Sort chronologically inside the month (01 -> 31) so running balances flow naturally top-to-bottom
+    // 1) Sort by currency within the month (RON -> EUR -> USD -> others)
+    // 2) Keep same bank account/IBAN grouped together within that currency
+    // 3) Sort chronologically (01 -> 31) so running balances flow naturally top-to-bottom
     const items = [...rawList].sort((a, b) => {
+      const aCur = String(a.currency || "RON").trim().toUpperCase();
+      const bCur = String(b.currency || "RON").trim().toUpperCase();
+      const aRank = getCurrencySortRank(aCur);
+      const bRank = getCurrencySortRank(bCur);
+      if (aRank !== bRank) return aRank - bRank;
+      if (aCur !== bCur) return aCur.localeCompare(bCur);
+
+      const aAcc =
+        String(a.iban || "").replace(/\s+/g, "").toUpperCase() ||
+        String(a.bankName || "").trim().toUpperCase();
+      const bAcc =
+        String(b.iban || "").replace(/\s+/g, "").toUpperCase() ||
+        String(b.bankName || "").trim().toUpperCase();
+      if (aAcc !== bAcc) return aAcc.localeCompare(bAcc);
+
       const aStart = String(a.periodStart || a.periodEnd || "");
       const bStart = String(b.periodStart || b.periodEnd || "");
       if (aStart !== bStart) return aStart.localeCompare(bStart);

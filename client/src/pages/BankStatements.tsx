@@ -236,9 +236,19 @@ export default function BankStatements() {
 
   const handleUploadFiles = useCallback(
     async (filesList: FileList | File[]) => {
-      const arr = Array.from(filesList);
+      const rawArr = Array.from(filesList);
+      if (rawArr.length === 0) return;
+
+      const seenBatch = new Set<string>();
+      const arr = rawArr.filter((f) => {
+        const sig = `${f.name}:${f.size}:${f.lastModified}`;
+        if (seenBatch.has(sig)) return false;
+        seenBatch.add(sig);
+        return true;
+      });
       if (arr.length === 0) return;
 
+      const hadModalOpen = showUploadModal;
       setShowUploadModal(true);
       setIsUploading(true);
       try {
@@ -260,6 +270,7 @@ export default function BankStatements() {
         }
 
         const uploaded = payload?.files || [];
+        const serverSkipped = Number(payload?.skippedDuplicates || 0);
         const defaultAccount = savedAccounts[0];
 
         const nextDrafts: DraftStatement[] = uploaded.map((u: any) => {
@@ -309,9 +320,84 @@ export default function BankStatements() {
           };
         });
 
-        setDrafts((prev) => [...prev, ...nextDrafts]);
+        const isSameDraftOrExisting = (cand: DraftStatement, ex: any) => {
+          const cName = String(cand.fileName || "").trim().toLowerCase();
+          const eName = String(ex.fileName || "").trim().toLowerCase();
+          if (cName && eName && cName === eName) {
+            if (!cand.fileSize || !ex.fileSize || Number(cand.fileSize) === Number(ex.fileSize)) {
+              return true;
+            }
+          }
+          const cIban = String(cand.iban || "").replace(/\s+/g, "").toUpperCase();
+          const eIban = String(ex.iban || "").replace(/\s+/g, "").toUpperCase();
+          const cCur = String(cand.currency || "RON").toUpperCase();
+          const eCur = String(ex.currency || "RON").toUpperCase();
+          if (
+            cIban &&
+            cIban === eIban &&
+            cCur === eCur &&
+            cand.statementMonth === ex.statementMonth &&
+            cand.periodStart &&
+            cand.periodStart === ex.periodStart &&
+            cand.periodEnd &&
+            cand.periodEnd === ex.periodEnd
+          ) {
+            const cOpen = cand.openingBalance !== "" ? Number(cand.openingBalance).toFixed(2) : null;
+            const eOpen =
+              ex.openingBalance !== null && ex.openingBalance !== undefined && ex.openingBalance !== ""
+                ? Number(ex.openingBalance).toFixed(2)
+                : null;
+            const cClose = cand.closingBalance !== "" ? Number(cand.closingBalance).toFixed(2) : null;
+            const eClose =
+              ex.closingBalance !== null && ex.closingBalance !== undefined && ex.closingBalance !== ""
+                ? Number(ex.closingBalance).toFixed(2)
+                : null;
+            if ((cOpen !== null || cClose !== null) && cOpen === eOpen && cClose === eClose) {
+              return true;
+            }
+          }
+          return false;
+        };
+
+        let localSkipped = 0;
+        const uniqueNextDrafts: DraftStatement[] = [];
+        for (const nd of nextDrafts) {
+          const dupInExisting = allItems.some((ex: any) => isSameDraftOrExisting(nd, ex));
+          const dupInDrafts =
+            drafts.some((ex) => isSameDraftOrExisting(nd, ex)) ||
+            uniqueNextDrafts.some((ex) => isSameDraftOrExisting(nd, ex));
+          if (dupInExisting || dupInDrafts) {
+            localSkipped += 1;
+          } else {
+            uniqueNextDrafts.push(nd);
+          }
+        }
+
+        const totalSkipped = serverSkipped + localSkipped;
+
+        if (uniqueNextDrafts.length === 0) {
+          if (totalSkipped > 0) {
+            toast.info(
+              totalSkipped === 1
+                ? "Extrasul există deja în evidență (dublură ignorată)."
+                : `Toate cele ${totalSkipped} extrase există deja în evidență (dubluri ignorate).`
+            );
+          }
+          if (!hadModalOpen && drafts.length === 0) {
+            setShowUploadModal(false);
+          }
+          return;
+        }
+
+        setDrafts((prev) => [...prev, ...uniqueNextDrafts]);
         toast.success(
-          `${nextDrafts.length} ${nextDrafts.length === 1 ? "extras încărcat" : "extrase încărcate"} — verifică detaliile și salvează`
+          totalSkipped > 0
+            ? `${uniqueNextDrafts.length} ${
+                uniqueNextDrafts.length === 1 ? "extras nou încărcat" : "extrase noi încărcate"
+              } (${totalSkipped} ${totalSkipped === 1 ? "dublură ignorată" : "dubluri ignorate"})`
+            : `${uniqueNextDrafts.length} ${
+                uniqueNextDrafts.length === 1 ? "extras încărcat" : "extrase încărcate"
+              } — verifică detaliile și salvează`
         );
       } catch (err: any) {
         toast.error(err?.message || "Eroare la încărcare");
@@ -320,7 +406,7 @@ export default function BankStatements() {
         if (fileInputRef.current) fileInputRef.current.value = "";
       }
     },
-    [savedAccounts, currentYm]
+    [savedAccounts, currentYm, allItems, drafts, showUploadModal]
   );
 
   const updateDraft = (uid: string, patch: Partial<DraftStatement>) => {
@@ -346,8 +432,10 @@ export default function BankStatements() {
 
     setIsSaving(true);
     try {
+      let savedCount = 0;
+      let skippedCount = 0;
       for (const d of drafts) {
-        await createMutation.mutateAsync({
+        const res: any = await createMutation.mutateAsync({
           bankName: d.bankName.trim(),
           iban: d.iban.trim() || null,
           currency: d.currency.toUpperCase(),
@@ -367,6 +455,8 @@ export default function BankStatements() {
           fileSize: d.fileSize,
           notes: d.notes.trim() || null,
         });
+        if (res?.skippedDuplicate) skippedCount += 1;
+        else savedCount += 1;
       }
 
       await Promise.all([
@@ -374,11 +464,25 @@ export default function BankStatements() {
         utils.accountantPortal.getData.invalidate(),
       ]);
 
-      toast.success(
-        drafts.length === 1
-          ? "Extrasul de cont a fost salvat și publicat în Portalul Contabil!"
-          : `${drafts.length} extrase de cont au fost salvate și publicate în Portalul Contabil!`
-      );
+      if (savedCount === 0 && skippedCount > 0) {
+        toast.info(
+          skippedCount === 1
+            ? "Extrasul exista deja în evidență (dublură ignorată)."
+            : `Toate cele ${skippedCount} extrase existau deja în evidență (dubluri ignorate).`
+        );
+      } else if (skippedCount > 0) {
+        toast.success(
+          `${savedCount} ${
+            savedCount === 1 ? "extras salvat" : "extrase salvate"
+          } (${skippedCount} ${skippedCount === 1 ? "dublură ignorată" : "dubluri ignorate"}).`
+        );
+      } else {
+        toast.success(
+          savedCount === 1
+            ? "Extrasul de cont a fost salvat!"
+            : `${savedCount} extrase de cont au fost salvate!`
+        );
+      }
       setDrafts([]);
       setShowUploadModal(false);
     } catch (err: any) {
@@ -478,12 +582,13 @@ export default function BankStatements() {
       className="p-3 sm:p-5 max-w-full space-y-4 overflow-x-hidden"
       onDragOver={(e) => {
         e.preventDefault();
-        setIsDragging(true);
+        if (!showUploadModal) setIsDragging(true);
       }}
       onDragLeave={() => setIsDragging(false)}
       onDrop={(e) => {
         e.preventDefault();
         setIsDragging(false);
+        if (showUploadModal) return;
         if (e.dataTransfer.files?.length) handleUploadFiles(e.dataTransfer.files);
       }}
     >
@@ -1004,6 +1109,14 @@ export default function BankStatements() {
       {showUploadModal && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 dark:bg-black/70 backdrop-blur-sm p-3 sm:p-5 overscroll-contain"
+          onDragOver={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+          }}
+          onDrop={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+          }}
           onClick={(e) => {
             if (e.target === e.currentTarget && !isSaving && !isUploading) {
               setShowUploadModal(false);
@@ -1039,9 +1152,13 @@ export default function BankStatements() {
             <div className="p-4 sm:p-5 overflow-y-auto flex-1 space-y-4 overscroll-contain">
               <div
                 onClick={() => !isUploading && fileInputRef.current?.click()}
-                onDragOver={(e) => e.preventDefault()}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                }}
                 onDrop={(e) => {
                   e.preventDefault();
+                  e.stopPropagation();
                   if (e.dataTransfer.files?.length) handleUploadFiles(e.dataTransfer.files);
                 }}
                 className="rounded-[16px] border border-dashed border-black/[0.14] dark:border-white/[0.16] bg-[#fafafa] dark:bg-[#2c2c2e]/45 hover:bg-[#f2f2f7] dark:hover:bg-[#2c2c2e]/80 p-5 text-center transition-all cursor-pointer"

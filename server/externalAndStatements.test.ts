@@ -5,7 +5,11 @@ import {
   extractExternalInvoiceMetadata,
   extractBankStatementMetadata,
 } from "./uploadRoute";
-import { detectBankFromIban } from "./bankStatementsRouter";
+import {
+  detectBankFromIban,
+  findDuplicateBankStatement,
+} from "./bankStatementsRouter";
+import { groupStatementsByMonth } from "../client/src/lib/statementMonthGroups";
 import { detectPartnerCountry, toSagaXmlBuffer } from "./sagaXmlGenerator";
 import {
   guessMimeTypeFromName,
@@ -304,5 +308,150 @@ describe("External Non-SPV Invoice & Bank Statement Parsers", () => {
     expect(extracted.currency).toBe("EUR");
     expect(extracted.total).toBe("391.71");
     expect(extracted.totalVAT).toBe("0.00");
+  });
+
+  it("blocks duplicate bank statements on import while allowing distinct dates and currencies", () => {
+    const existing = [
+      {
+        id: 17,
+        bankName: "UniCredit Bank",
+        iban: "RO04BACX0000001999343002",
+        currency: "EUR",
+        statementMonth: "2026-09",
+        periodStart: "2026-09-09",
+        periodEnd: "2026-09-09",
+        openingBalance: "40.00",
+        closingBalance: "540.00",
+        fileName: "RO04BACX0000001999343002_EUR_09092026_09092026_02122026112106132.pdf",
+        fileSize: 143902,
+      },
+    ];
+
+    // 1. Exact same file re-uploaded
+    expect(
+      findDuplicateBankStatement(
+        {
+          iban: "RO04BACX0000001999343002",
+          currency: "EUR",
+          statementMonth: "2026-09",
+          periodStart: "2026-09-09",
+          periodEnd: "2026-09-09",
+          openingBalance: "40.00",
+          closingBalance: "540.00",
+          fileName: "RO04BACX0000001999343002_EUR_09092026_09092026_02122026112106132.pdf",
+          fileSize: 143902,
+        },
+        existing
+      )?.id
+    ).toBe(17);
+
+    // 2. Same accounting statement re-exported under a different filename
+    expect(
+      findDuplicateBankStatement(
+        {
+          iban: "RO04 BACX 0000 0019 9934 3002",
+          currency: "eur",
+          statementMonth: "2026-09",
+          periodStart: "2026-09-09",
+          periodEnd: "2026-09-09",
+          openingBalance: 40,
+          closingBalance: 540,
+          fileName: "extras_unicredit_copie.pdf",
+          fileSize: 144000,
+        },
+        existing
+      )?.id
+    ).toBe(17);
+
+    // 3. Different currency on the SAME date (RON vs EUR on 2026-09-09) is NOT a duplicate
+    expect(
+      findDuplicateBankStatement(
+        {
+          iban: "RO31BACX0000001999343001",
+          currency: "RON",
+          statementMonth: "2026-09",
+          periodStart: "2026-09-09",
+          periodEnd: "2026-09-09",
+          openingBalance: "104.96",
+          closingBalance: "55.96",
+          fileName: "RO31BACX0000001999343001_RON_09092026_09092026_15102026113156025.pdf",
+          fileSize: 144152,
+        },
+        existing
+      )
+    ).toBeNull();
+
+    // 4. Next day on the SAME EUR IBAN is NOT a duplicate
+    expect(
+      findDuplicateBankStatement(
+        {
+          iban: "RO04BACX0000001999343002",
+          currency: "EUR",
+          statementMonth: "2026-09",
+          periodStart: "2026-09-17",
+          periodEnd: "2026-09-17",
+          openingBalance: "540.00",
+          closingBalance: "680.00",
+          fileName: "RO04BACX0000001999343002_EUR_17092026_17092026_02122026112106297.pdf",
+          fileSize: 144365,
+        },
+        existing
+      )
+    ).toBeNull();
+  });
+
+  it("sorts bank statements by currency (RON -> EUR -> USD) and chronologically within each accounting month", () => {
+    const grouped = groupStatementsByMonth([
+      {
+        id: 1,
+        statementMonth: "2026-09",
+        currency: "EUR",
+        iban: "RO04BACX0000001999343002",
+        periodStart: "2026-09-08",
+        periodEnd: "2026-09-08",
+      },
+      {
+        id: 2,
+        statementMonth: "2026-09",
+        currency: "RON",
+        iban: "RO31BACX0000001999343001",
+        periodStart: "2026-09-18",
+        periodEnd: "2026-09-18",
+      },
+      {
+        id: 3,
+        statementMonth: "2026-09",
+        currency: "USD",
+        iban: "RO99BACX0000001999343003",
+        periodStart: "2026-09-01",
+        periodEnd: "2026-09-01",
+      },
+      {
+        id: 4,
+        statementMonth: "2026-09",
+        currency: "RON",
+        iban: "RO31BACX0000001999343001",
+        periodStart: "2026-09-02",
+        periodEnd: "2026-09-02",
+      },
+      {
+        id: 5,
+        statementMonth: "2026-09",
+        currency: "EUR",
+        iban: "RO04BACX0000001999343002",
+        periodStart: "2026-09-07",
+        periodEnd: "2026-09-07",
+      },
+    ]);
+
+    expect(grouped).toHaveLength(1);
+    expect(grouped[0].items.map((i) => `${i.currency}:${i.periodStart}`)).toEqual([
+      "RON:2026-09-02",
+      "RON:2026-09-18",
+      "EUR:2026-09-07",
+      "EUR:2026-09-08",
+      "USD:2026-09-01",
+    ]);
+    expect(grouped[0].accounts.map((a) => a.currency)).toEqual(["RON", "EUR", "USD"]);
   });
 });
