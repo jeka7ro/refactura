@@ -34,8 +34,28 @@ async function assertOpenBankingWriteAccess(ctx: any, tenantId: number) {
 }
 
 function extractRequestOrigin(req: any, explicitOrigin?: string | null): string {
+  const envCb = String(process.env.OPEN_BANKING_CALLBACK_URL || "").trim();
+  if (envCb && /^https:\/\/[A-Za-z0-9._:-]+/i.test(envCb)) {
+    try {
+      return new URL(envCb).origin;
+    } catch {}
+  }
+
+  // Enable Banking Production requires https:// redirect URLs; if running on localhost and SPV_CALLBACK_URL has the live https origin, prefer that https origin
+  const spvCb = String(process.env.SPV_CALLBACK_URL || "").trim();
+  let fallbackHttpsOrigin = "";
+  if (spvCb && /^https:\/\/[A-Za-z0-9._:-]+/i.test(spvCb)) {
+    try {
+      fallbackHttpsOrigin = new URL(spvCb).origin;
+    } catch {}
+  }
+
   if (explicitOrigin && /^https?:\/\/[A-Za-z0-9._:-]+$/i.test(explicitOrigin.trim())) {
-    return explicitOrigin.trim().replace(/\/+$/, "");
+    const cleanExp = explicitOrigin.trim().replace(/\/+$/, "");
+    if (/^http:\/\/(localhost|127\.0\.0\.1)/i.test(cleanExp) && fallbackHttpsOrigin) {
+      return fallbackHttpsOrigin;
+    }
+    return cleanExp;
   }
   const protoHeader = String(req?.headers?.["x-forwarded-proto"] || "")
     .split(",")[0]
@@ -45,11 +65,12 @@ function extractRequestOrigin(req: any, explicitOrigin?: string | null): string 
   )
     .split(",")[0]
     .trim();
-  const proto =
-    protoHeader ||
-    (hostHeader.startsWith("localhost") || hostHeader.startsWith("127.0.0.1")
-      ? "http"
-      : "https");
+  const isLocalHost =
+    hostHeader.startsWith("localhost") || hostHeader.startsWith("127.0.0.1");
+  if (isLocalHost && fallbackHttpsOrigin) {
+    return fallbackHttpsOrigin;
+  }
+  const proto = protoHeader || (isLocalHost ? "http" : "https");
   return `${proto}://${hostHeader}`;
 }
 

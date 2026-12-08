@@ -93,6 +93,7 @@ export default function OpenBankingModal({
   const [customPrivateKey, setCustomPrivateKey] = useState("");
   const [autoSyncEnabled, setAutoSyncEnabled] = useState(true);
   const [copiedCallback, setCopiedCallback] = useState(false);
+  const [copiedCert, setCopiedCert] = useState(false);
 
   const [country, setCountry] = useState("RO");
   const [psuType, setPsuType] = useState<"business" | "personal">("business");
@@ -205,6 +206,9 @@ export default function OpenBankingModal({
   });
 
   const callbackUrl = useMemo(() => {
+    if (statusQuery.data?.callbackUrl && statusQuery.data.callbackUrl.startsWith("https://")) {
+      return statusQuery.data.callbackUrl;
+    }
     if (typeof window !== "undefined" && window.location?.origin) {
       return `${window.location.origin}/api/open-banking/callback`;
     }
@@ -361,19 +365,40 @@ export default function OpenBankingModal({
 
                       <div className="flex items-center gap-2 shrink-0 flex-wrap">
                         {statusQuery.data?.publicCertPem && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              downloadPemFile(
-                                statusQuery.data!.publicCertPem!,
-                                "enable-banking-cert.pem"
-                              )
-                            }
-                            className="apple-btn-glass h-8 px-3 rounded-full inline-flex items-center gap-1.5 text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer"
-                          >
-                            <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                            <span>Descarcă .pem</span>
-                          </button>
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                navigator.clipboard.writeText(
+                                  statusQuery.data!.publicCertPem!
+                                );
+                                setCopiedCert(true);
+                                toast.success("Textul certificatului PEM a fost copiat!");
+                                setTimeout(() => setCopiedCert(false), 1800);
+                              }}
+                              className="apple-btn-glass h-8 px-3 rounded-full inline-flex items-center gap-1.5 text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer"
+                            >
+                              {copiedCert ? (
+                                <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                              ) : (
+                                <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                              )}
+                              <span>Copiază PEM</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                downloadPemFile(
+                                  statusQuery.data!.publicCertPem!,
+                                  "enable-banking-cert.pem"
+                                )
+                              }
+                              className="apple-btn-glass h-8 px-3 rounded-full inline-flex items-center gap-1.5 text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer"
+                            >
+                              <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>Descarcă .pem</span>
+                            </button>
+                          </>
                         )}
                         <button
                           type="button"

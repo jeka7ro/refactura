@@ -1,5 +1,14 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-08 17:25 — Buton 1-click `Copiază PEM` și Redirect URL HTTPS automat pentru Enable Banking Production
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - Adăugat butonul 1-click `Copiază PEM` în `client/src/components/OpenBankingModal.tsx` pentru lipirea directă a certificatului public X.509 în câmpul `5. Put your newly generated public certificate here.` din Enable Banking Control Panel.
+  - Actualizat `extractRequestOrigin` în `server/openBankingRouter.ts` și afișarea `callbackUrl` în `OpenBankingModal.tsx` astfel încât pe `localhost` să prefere originea `https://` de producție (`OPEN_BANKING_CALLBACK_URL` sau originea `SPV_CALLBACK_URL`), conform cerinței stricte HTTPS din Enable Banking Production.
+- **Fișiere:** `server/openBankingRouter.ts`, `client/src/components/OpenBankingModal.tsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npm run build` (`0` erori), fără `git push`.
+
 ### 2026-12-08 17:01 — Integrare completă Open Banking PSD2 (Enable Banking AIS) pentru UniCredit Bank și bănci RO/UE + sincronizare automată și reconciliere facturi
 - **Autor:** Antigravity
 - **Ce s-a făcut:**
