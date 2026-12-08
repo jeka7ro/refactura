@@ -1,5 +1,14 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-08 21:10 — Programare verificare automată bancă/casă zilnic la ora 08:00 dimineața (`Europe/Bucharest`)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - Înlocuit intervalul mobil de 6 ore din `startOpenBankingCron` (`server/openBankingService.ts`) cu programare fixă `node-cron` la **`0 8 * * *` (`timezone: "Europe/Bucharest"`)**, astfel încât verificarea soldurilor bancare, importul extraselor zilnice PSD2 și bifarea automată a facturilor încasate/achitate să ruleze zilnic la ora **08:00 dimineața**.
+  - Actualizat eticheta programului de sincronizare automată în `client/src/components/OpenBankingModal.tsx` (`Verificare automată zilnic la 08:00`).
+- **Fișiere:** `server/openBankingService.ts`, `client/src/components/OpenBankingModal.tsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npx vitest run server/externalAndStatements.test.ts` (`21/21` passed), `npm run build` (`0` erori), fără `git push`.
+
 ### 2026-12-08 21:08 — Selector în aplicație la printarea mai multor extrase: `Toate pe o pagină (cumulat)` vs `Separat (fiecare extras individual)`
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

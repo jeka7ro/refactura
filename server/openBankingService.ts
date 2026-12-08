@@ -1,4 +1,5 @@
 import crypto from "crypto";
+import cron from "node-cron";
 import { SignJWT } from "jose";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { bankStatements } from "../drizzle/schema";
@@ -1669,7 +1670,7 @@ export async function disconnectOpenBankingConnection(
   );
 }
 
-// ─── PSD2 Background Auto-Sync (Every 6 Hours — Max 4x/24h per PSD2 RTS Art. 36) ─
+// ─── PSD2 Daily Morning Auto-Sync (08:00 Europe/Bucharest) ───────────────────
 
 let _obCronStarted = false;
 
@@ -1677,9 +1678,9 @@ export function startOpenBankingCron(): void {
   if (_obCronStarted) return;
   _obCronStarted = true;
 
-  const SIX_HOURS_MS = 6 * 60 * 60 * 1000;
   const runScheduledSync = async () => {
     try {
+      console.log("[OpenBanking Cron] Starting daily 08:00 bank & cash verification...");
       const db = await getDb();
       if (!db) return;
       await ensureOpenBankingTables(db);
@@ -1693,20 +1694,26 @@ export function startOpenBankingCron(): void {
           sql`SELECT autoSyncEnabled FROM openBankingConfigs WHERE tenantId = ${tid} LIMIT 1`
         );
         if (cfgRows?.[0] && Number(cfgRows[0].autoSyncEnabled) === 0) continue;
-        await syncOpenBankingConnection(db, tid, undefined, {
+        const res = await syncOpenBankingConnection(db, tid, undefined, {
           daysBack: 30,
           isBackgroundCron: true,
         }).catch((e) => {
           console.warn(`[OpenBanking Cron] Tenant ${tid} sync skipped:`, e?.message || e);
+          return null;
         });
+        if (res) {
+          console.log(
+            `[OpenBanking Cron] Tenant ${tid} 08:00 sync done: accounts=${res.syncedAccounts}, newTx=${res.newTransactions}, autoReconciled=${res.autoReconciledInvoices}`
+          );
+        }
       }
     } catch (err: any) {
       console.warn("[OpenBanking Cron] Error:", err?.message || err);
     }
   };
 
-  const timer = setInterval(runScheduledSync, SIX_HOURS_MS);
-  if (typeof (timer as any).unref === "function") {
-    (timer as any).unref();
-  }
+  // Rulare zilnică la ora 08:00 dimineața (ora României — Europe/Bucharest)
+  cron.schedule("0 8 * * *", runScheduledSync, {
+    timezone: "Europe/Bucharest",
+  });
 }
