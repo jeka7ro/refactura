@@ -1,0 +1,1411 @@
+import crypto from "crypto";
+import { SignJWT } from "jose";
+import { and, eq, inArray, sql } from "drizzle-orm";
+import { bankStatements } from "../drizzle/schema";
+import { getDb } from "./db";
+import { getEffectiveJwtSecret } from "./session";
+import { detectBankFromIban, ensureBankStatementsTable } from "./bankStatementsRouter";
+import { ensureBankStatementTransactionsTable } from "./bankStatementTransactions";
+import {
+  reconcileTenantBankTransactions,
+  rollbackReconciliationsForStatements,
+} from "./bankInvoiceReconciliation";
+
+const ENABLE_BANKING_API_BASE = "https://api.enablebanking.com";
+
+export interface EnableBankingCredentials {
+  applicationId: string;
+  privateKeyPem: string;
+  publicCertPem?: string | null;
+  source: "tenant" | "env";
+}
+
+export interface EnableBankingAspsp {
+  name: string;
+  country: string;
+  bic?: string | null;
+  logo?: string | null;
+  psuTypes: Array<"business" | "personal">;
+  maxConsentValiditySeconds: number | null;
+}
+
+export interface MappedPsd2Transaction {
+  externalId: string;
+  txDate: string;
+  currency: string;
+  direction: "credit" | "debit";
+  operationType: "incasare" | "plata" | "card" | "comision" | "schimb_valutar";
+  amount: number;
+  debit: number | null;
+  credit: number | null;
+  runningBalance: number | null;
+  counterparty: string | null;
+  counterpartyCui: string | null;
+  counterpartyIban: string | null;
+  counterpartyBank: string | null;
+  reference: string | null;
+  operationRef: string;
+  rawDescription: string;
+}
+
+// ─── DER ASN.1 helpers for RFC-5280 Self-Signed X.509 v3 Certificate ──────────
+
+function derEncodeLength(len: number): Buffer {
+  if (len < 128) return Buffer.from([len]);
+  const bytes: number[] = [];
+  let n = len;
+  while (n > 0) {
+    bytes.unshift(n & 0xff);
+    n >>= 8;
+  }
+  return Buffer.from([0x80 | bytes.length, ...bytes]);
+}
+
+function derWrap(tag: number, content: Buffer): Buffer {
+  return Buffer.concat([Buffer.from([tag]), derEncodeLength(content.length), content]);
+}
+
+function derSequence(items: Buffer[]): Buffer {
+  return derWrap(0x30, Buffer.concat(items));
+}
+
+function derSet(items: Buffer[]): Buffer {
+  return derWrap(0x31, Buffer.concat(items));
+}
+
+function derUtcTime(date: Date): Buffer {
+  const yy = String(date.getUTCFullYear() % 100).padStart(2, "0");
+  const mm = String(date.getUTCMonth() + 1).padStart(2, "0");
+  const dd = String(date.getUTCDate()).padStart(2, "0");
+  const hh = String(date.getUTCHours()).padStart(2, "0");
+  const mi = String(date.getUTCMinutes()).padStart(2, "0");
+  const ss = String(date.getUTCSeconds()).padStart(2, "0");
+  return derWrap(0x17, Buffer.from(`${yy}${mm}${dd}${hh}${mi}${ss}Z`, "ascii"));
+}
+
+function derRdnAttr(oidBytes: number[], utf8Value: string): Buffer {
+  const oid = derWrap(0x06, Buffer.from(oidBytes));
+  const val = derWrap(0x0c, Buffer.from(utf8Value, "utf8"));
+  return derSet([derSequence([oid, val])]);
+}
+
+export function generateEnableBankingKeyAndCert(commonName = "Smart Invoice PSD2"): {
+  privateKeyPem: string;
+  publicCertPem: string;
+  fingerprintSha256: string;
+} {
+  const { publicKey, privateKey } = crypto.generateKeyPairSync("rsa", {
+    modulusLength: 2048,
+  });
+
+  const privateKeyPem = privateKey
+    .export({ type: "pkcs8", format: "pem" })
+    .toString();
+
+  const versionExplicit = derWrap(0xa0, Buffer.from([0x02, 0x01, 0x02])); // v3 (2)
+  const serialRaw = crypto.randomBytes(16);
+  serialRaw[0] = (serialRaw[0] & 0x7f) | 0x01; // positive non-zero DER INTEGER
+  const serialNumber = derWrap(0x02, serialRaw);
+
+  // sha256WithRSAEncryption (1.2.840.113549.1.1.11) + NULL
+  const sigAlg = derSequence([
+    derWrap(0x06, Buffer.from([0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0b])),
+    Buffer.from([0x05, 0x00]),
+  ]);
+
+  const cleanCn = String(commonName || "Smart Invoice PSD2").slice(0, 60);
+  const nameSeq = derSequence([
+    derRdnAttr([0x55, 0x04, 0x06], "RO"), // C=RO
+    derRdnAttr([0x55, 0x04, 0x0a], "Smart Invoice"), // O=Smart Invoice
+    derRdnAttr([0x55, 0x04, 0x03], cleanCn), // CN=...
+  ]);
+
+  const now = new Date(Date.now() - 5 * 60 * 1000);
+  const notAfter = new Date(now.getTime() + 5 * 365 * 24 * 60 * 60 * 1000); // 5 years
+  const validity = derSequence([derUtcTime(now), derUtcTime(notAfter)]);
+
+  const spkiDer = publicKey.export({ type: "spki", format: "der" }) as Buffer;
+
+  const tbsCert = derSequence([
+    versionExplicit,
+    serialNumber,
+    sigAlg,
+    nameSeq,
+    validity,
+    nameSeq,
+    spkiDer,
+  ]);
+
+  const signature = crypto.sign("sha256", tbsCert, privateKey);
+  const sigBitString = derWrap(0x03, Buffer.concat([Buffer.from([0x00]), signature]));
+
+  const certDer = derSequence([tbsCert, sigAlg, sigBitString]);
+  const b64 = certDer.toString("base64");
+  const lines = b64.match(/.{1,64}/g) || [b64];
+  const publicCertPem = `-----BEGIN CERTIFICATE-----\n${lines.join("\n")}\n-----END CERTIFICATE-----\n`;
+
+  const x509 = new crypto.X509Certificate(publicCertPem);
+  return {
+    privateKeyPem,
+    publicCertPem,
+    fingerprintSha256: x509.fingerprint256,
+  };
+}
+
+// ─── Enable Banking RS256 JWT & HTTP Client ───────────────────────────────────
+
+export async function createEnableBankingJwt(
+  creds: Pick<EnableBankingCredentials, "applicationId" | "privateKeyPem">,
+  ttlSeconds = 3600
+): Promise<string> {
+  const cleanAppId = String(creds.applicationId || "").trim();
+  const cleanPem = String(creds.privateKeyPem || "")
+    .replace(/\\n/g, "\n")
+    .trim();
+
+  if (!cleanAppId || !cleanPem) {
+    throw new Error("Lipsesc Application ID sau cheia privată RSA pentru Enable Banking.");
+  }
+
+  let keyObj: crypto.KeyObject;
+  try {
+    keyObj = crypto.createPrivateKey(cleanPem);
+  } catch {
+    throw new Error("Cheia privată RSA nu este un fișier PEM valid.");
+  }
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  return new SignJWT({
+    iss: "enablebanking.com",
+    aud: "api.enablebanking.com",
+    iat: nowSec,
+    exp: nowSec + Math.max(60, Math.min(86400, ttlSeconds)),
+  })
+    .setProtectedHeader({
+      typ: "JWT",
+      alg: "RS256",
+      kid: cleanAppId,
+    })
+    .sign(keyObj);
+}
+
+async function enableBankingRequest<T = any>(
+  creds: EnableBankingCredentials,
+  method: "GET" | "POST" | "DELETE",
+  endpointPath: string,
+  options?: {
+    body?: any;
+    psuIp?: string | null;
+    psuUserAgent?: string | null;
+  }
+): Promise<T> {
+  const jwt = await createEnableBankingJwt(creds);
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${jwt}`,
+    Accept: "application/json",
+  };
+  if (options?.body !== undefined) {
+    headers["Content-Type"] = "application/json";
+  }
+  if (options?.psuIp) {
+    headers["Psu-Ip-Address"] = String(options.psuIp).split(",")[0].trim();
+  }
+  if (options?.psuUserAgent) {
+    headers["Psu-User-Agent"] = String(options.psuUserAgent).slice(0, 250);
+  }
+
+  const res = await fetch(`${ENABLE_BANKING_API_BASE}${endpointPath}`, {
+    method,
+    headers,
+    body: options?.body !== undefined ? JSON.stringify(options.body) : undefined,
+  });
+
+  const text = await res.text();
+  let parsed: any = null;
+  if (text) {
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      parsed = { raw: text };
+    }
+  }
+
+  if (!res.ok) {
+    const detail =
+      parsed?.detail ||
+      parsed?.message ||
+      parsed?.error_description ||
+      parsed?.error ||
+      (typeof parsed?.raw === "string" ? parsed.raw.slice(0, 200) : "") ||
+      `HTTP ${res.status}`;
+    throw new Error(`Enable Banking API (${res.status}): ${detail}`);
+  }
+
+  return parsed as T;
+}
+
+// ─── Signed OAuth State (HMAC-SHA256 CSRF Protection) ─────────────────────────
+
+export function createOpenBankingOAuthState(tenantId: number): string {
+  const nonce = crypto.randomBytes(12).toString("hex");
+  const expiresAt = Date.now() + 30 * 60 * 1000; // 30 minutes for bank SCA approval
+  const payload = `${tenantId}:${nonce}:${expiresAt}`;
+  const sig = crypto
+    .createHmac("sha256", getEffectiveJwtSecret())
+    .update(payload)
+    .digest("hex");
+  return `${payload}.${sig}`;
+}
+
+export function verifyOpenBankingOAuthState(stateStr: string): {
+  tenantId: number;
+  nonce: string;
+} | null {
+  try {
+    if (!stateStr) return null;
+    const dotIdx = stateStr.lastIndexOf(".");
+    if (dotIdx <= 0) return null;
+    const payload = stateStr.slice(0, dotIdx);
+    const sig = stateStr.slice(dotIdx + 1);
+    const [tStr, nonce, expStr] = payload.split(":");
+    const tenantId = parseInt(tStr, 10);
+    const expiresAt = parseInt(expStr, 10);
+    if (!Number.isFinite(tenantId) || tenantId <= 0 || !nonce || !Number.isFinite(expiresAt)) {
+      return null;
+    }
+    if (Date.now() > expiresAt) return null;
+
+    const expected = crypto
+      .createHmac("sha256", getEffectiveJwtSecret())
+      .update(payload)
+      .digest("hex");
+    if (
+      sig.length !== expected.length ||
+      !crypto.timingSafeEqual(Buffer.from(sig, "utf8"), Buffer.from(expected, "utf8"))
+    ) {
+      return null;
+    }
+    return { tenantId, nonce };
+  } catch {
+    return null;
+  }
+}
+
+// ─── Database Schema Initialization ───────────────────────────────────────────
+
+let _obTablesEnsured = false;
+
+export async function ensureOpenBankingTables(db: any): Promise<void> {
+  if (_obTablesEnsured || !db) return;
+  try {
+    await db.execute(sql`
+      CREATE TABLE IF NOT EXISTS openBankingConfigs (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        tenantId INT NOT NULL,
+        provider VARCHAR(32) NOT NULL DEFAULT 'enable_banking',
+        applicationId VARCHAR(128) NULL,
+        privateKeyPem TEXT NULL,
+        publicCertPem TEXT NULL,
+        autoSyncEnabled TINYINT(1) NOT NULL DEFAULT 1,
+        createdAt TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updatedAt TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        UNIQUE KEY uk_ob_cfg_tenant (tenantId)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+
+    await db.execute(sql`
+      CREATE TABLE IF NOT EXISTS openBankingConnections (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        tenantId INT NOT NULL,
+        provider VARCHAR(32) NOT NULL DEFAULT 'enable_banking',
+        state VARCHAR(180) NOT NULL,
+        authorizationId VARCHAR(128) NULL,
+        sessionId VARCHAR(128) NULL,
+        aspspName VARCHAR(160) NOT NULL,
+        aspspCountry VARCHAR(8) NOT NULL DEFAULT 'RO',
+        psuType VARCHAR(24) NOT NULL DEFAULT 'business',
+        status VARCHAR(24) NOT NULL DEFAULT 'pending',
+        validUntil VARCHAR(40) NULL,
+        returnPath VARCHAR(160) NOT NULL DEFAULT '/extrase-cont',
+        lastSyncedAt TIMESTAMP NULL,
+        lastError TEXT NULL,
+        createdAt TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updatedAt TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        UNIQUE KEY uk_ob_conn_state (state),
+        INDEX idx_ob_conn_tenant (tenantId, status)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+
+    await db.execute(sql`
+      CREATE TABLE IF NOT EXISTS openBankingAccounts (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        tenantId INT NOT NULL,
+        connectionId INT NOT NULL,
+        accountUid VARCHAR(160) NOT NULL,
+        iban VARCHAR(64) NULL,
+        currency VARCHAR(10) NOT NULL DEFAULT 'RON',
+        accountName VARCHAR(200) NULL,
+        aspspName VARCHAR(160) NOT NULL,
+        latestBalance DECIMAL(14, 2) NULL,
+        balanceType VARCHAR(40) NULL,
+        balanceUpdatedAt TIMESTAMP NULL,
+        lastSyncedAt TIMESTAMP NULL,
+        syncedTxCount INT NOT NULL DEFAULT 0,
+        createdAt TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updatedAt TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        UNIQUE KEY uk_ob_acc_tenant_uid (tenantId, accountUid),
+        INDEX idx_ob_acc_conn (tenantId, connectionId)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+
+    _obTablesEnsured = true;
+  } catch (err: any) {
+    console.error("[OpenBanking] Failed to ensure tables:", err?.message || err);
+  }
+}
+
+export async function resolveTenantEnableBankingCredentials(
+  db: any,
+  tenantId: number
+): Promise<EnableBankingCredentials | null> {
+  await ensureOpenBankingTables(db);
+  const [rows]: any = await db.execute(
+    sql`SELECT applicationId, privateKeyPem, publicCertPem FROM openBankingConfigs WHERE tenantId = ${tenantId} LIMIT 1`
+  );
+  const row = rows?.[0];
+  if (
+    row?.applicationId &&
+    String(row.applicationId).trim() &&
+    row?.privateKeyPem &&
+    String(row.privateKeyPem).trim()
+  ) {
+    return {
+      applicationId: String(row.applicationId).trim(),
+      privateKeyPem: String(row.privateKeyPem).trim(),
+      publicCertPem: row.publicCertPem ? String(row.publicCertPem) : null,
+      source: "tenant",
+    };
+  }
+
+  const envAppId = String(process.env.ENABLE_BANKING_APP_ID || "").trim();
+  const envKey = String(process.env.ENABLE_BANKING_PRIVATE_KEY || "")
+    .replace(/\\n/g, "\n")
+    .trim();
+  if (envAppId && envKey) {
+    return {
+      applicationId: envAppId,
+      privateKeyPem: envKey,
+      publicCertPem: null,
+      source: "env",
+    };
+  }
+
+  return null;
+}
+
+// ─── Bank Priority & ASPSP Discovery ──────────────────────────────────────────
+
+const RO_BANK_PRIORITY: RegExp[] = [
+  /unicredit/i,
+  /transilvania|\bbt\b/i,
+  /\bing\b/i,
+  /\bbcr\b|comercial[aă]\s+rom[aâ]n[aă]/i,
+  /raiffeisen/i,
+  /\bbrd\b/i,
+  /\bcec\b/i,
+  /revolut/i,
+  /salt\s+bank/i,
+  /libra/i,
+  /alpha\s+bank/i,
+  /garanti/i,
+  /wise/i,
+];
+
+function bankPriorityRank(name: string): number {
+  for (let i = 0; i < RO_BANK_PRIORITY.length; i++) {
+    if (RO_BANK_PRIORITY[i].test(name)) return i;
+  }
+  return 999;
+}
+
+const _aspspCache = new Map<string, { expiresAt: number; items: EnableBankingAspsp[] }>();
+
+export async function listEnableBankingAspsps(
+  creds: EnableBankingCredentials,
+  country = "RO"
+): Promise<EnableBankingAspsp[]> {
+  const cleanCountry = String(country || "RO")
+    .trim()
+    .toUpperCase()
+    .slice(0, 2);
+  const cacheKey = `${creds.applicationId}:${cleanCountry}`;
+  const cached = _aspspCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.items;
+  }
+
+  const res = await enableBankingRequest<{ aspsps?: any[] }>(
+    creds,
+    "GET",
+    `/aspsps?country=${encodeURIComponent(cleanCountry)}`
+  );
+
+  const rawList = Array.isArray(res?.aspsps) ? res.aspsps : [];
+  const mapped: EnableBankingAspsp[] = rawList
+    .filter((a: any) => a && typeof a.name === "string" && a.name.trim())
+    .map((a: any) => {
+      const rawPsu: string[] = Array.isArray(a.psu_types) ? a.psu_types : ["business", "personal"];
+      const psuTypes: Array<"business" | "personal"> = [];
+      if (rawPsu.includes("business") || rawPsu.includes("corporate")) psuTypes.push("business");
+      if (rawPsu.includes("personal") || rawPsu.includes("private")) psuTypes.push("personal");
+      if (psuTypes.length === 0) psuTypes.push("business", "personal");
+
+      const maxSec = Number(a.maximum_consent_validity);
+      return {
+        name: String(a.name).trim(),
+        country: String(a.country || cleanCountry).trim().toUpperCase(),
+        bic: a.bic ? String(a.bic).trim() : null,
+        logo: a.logo ? String(a.logo).trim() : null,
+        psuTypes,
+        maxConsentValiditySeconds: Number.isFinite(maxSec) && maxSec > 0 ? maxSec : null,
+      };
+    })
+    .sort((a, b) => {
+      const rA = bankPriorityRank(a.name);
+      const rB = bankPriorityRank(b.name);
+      if (rA !== rB) return rA - rB;
+      return a.name.localeCompare(b.name);
+    });
+
+  _aspspCache.set(cacheKey, {
+    expiresAt: Date.now() + 15 * 60 * 1000,
+    items: mapped,
+  });
+  return mapped;
+}
+
+// ─── Transaction Mapping & Deduplication ──────────────────────────────────────
+
+function extractRemittanceStrings(rawRemit: any): string[] {
+  if (!rawRemit) return [];
+  if (typeof rawRemit === "string") return [rawRemit.trim()].filter(Boolean);
+  if (Array.isArray(rawRemit)) {
+    return rawRemit
+      .map((x) => (typeof x === "string" ? x.trim() : ""))
+      .filter(Boolean);
+  }
+  if (typeof rawRemit === "object") {
+    const out: string[] = [];
+    for (const k of ["unstructured", "structured", "reference"]) {
+      const v = rawRemit[k];
+      if (typeof v === "string" && v.trim()) out.push(v.trim());
+      else if (Array.isArray(v)) {
+        for (const item of v) {
+          if (typeof item === "string" && item.trim()) out.push(item.trim());
+        }
+      }
+    }
+    return out;
+  }
+  return [];
+}
+
+function classifyPsd2OperationType(
+  direction: "credit" | "debit",
+  combinedText: string
+): "incasare" | "plata" | "card" | "comision" | "schimb_valutar" {
+  if (
+    /\b(?:comision|package\s+fee|dobanda\s+aplicata|account\s+fee|monthly\s+fee|com\.\s*sent)\b/i.test(
+      combinedText
+    )
+  ) {
+    return "comision";
+  }
+  if (
+    /\b(?:schimb\s+valutar|compensare\s+debit|fx\s+exchange|currency\s+exchange)\b/i.test(
+      combinedText
+    )
+  ) {
+    return "schimb_valutar";
+  }
+  if (
+    direction === "debit" &&
+    /\b(?:cumparare\s+prin\s+pos|\bpos\b|card\s+\d{4}|apple\s+pay|google\s+pay)\b/i.test(
+      combinedText
+    )
+  ) {
+    return "card";
+  }
+  return direction === "credit" ? "incasare" : "plata";
+}
+
+export function mapEnableBankingTransactions(
+  rawTransactions: any[],
+  accountMeta: { accountUid: string; currency: string }
+): MappedPsd2Transaction[] {
+  if (!Array.isArray(rawTransactions) || rawTransactions.length === 0) return [];
+  const fallbackCur = String(accountMeta.currency || "RON").trim().toUpperCase();
+  const mapped: MappedPsd2Transaction[] = [];
+
+  for (const tx of rawTransactions) {
+    if (!tx || typeof tx !== "object") continue;
+
+    // Only import settled / booked transactions (skip pending holds or cancelled attempts)
+    const status = String(tx.status || "BOOK").trim().toUpperCase();
+    if (status === "PDNG" || status === "PENDING" || status === "CANC" || status === "RJCT" || status === "INFO") {
+      continue;
+    }
+
+    const rawDateStr = String(
+      tx.booking_date || tx.value_date || tx.transaction_date || ""
+    ).trim();
+    const dateMatch = rawDateStr.match(/^(\d{4}-\d{2}-\d{2})/);
+    if (!dateMatch) continue;
+    const txDate = dateMatch[1];
+
+    const amtObj = tx.transaction_amount || {};
+    const parsedAmt = parseFloat(String(amtObj.amount ?? tx.amount ?? "0").replace(",", "."));
+    if (!Number.isFinite(parsedAmt) || parsedAmt === 0) continue;
+
+    const indicator = String(tx.credit_debit_indicator || "").trim().toUpperCase();
+    let direction: "credit" | "debit";
+    if (indicator === "CRDT" || indicator === "CREDIT") {
+      direction = "credit";
+    } else if (indicator === "DBIT" || indicator === "DEBIT") {
+      direction = "debit";
+    } else {
+      direction = parsedAmt < 0 ? "debit" : "credit";
+    }
+
+    const amount = Number(Math.abs(parsedAmt).toFixed(2));
+    if (!(amount > 0)) continue;
+
+    const currency = String(amtObj.currency || fallbackCur)
+      .trim()
+      .toUpperCase();
+
+    const counterpartyParty =
+      direction === "credit"
+        ? tx.debtor || tx.creditor || null
+        : tx.creditor || tx.debtor || null;
+    const counterpartyAcc =
+      direction === "credit"
+        ? tx.debtor_account || tx.creditor_account || null
+        : tx.creditor_account || tx.debtor_account || null;
+
+    const counterparty = counterpartyParty?.name
+      ? String(counterpartyParty.name).trim().slice(0, 255)
+      : null;
+    const counterpartyIban = counterpartyAcc?.iban
+      ? String(counterpartyAcc.iban).replace(/\s+/g, "").toUpperCase().slice(0, 64)
+      : null;
+    const counterpartyBank = counterpartyIban
+      ? detectBankFromIban(counterpartyIban)
+      : counterpartyAcc?.bic
+        ? String(counterpartyAcc.bic).trim().slice(0, 150)
+        : null;
+
+    const remitLines = extractRemittanceStrings(tx.remittance_information);
+    if (tx.additional_information && typeof tx.additional_information === "string") {
+      const add = tx.additional_information.trim();
+      if (add && !remitLines.includes(add)) remitLines.push(add);
+    }
+
+    const reference = remitLines.length > 0 ? remitLines.join(" · ").slice(0, 500) : null;
+    const descParts = [
+      counterparty || "",
+      counterpartyIban ? `CONT ${counterpartyIban}` : "",
+      remitLines.join(" "),
+    ].filter(Boolean);
+    const rawDescription =
+      descParts.join(" — ") ||
+      `${direction === "credit" ? "Încasare" : "Plată"} PSD2 ${amount.toFixed(2)} ${currency}`;
+
+    // Extract partner CUI from party identification or remittance text
+    let counterpartyCui: string | null = null;
+    const partyTaxId =
+      counterpartyParty?.identification ||
+      counterpartyParty?.tax_identification ||
+      counterpartyParty?.organisation_id ||
+      "";
+    if (typeof partyTaxId === "string" && /^(?:RO)?\d{4,10}$/i.test(partyTaxId.trim())) {
+      counterpartyCui = partyTaxId.trim().toUpperCase();
+    } else {
+      const cuiInText = `${reference || ""} ${rawDescription}`.match(
+        /\b(?:CUI|CIF)\s*[:.]?\s*((?:RO)?\d{4,10})\b/i
+      );
+      if (cuiInText) counterpartyCui = cuiInText[1].toUpperCase();
+    }
+
+    let runningBalance: number | null = null;
+    const balAfter =
+      tx.balance_after_transaction?.balance_amount?.amount ??
+      tx.balance_after_transaction?.amount;
+    if (balAfter !== undefined && balAfter !== null) {
+      const bNum = parseFloat(String(balAfter).replace(",", "."));
+      if (Number.isFinite(bNum)) runningBalance = Number(bNum.toFixed(2));
+    }
+
+    const rawExtId = String(tx.entry_reference || tx.transaction_id || "").trim();
+    const fallbackHash = crypto
+      .createHash("sha256")
+      .update(
+        `${accountMeta.accountUid}|${txDate}|${direction}|${amount.toFixed(2)}|${
+          counterparty || ""
+        }|${reference || ""}|${mapped.length}`
+      )
+      .digest("hex")
+      .slice(0, 28);
+    const externalId = (rawExtId || fallbackHash).slice(0, 85);
+
+    const operationType = classifyPsd2OperationType(direction, rawDescription);
+
+    mapped.push({
+      externalId,
+      txDate,
+      currency,
+      direction,
+      operationType,
+      amount,
+      debit: direction === "debit" ? amount : null,
+      credit: direction === "credit" ? amount : null,
+      runningBalance,
+      counterparty,
+      counterpartyCui,
+      counterpartyIban,
+      counterpartyBank,
+      reference,
+      operationRef: `psd2:${externalId}`,
+      rawDescription,
+    });
+  }
+
+  mapped.sort((a, b) => a.txDate.localeCompare(b.txDate));
+  return mapped;
+}
+
+// ─── Authorization & Sync Orchestration ───────────────────────────────────────
+
+export async function startEnableBankingAuthorization(opts: {
+  db: any;
+  tenantId: number;
+  aspspName: string;
+  aspspCountry: string;
+  psuType: "business" | "personal";
+  redirectOrigin: string;
+  returnPath?: string;
+  consentDays?: number;
+  psuIp?: string | null;
+  psuUserAgent?: string | null;
+}): Promise<{ url: string; state: string; connectionId: number }> {
+  const { db, tenantId } = opts;
+  await ensureOpenBankingTables(db);
+
+  const creds = await resolveTenantEnableBankingCredentials(db, tenantId);
+  if (!creds) {
+    throw new Error(
+      "Configurează mai întâi Application ID și certificatul RSA pentru Enable Banking."
+    );
+  }
+
+  const cleanCountry = String(opts.aspspCountry || "RO")
+    .trim()
+    .toUpperCase()
+    .slice(0, 2);
+  const cleanBank = String(opts.aspspName || "").trim();
+  if (!cleanBank) {
+    throw new Error("Selectează o bancă.");
+  }
+
+  // Clamp consent validity safely below the bank's maximum_consent_validity to prevent CONSENT_VALIDITY_EXCEEDED
+  let requestedSeconds = Math.max(1, Math.min(180, opts.consentDays || 90)) * 86400;
+  try {
+    const banks = await listEnableBankingAspsps(creds, cleanCountry);
+    const matchedAspsp = banks.find(
+      (b) => b.name.toLowerCase() === cleanBank.toLowerCase()
+    );
+    if (matchedAspsp?.maxConsentValiditySeconds) {
+      // Subtract 10 minutes safety margin from bank's maximum validity
+      const safeMax = Math.max(3600, matchedAspsp.maxConsentValiditySeconds - 600);
+      if (requestedSeconds > safeMax) {
+        requestedSeconds = safeMax;
+      }
+    }
+  } catch {
+    // Fallback to 89 days if /aspsps lookup fails
+    requestedSeconds = Math.min(requestedSeconds, 89 * 86400);
+  }
+
+  const validUntilIso = new Date(Date.now() + requestedSeconds * 1000).toISOString();
+  const state = createOpenBankingOAuthState(tenantId);
+  const cleanOrigin = String(opts.redirectOrigin || "").replace(/\/+$/, "");
+  const redirectUrl = `${cleanOrigin}/api/open-banking/callback`;
+  const safeReturnPath =
+    opts.returnPath && opts.returnPath.startsWith("/")
+      ? opts.returnPath.slice(0, 150)
+      : "/extrase-cont";
+
+  const authPayload = {
+    access: {
+      balances: true,
+      transactions: true,
+      valid_until: validUntilIso,
+    },
+    aspsp: {
+      name: cleanBank,
+      country: cleanCountry,
+    },
+    state,
+    redirect_url: redirectUrl,
+    psu_type: opts.psuType === "personal" ? "personal" : "business",
+  };
+
+  const authRes = await enableBankingRequest<{
+    url?: string;
+    authorization_id?: string;
+  }>(creds, "POST", "/auth", {
+    body: authPayload,
+    psuIp: opts.psuIp,
+    psuUserAgent: opts.psuUserAgent,
+  });
+
+  if (!authRes?.url) {
+    throw new Error("Enable Banking nu a returnat URL-ul de autorizare bancară.");
+  }
+
+  const [ins]: any = await db.execute(sql`
+    INSERT INTO openBankingConnections (
+      tenantId, provider, state, authorizationId, aspspName, aspspCountry,
+      psuType, status, validUntil, returnPath
+    ) VALUES (
+      ${tenantId}, 'enable_banking', ${state}, ${authRes.authorization_id || null},
+      ${cleanBank}, ${cleanCountry}, ${opts.psuType}, 'pending',
+      ${validUntilIso}, ${safeReturnPath}
+    )
+  `);
+
+  return {
+    url: authRes.url,
+    state,
+    connectionId: Number(ins?.insertId || 0),
+  };
+}
+
+export async function completeEnableBankingCallback(opts: {
+  code?: string | null;
+  state?: string | null;
+  error?: string | null;
+  errorDescription?: string | null;
+  psuIp?: string | null;
+  psuUserAgent?: string | null;
+}): Promise<{
+  returnPath: string;
+  success: boolean;
+  errorMessage?: string;
+  accountsCount?: number;
+  syncedTransactions?: number;
+  autoReconciledInvoices?: number;
+}> {
+  const db = await getDb();
+  if (!db) {
+    return {
+      returnPath: "/extrase-cont",
+      success: false,
+      errorMessage: "Baza de date indisponibilă.",
+    };
+  }
+  await ensureOpenBankingTables(db);
+
+  const rawState = String(opts.state || "").trim();
+  const verifiedState = verifyOpenBankingOAuthState(rawState);
+  if (!verifiedState) {
+    return {
+      returnPath: "/extrase-cont",
+      success: false,
+      errorMessage: "Sesiunea de autorizare PSD2 a expirat sau este invalidă.",
+    };
+  }
+
+  const { tenantId } = verifiedState;
+  const [connRows]: any = await db.execute(
+    sql`SELECT * FROM openBankingConnections WHERE tenantId = ${tenantId} AND state = ${rawState} LIMIT 1`
+  );
+  const conn = connRows?.[0];
+  if (!conn) {
+    return {
+      returnPath: "/extrase-cont",
+      success: false,
+      errorMessage: "Cererea de conectare bancară nu a fost găsită.",
+    };
+  }
+
+  const returnPath = String(conn.returnPath || "/extrase-cont");
+
+  if (opts.error) {
+    const msg = String(opts.errorDescription || opts.error).slice(0, 300);
+    await db.execute(
+      sql`UPDATE openBankingConnections SET status = 'error', lastError = ${msg} WHERE id = ${conn.id} AND tenantId = ${tenantId}`
+    );
+    return {
+      returnPath,
+      success: false,
+      errorMessage: msg,
+    };
+  }
+
+  const code = String(opts.code || "").trim();
+  if (!code) {
+    return {
+      returnPath,
+      success: false,
+      errorMessage: "Codul de autorizare bancară lipsește din callback.",
+    };
+  }
+
+  const creds = await resolveTenantEnableBankingCredentials(db, tenantId);
+  if (!creds) {
+    return {
+      returnPath,
+      success: false,
+      errorMessage: "Credențialele Enable Banking nu sunt configurate.",
+    };
+  }
+
+  try {
+    const sessionRes = await enableBankingRequest<{
+      session_id?: string;
+      accounts?: any[];
+      aspsp?: { name?: string; country?: string };
+      access?: { valid_until?: string };
+    }>(creds, "POST", "/sessions", {
+      body: { code },
+      psuIp: opts.psuIp,
+      psuUserAgent: opts.psuUserAgent,
+    });
+
+    const sessionId = String(sessionRes?.session_id || "").trim();
+    if (!sessionId) {
+      throw new Error("Enable Banking nu a returnat session_id.");
+    }
+
+    const validUntil =
+      sessionRes?.access?.valid_until || conn.validUntil || null;
+    const aspspName = sessionRes?.aspsp?.name || conn.aspspName;
+
+    await db.execute(sql`
+      UPDATE openBankingConnections
+      SET sessionId = ${sessionId},
+          status = 'active',
+          aspspName = ${aspspName},
+          validUntil = ${validUntil},
+          lastError = NULL
+      WHERE id = ${conn.id} AND tenantId = ${tenantId}
+    `);
+
+    const accounts = Array.isArray(sessionRes?.accounts) ? sessionRes.accounts : [];
+    for (const acc of accounts) {
+      const uid = String(acc?.uid || acc?.account_id?.uid || "").trim();
+      if (!uid) continue;
+      const rawIban =
+        acc?.account_id?.iban ||
+        acc?.iban ||
+        acc?.account_id?.other?.identification ||
+        null;
+      const iban = rawIban
+        ? String(rawIban).replace(/\s+/g, "").toUpperCase().slice(0, 64)
+        : null;
+      const currency = String(acc?.currency || "RON")
+        .trim()
+        .toUpperCase()
+        .slice(0, 10);
+      const accountName = String(
+        acc?.name || acc?.details || acc?.product || aspspName
+      )
+        .trim()
+        .slice(0, 200);
+
+      await db.execute(sql`
+        INSERT INTO openBankingAccounts (
+          tenantId, connectionId, accountUid, iban, currency, accountName, aspspName
+        ) VALUES (
+          ${tenantId}, ${conn.id}, ${uid}, ${iban}, ${currency}, ${accountName}, ${aspspName}
+        )
+        ON DUPLICATE KEY UPDATE
+          connectionId = VALUES(connectionId),
+          iban = COALESCE(VALUES(iban), iban),
+          currency = VALUES(currency),
+          accountName = VALUES(accountName),
+          aspspName = VALUES(aspspName)
+      `);
+    }
+
+    const syncRes = await syncOpenBankingConnection(db, tenantId, Number(conn.id), {
+      daysBack: 90,
+      psuIp: opts.psuIp,
+      psuUserAgent: opts.psuUserAgent,
+    });
+
+    return {
+      returnPath,
+      success: true,
+      accountsCount: accounts.length,
+      syncedTransactions: syncRes.importedTransactions,
+      autoReconciledInvoices: syncRes.autoReconciledInvoices,
+    };
+  } catch (err: any) {
+    const errMsg = String(err?.message || "Eroare la activarea sesiunii PSD2").slice(0, 400);
+    await db.execute(
+      sql`UPDATE openBankingConnections SET status = 'error', lastError = ${errMsg} WHERE id = ${conn.id} AND tenantId = ${tenantId}`
+    );
+    return {
+      returnPath,
+      success: false,
+      errorMessage: errMsg,
+    };
+  }
+}
+
+export async function syncOpenBankingConnection(
+  db: any,
+  tenantId: number,
+  connectionId?: number,
+  options?: {
+    daysBack?: number;
+    psuIp?: string | null;
+    psuUserAgent?: string | null;
+  }
+): Promise<{
+  syncedAccounts: number;
+  importedTransactions: number;
+  skippedManualDuplicates: number;
+  autoReconciledInvoices: number;
+}> {
+  await ensureOpenBankingTables(db);
+  await ensureBankStatementsTable(db);
+  await ensureBankStatementTransactionsTable(db);
+
+  const creds = await resolveTenantEnableBankingCredentials(db, tenantId);
+  if (!creds) {
+    throw new Error("Credențialele Enable Banking nu sunt configurate.");
+  }
+
+  const [connRows]: any = connectionId
+    ? await db.execute(
+        sql`SELECT * FROM openBankingConnections WHERE tenantId = ${tenantId} AND id = ${connectionId} AND status = 'active'`
+      )
+    : await db.execute(
+        sql`SELECT * FROM openBankingConnections WHERE tenantId = ${tenantId} AND status = 'active'`
+      );
+
+  const connections: any[] = connRows || [];
+  if (connections.length === 0) {
+    return {
+      syncedAccounts: 0,
+      importedTransactions: 0,
+      skippedManualDuplicates: 0,
+      autoReconciledInvoices: 0,
+    };
+  }
+
+  // Load manually uploaded PDF/MT940/CSV transactions so PSD2 sync never duplicates transactions already uploaded as PDFs
+  const [manualTxRows]: any = await db.execute(sql`
+    SELECT
+      tx.txDate,
+      tx.direction,
+      tx.amount,
+      COALESCE(bs.currency, tx.currency, 'RON') AS currency,
+      COALESCE(bs.iban, tx.accountIban, '') AS accountIban
+    FROM bankStatementTransactions tx
+    INNER JOIN bankStatements bs
+      ON bs.id = tx.statementId AND bs.tenantId = tx.tenantId
+    WHERE tx.tenantId = ${tenantId}
+      AND LOWER(COALESCE(bs.fileType, 'pdf')) != 'psd2'
+  `);
+
+  const manualSigsWithIban = new Set<string>();
+  const manualSigsNoIban = new Set<string>();
+  for (const m of manualTxRows || []) {
+    const cleanIban = String(m.accountIban || "").replace(/\s+/g, "").toUpperCase();
+    const cur = String(m.currency || "RON").trim().toUpperCase();
+    const amt = Number(m.amount || 0).toFixed(2);
+    const dir = String(m.direction || "debit");
+    const dt = String(m.txDate || "");
+    if (cleanIban) {
+      manualSigsWithIban.add(`${cleanIban}|${cur}|${dt}|${dir}|${amt}`);
+    } else {
+      manualSigsNoIban.add(`${cur}|${dt}|${dir}|${amt}`);
+    }
+  }
+
+  const daysBack = Math.max(7, Math.min(365, options?.daysBack || 90));
+  const dateFrom = new Date(Date.now() - daysBack * 86_400_000)
+    .toISOString()
+    .slice(0, 10);
+
+  let syncedAccounts = 0;
+  let importedTransactions = 0;
+  let skippedManualDuplicates = 0;
+
+  for (const conn of connections) {
+    const [accRows]: any = await db.execute(
+      sql`SELECT * FROM openBankingAccounts WHERE tenantId = ${tenantId} AND connectionId = ${conn.id}`
+    );
+    const accounts: any[] = accRows || [];
+
+    try {
+      for (const acc of accounts) {
+        const uid = String(acc.accountUid || "").trim();
+        if (!uid) continue;
+
+        // 1. Fetch latest account balance
+        let latestBalance: number | null =
+          acc.latestBalance !== null && acc.latestBalance !== undefined
+            ? Number(acc.latestBalance)
+            : null;
+        let balanceType: string | null = acc.balanceType || null;
+
+        try {
+          const balRes = await enableBankingRequest<{ balances?: any[] }>(
+            creds,
+            "GET",
+            `/accounts/${encodeURIComponent(uid)}/balances`,
+            { psuIp: options?.psuIp, psuUserAgent: options?.psuUserAgent }
+          );
+          const balList = Array.isArray(balRes?.balances) ? balRes.balances : [];
+          const preferred =
+            balList.find((b: any) =>
+              ["CLBD", "ITBD", "XPCD", " InterimAvailable", "ClosingBooked"].includes(
+                String(b?.balance_type || "")
+              )
+            ) || balList[0];
+          const rawBal =
+            preferred?.balance_amount?.amount ?? preferred?.amount ?? null;
+          if (rawBal !== null && rawBal !== undefined) {
+            const parsedBal = parseFloat(String(rawBal).replace(",", "."));
+            if (Number.isFinite(parsedBal)) {
+              latestBalance = Number(parsedBal.toFixed(2));
+              balanceType = String(preferred?.balance_type || "CLBD").slice(0, 40);
+            }
+          }
+        } catch (balErr: any) {
+          console.warn(
+            `[OpenBanking] Balance fetch warning for ${uid}:`,
+            balErr?.message || balErr
+          );
+        }
+
+        // 2. Fetch booked transactions (with continuation_key pagination)
+        const allRawTxs: any[] = [];
+        let continuationKey: string | null = null;
+        for (let page = 0; page < 20; page++) {
+          const qs = new URLSearchParams({ date_from: dateFrom });
+          if (continuationKey) qs.set("continuation_key", continuationKey);
+          const txRes = await enableBankingRequest<{
+            transactions?: any[];
+            continuation_key?: string | null;
+          }>(
+            creds,
+            "GET",
+            `/accounts/${encodeURIComponent(uid)}/transactions?${qs.toString()}`,
+            { psuIp: options?.psuIp, psuUserAgent: options?.psuUserAgent }
+          );
+          if (Array.isArray(txRes?.transactions)) {
+            allRawTxs.push(...txRes.transactions);
+          }
+          const nextKey = txRes?.continuation_key
+            ? String(txRes.continuation_key).trim()
+            : "";
+          if (!nextKey || nextKey === continuationKey) break;
+          continuationKey = nextKey;
+        }
+
+        const mappedTxs = mapEnableBankingTransactions(allRawTxs, {
+          accountUid: uid,
+          currency: acc.currency || "RON",
+        });
+
+        const cleanAccIban = String(acc.iban || "").replace(/\s+/g, "").toUpperCase();
+        const accCur = String(acc.currency || "RON").trim().toUpperCase();
+        const bankDisplayName =
+          (cleanAccIban ? detectBankFromIban(cleanAccIban) : null) ||
+          String(acc.aspspName || conn.aspspName || "Bancă PSD2");
+
+        // Filter out transactions already present in manually uploaded PDF statements
+        const filteredByMonth = new Map<string, MappedPsd2Transaction[]>();
+        for (const mtx of mappedTxs) {
+          const amtStr = mtx.amount.toFixed(2);
+          const isDupOfManual =
+            (cleanAccIban &&
+              manualSigsWithIban.has(
+                `${cleanAccIban}|${mtx.currency}|${mtx.txDate}|${mtx.direction}|${amtStr}`
+              )) ||
+            manualSigsNoIban.has(
+              `${mtx.currency}|${mtx.txDate}|${mtx.direction}|${amtStr}`
+            );
+
+          if (isDupOfManual) {
+            skippedManualDuplicates++;
+            continue;
+          }
+
+          const monthKey = mtx.txDate.slice(0, 7);
+          const bucket = filteredByMonth.get(monthKey) || [];
+          bucket.push(mtx);
+          filteredByMonth.set(monthKey, bucket);
+        }
+
+        // Upsert 1 PSD2 statement container per (accountUid, YYYY-MM) + its transactions
+        let accountImportedCount = 0;
+        for (const [monthKey, monthTxs] of Array.from(filteredByMonth.entries())) {
+          const psd2FileKey = `psd2-${tenantId}-${uid.slice(0, 40)}-${monthKey}`;
+          const [existingStmts]: any = await db.execute(
+            sql`SELECT id FROM bankStatements WHERE tenantId = ${tenantId} AND fileKey = ${psd2FileKey} LIMIT 1`
+          );
+
+          const periodStart = monthTxs[0].txDate;
+          const periodEnd = monthTxs[monthTxs.length - 1].txDate;
+          const totalDebit = monthTxs.reduce((s, t) => s + (t.debit || 0), 0);
+          const totalCredit = monthTxs.reduce((s, t) => s + (t.credit || 0), 0);
+          const currentYm = new Date().toISOString().slice(0, 7);
+          const closingBal = monthKey === currentYm ? latestBalance : null;
+          const fileName = `PSD2_${bankDisplayName.replace(/\s+/g, "_")}_${accCur}_${monthKey}`;
+
+          let statementId: number;
+          if (existingStmts?.[0]?.id) {
+            statementId = Number(existingStmts[0].id);
+            await db
+              .update(bankStatements)
+              .set({
+                bankName: bankDisplayName,
+                iban: cleanAccIban || null,
+                currency: accCur,
+                periodStart,
+                periodEnd,
+                closingBalance: closingBal !== null ? (closingBal.toFixed(2) as any) : undefined,
+                totalDebit: totalDebit.toFixed(2) as any,
+                totalCredit: totalCredit.toFixed(2) as any,
+                transactionsCount: monthTxs.length,
+              })
+              .where(
+                and(
+                  eq(bankStatements.id, statementId),
+                  eq(bankStatements.tenantId, tenantId)
+                )
+              );
+          } else {
+            const [insStmt] = await db.insert(bankStatements).values({
+              tenantId,
+              bankName: bankDisplayName,
+              iban: cleanAccIban || null,
+              currency: accCur,
+              statementNumber: "PSD2",
+              statementMonth: monthKey,
+              periodStart,
+              periodEnd,
+              openingBalance: null,
+              closingBalance: closingBal !== null ? (closingBal.toFixed(2) as any) : null,
+              totalDebit: totalDebit.toFixed(2) as any,
+              totalCredit: totalCredit.toFixed(2) as any,
+              transactionsCount: monthTxs.length,
+              fileKey: psd2FileKey,
+              fileUrl: "/evidenta-banca",
+              fileName,
+              fileType: "psd2",
+              fileSize: null,
+              notes: "Sincronizat automat prin Open Banking PSD2",
+            });
+            statementId = Number((insStmt as any).insertId);
+          }
+
+          await db.execute(
+            sql`DELETE FROM bankStatementTransactions WHERE tenantId = ${tenantId} AND statementId = ${statementId} AND txIndex > ${monthTxs.length}`
+          );
+
+          for (let i = 0; i < monthTxs.length; i++) {
+            const tx = monthTxs[i];
+            const txIndex = i + 1;
+            await db.execute(sql`
+              INSERT INTO bankStatementTransactions (
+                tenantId, statementId, statementMonth, txIndex, txDate, rawDate,
+                currency, bankName, accountIban, direction, operationType,
+                amount, debit, credit, runningBalance,
+                counterparty, counterpartyCui, counterpartyIban, counterpartyBank,
+                reference, operationRef, rawDescription
+              ) VALUES (
+                ${tenantId}, ${statementId}, ${monthKey}, ${txIndex}, ${tx.txDate}, ${tx.txDate},
+                ${tx.currency}, ${bankDisplayName}, ${cleanAccIban || null}, ${tx.direction}, ${tx.operationType},
+                ${tx.amount.toFixed(2)},
+                ${tx.debit !== null ? tx.debit.toFixed(2) : null},
+                ${tx.credit !== null ? tx.credit.toFixed(2) : null},
+                ${tx.runningBalance !== null ? tx.runningBalance.toFixed(2) : null},
+                ${tx.counterparty},
+                ${tx.counterpartyCui},
+                ${tx.counterpartyIban},
+                ${tx.counterpartyBank},
+                ${tx.reference},
+                ${tx.operationRef},
+                ${tx.rawDescription}
+              )
+              ON DUPLICATE KEY UPDATE
+                statementMonth = VALUES(statementMonth),
+                txDate = VALUES(txDate),
+                rawDate = VALUES(rawDate),
+                currency = VALUES(currency),
+                bankName = VALUES(bankName),
+                accountIban = VALUES(accountIban),
+                direction = VALUES(direction),
+                operationType = VALUES(operationType),
+                amount = VALUES(amount),
+                debit = VALUES(debit),
+                credit = VALUES(credit),
+                runningBalance = VALUES(runningBalance),
+                counterparty = VALUES(counterparty),
+                counterpartyCui = VALUES(counterpartyCui),
+                counterpartyIban = VALUES(counterpartyIban),
+                counterpartyBank = VALUES(counterpartyBank),
+                reference = VALUES(reference),
+                operationRef = VALUES(operationRef),
+                rawDescription = VALUES(rawDescription)
+            `);
+          }
+
+          accountImportedCount += monthTxs.length;
+        }
+
+        await db.execute(sql`
+          UPDATE openBankingAccounts
+          SET latestBalance = ${latestBalance !== null ? latestBalance.toFixed(2) : null},
+              balanceType = ${balanceType},
+              balanceUpdatedAt = ${latestBalance !== null ? sql`NOW()` : sql`balanceUpdatedAt`},
+              lastSyncedAt = NOW(),
+              syncedTxCount = ${accountImportedCount}
+          WHERE id = ${acc.id} AND tenantId = ${tenantId}
+        `);
+
+        syncedAccounts++;
+        importedTransactions += accountImportedCount;
+      }
+
+      await db.execute(
+        sql`UPDATE openBankingConnections SET lastSyncedAt = NOW(), lastError = NULL WHERE id = ${conn.id} AND tenantId = ${tenantId}`
+      );
+    } catch (connErr: any) {
+      const msg = String(connErr?.message || "Eroare la sincronizarea PSD2").slice(0, 400);
+      const isExpired = /401|403|expired|revoked|consent/i.test(msg);
+      await db.execute(sql`
+        UPDATE openBankingConnections
+        SET status = ${isExpired ? "expired" : "active"},
+            lastError = ${msg}
+        WHERE id = ${conn.id} AND tenantId = ${tenantId}
+      `);
+      if (connectionId) throw connErr;
+    }
+  }
+
+  const rec = await reconcileTenantBankTransactions(db, tenantId);
+
+  return {
+    syncedAccounts,
+    importedTransactions,
+    skippedManualDuplicates,
+    autoReconciledInvoices: rec.newlyMarkedCount,
+  };
+}
+
+export async function disconnectOpenBankingConnection(
+  db: any,
+  tenantId: number,
+  connectionId: number,
+  options?: { removeSyncedTransactions?: boolean }
+): Promise<void> {
+  await ensureOpenBankingTables(db);
+  const [rows]: any = await db.execute(
+    sql`SELECT * FROM openBankingConnections WHERE tenantId = ${tenantId} AND id = ${connectionId} LIMIT 1`
+  );
+  const conn = rows?.[0];
+  if (!conn) return;
+
+  if (conn.sessionId) {
+    const creds = await resolveTenantEnableBankingCredentials(db, tenantId);
+    if (creds) {
+      await enableBankingRequest(
+        creds,
+        "DELETE",
+        `/sessions/${encodeURIComponent(String(conn.sessionId))}`
+      ).catch(() => {});
+    }
+  }
+
+  if (options?.removeSyncedTransactions) {
+    const [accRows]: any = await db.execute(
+      sql`SELECT accountUid FROM openBankingAccounts WHERE tenantId = ${tenantId} AND connectionId = ${connectionId}`
+    );
+    const prefixes = (accRows || [])
+      .map((r: any) => `psd2-${tenantId}-${String(r.accountUid || "").slice(0, 40)}-`)
+      .filter(Boolean);
+    for (const pref of prefixes) {
+      const [stmtRows]: any = await db.execute(
+        sql`SELECT id FROM bankStatements WHERE tenantId = ${tenantId} AND fileKey LIKE ${`${pref}%`}`
+      );
+      const sIds = (stmtRows || []).map((r: any) => Number(r.id)).filter(Boolean);
+      if (sIds.length > 0) {
+        await rollbackReconciliationsForStatements(db, tenantId, sIds);
+        await db
+          .delete(bankStatements)
+          .where(and(eq(bankStatements.tenantId, tenantId), inArray(bankStatements.id, sIds)));
+        for (const sid of sIds) {
+          await db.execute(
+            sql`DELETE FROM bankStatementTransactions WHERE tenantId = ${tenantId} AND statementId = ${sid}`
+          );
+        }
+      }
+    }
+    await reconcileTenantBankTransactions(db, tenantId).catch(() => {});
+  }
+
+  await db.execute(
+    sql`DELETE FROM openBankingAccounts WHERE tenantId = ${tenantId} AND connectionId = ${connectionId}`
+  );
+  await db.execute(
+    sql`UPDATE openBankingConnections SET status = 'revoked', sessionId = NULL WHERE tenantId = ${tenantId} AND id = ${connectionId}`
+  );
+}
+
+// ─── PSD2 Background Auto-Sync (Every 6 Hours — Max 4x/24h per PSD2 RTS Art. 36) ─
+
+let _obCronStarted = false;
+
+export function startOpenBankingCron(): void {
+  if (_obCronStarted) return;
+  _obCronStarted = true;
+
+  const SIX_HOURS_MS = 6 * 60 * 60 * 1000;
+  const runScheduledSync = async () => {
+    try {
+      const db = await getDb();
+      if (!db) return;
+      await ensureOpenBankingTables(db);
+      const [activeTenants]: any = await db.execute(
+        sql`SELECT DISTINCT tenantId FROM openBankingConnections WHERE status = 'active'`
+      );
+      for (const row of activeTenants || []) {
+        const tid = Number(row.tenantId);
+        if (!tid) continue;
+        const [cfgRows]: any = await db.execute(
+          sql`SELECT autoSyncEnabled FROM openBankingConfigs WHERE tenantId = ${tid} LIMIT 1`
+        );
+        if (cfgRows?.[0] && Number(cfgRows[0].autoSyncEnabled) === 0) continue;
+        await syncOpenBankingConnection(db, tid, undefined, { daysBack: 30 }).catch((e) => {
+          console.warn(`[OpenBanking Cron] Tenant ${tid} sync skipped:`, e?.message || e);
+        });
+      }
+    } catch (err: any) {
+      console.warn("[OpenBanking Cron] Error:", err?.message || err);
+    }
+  };
+
+  const timer = setInterval(runScheduledSync, SIX_HOURS_MS);
+  if (typeof (timer as any).unref === "function") {
+    (timer as any).unref();
+  }
+}

@@ -127,16 +127,18 @@ export default function BankStatementDetailModal({
                 <span>PDF original</span>
               </button>
             )}
-            {stmt && onDownloadFile && (
-              <button
-                type="button"
-                onClick={() => onDownloadFile(stmt)}
-                className="apple-btn-glass h-8 px-3 rounded-full inline-flex items-center gap-1.5 text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>Descarcă</span>
-              </button>
-            )}
+            {stmt &&
+              String(stmt.fileType || "").toLowerCase() !== "psd2" &&
+              onDownloadFile && (
+                <button
+                  type="button"
+                  onClick={() => onDownloadFile(stmt)}
+                  className="apple-btn-glass h-8 px-3 rounded-full inline-flex items-center gap-1.5 text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Descarcă</span>
+                </button>
+              )}
             <button
               type="button"
               onClick={onClose}

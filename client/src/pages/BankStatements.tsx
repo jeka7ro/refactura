@@ -1,4 +1,4 @@
-import { useState, useRef, useMemo, useCallback } from "react";
+import { useState, useRef, useMemo, useCallback, useEffect } from "react";
 import {
   Landmark,
   Upload,
@@ -29,6 +29,7 @@ import JSZip from "jszip";
 import { trpc } from "@/lib/trpc";
 import DocumentModalPreview from "@/components/DocumentModalPreview";
 import BankStatementDetailModal from "@/components/BankStatementDetailModal";
+import OpenBankingModal from "@/components/OpenBankingModal";
 import {
   groupStatementsByMonth,
   formatStatementPeriodLabel,
@@ -167,6 +168,7 @@ export default function BankStatements() {
   const [copiedIban, setCopiedIban] = useState<string | null>(null);
   const [collapsedMonths, setCollapsedMonths] = useState<Record<string, boolean>>({});
   const [downloadingMonthZip, setDownloadingMonthZip] = useState<string | null>(null);
+  const [showOpenBankingModal, setShowOpenBankingModal] = useState(false);
 
   const [previewDoc, setPreviewDoc] = useState<{
     isOpen: boolean;
@@ -189,6 +191,59 @@ export default function BankStatements() {
     utils.reinvoice.list.invalidate();
   };
   const { data, isLoading, refetch } = trpc.bankStatements.list.useQuery();
+  const obStatusQuery = trpc.openBanking.getStatus.useQuery();
+  const activeObConnections = useMemo(
+    () =>
+      (obStatusQuery.data?.connections || []).filter(
+        (c: any) => c.status === "active"
+      ).length,
+    [obStatusQuery.data?.connections]
+  );
+  const obSyncMutation = trpc.openBanking.syncNow.useMutation({
+    onSuccess: (res) => {
+      const recNote =
+        res.autoReconciledInvoices > 0
+          ? ` · ${res.autoReconciledInvoices} ${
+              res.autoReconciledInvoices === 1
+                ? "factură bifată automat"
+                : "facturi bifate automat"
+            }`
+          : "";
+      toast.success(
+        `Sincronizare PSD2 completă: ${res.importedTransactions} tranzacții preluate${recNote}.`
+      );
+      refetch();
+      obStatusQuery.refetch();
+      invalidateBankAndInvoices();
+    },
+    onError: (err) => toast.error(err.message),
+  });
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("ob_connected") === "1") {
+      const accs = Number(params.get("accounts") || 0);
+      const synced = Number(params.get("synced") || 0);
+      const rec = Number(params.get("reconciled") || 0);
+      const recNote =
+        rec > 0
+          ? ` · ${rec} ${rec === 1 ? "factură bifată automat" : "facturi bifate automat"}`
+          : "";
+      toast.success(
+        `Bancă conectată prin PSD2 (${accs} ${
+          accs === 1 ? "cont" : "conturi"
+        }, ${synced} tranzacții preluate${recNote}).`
+      );
+      window.history.replaceState({}, "", window.location.pathname);
+      refetch();
+      obStatusQuery.refetch();
+      invalidateBankAndInvoices();
+    } else if (params.get("ob_error")) {
+      toast.error(params.get("ob_error") || "Eroare la conectarea PSD2.");
+      window.history.replaceState({}, "", window.location.pathname);
+    }
+  }, []);
   const createMutation = trpc.bankStatements.create.useMutation();
   const updateMutation = trpc.bankStatements.update.useMutation({
     onSuccess: () => {
@@ -759,6 +814,34 @@ export default function BankStatements() {
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
+          <button
+            type="button"
+            onClick={() => setShowOpenBankingModal(true)}
+            className="apple-btn-glass inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-full text-[12.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer"
+          >
+            <Landmark className="w-3.5 h-3.5 text-[#1d1d1f] dark:text-[#f5f5f7]" aria-hidden="true" />
+            <span>
+              {activeObConnections > 0
+                ? `Bănci PSD2 (${activeObConnections})`
+                : "Conectare Bancă (PSD2)"}
+            </span>
+          </button>
+
+          {activeObConnections > 0 && (
+            <button
+              type="button"
+              onClick={() => obSyncMutation.mutate({ daysBack: 90 })}
+              disabled={obSyncMutation.isPending}
+              className="apple-btn-glass inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-full text-[12.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${obSyncMutation.isPending ? "animate-spin" : ""}`}
+                aria-hidden="true"
+              />
+              <span>Sincronizează PSD2</span>
+            </button>
+          )}
+
           <Link href="/setari?tab=accountant">
             <span className="apple-btn-glass inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-full text-[12.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer">
               <ExternalLink className="w-3.5 h-3.5 text-[#6e6e73] dark:text-[#98989d]" />
@@ -1255,7 +1338,9 @@ export default function BankStatements() {
                               </td>
                               <td className="px-3.5 py-3 max-w-[205px]">
                                 <div className="flex items-center gap-2 min-w-0">
-                                  {isPdf ? (
+                                  {String(stmt.fileType || "").toLowerCase() === "psd2" ? (
+                                    <Landmark className="w-4 h-4 text-[#1d1d1f] dark:text-[#f5f5f7] shrink-0" />
+                                  ) : isPdf ? (
                                     <FileText className="w-4 h-4 text-[#0071e3] dark:text-[#0a84ff] shrink-0" />
                                   ) : (
                                     <FileSpreadsheet className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
@@ -1337,15 +1422,17 @@ export default function BankStatements() {
                                       <Eye className="w-3.5 h-3.5" />
                                     </button>
                                   )}
-                                  <button
-                                    type="button"
-                                    onClick={() => downloadStatementFile(stmt)}
-                                    title="Descarcă fișierul original"
-                                    aria-label="Descarcă fișierul original"
-                                    className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#3a3a3c] dark:text-[#ebebf5] cursor-pointer"
-                                  >
-                                    <Download className="w-3.5 h-3.5" />
-                                  </button>
+                                  {String(stmt.fileType || "").toLowerCase() !== "psd2" && (
+                                    <button
+                                      type="button"
+                                      onClick={() => downloadStatementFile(stmt)}
+                                      title="Descarcă fișierul original"
+                                      aria-label="Descarcă fișierul original"
+                                      className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#3a3a3c] dark:text-[#ebebf5] cursor-pointer"
+                                    >
+                                      <Download className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
                                   <button
                                     type="button"
                                     onClick={() => {
@@ -2139,6 +2226,17 @@ export default function BankStatements() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      {/* Open Banking PSD2 Modal */}
+      <OpenBankingModal
+        open={showOpenBankingModal}
+        onClose={() => setShowOpenBankingModal(false)}
+        returnPath="/extrase-cont"
+        onSynced={() => {
+          refetch();
+          obStatusQuery.refetch();
+        }}
+      />
 
       {/* Statement Transactions Detail Modal */}
       <BankStatementDetailModal

@@ -921,3 +921,126 @@ describe("Bank Statement to Invoice Automatic Reconciliation", () => {
     ).toBe(false);
   });
 });
+
+describe("Enable Banking PSD2 Open Banking Service", () => {
+  it("generates RFC-5280 valid self-signed X.509 RSA-2048 certificate and verifies RS256 JWT", async () => {
+    const crypto = await import("crypto");
+    const { jwtVerify, decodeProtectedHeader } = await import("jose");
+    const {
+      generateEnableBankingKeyAndCert,
+      createEnableBankingJwt,
+      createOpenBankingOAuthState,
+      verifyOpenBankingOAuthState,
+      mapEnableBankingTransactions,
+    } = await import("./openBankingService");
+    const { matchBankTransactionsToInvoices } = await import(
+      "./bankInvoiceReconciliation"
+    );
+
+    // 1. Certificate generation & self-signature cryptographic verification
+    const { privateKeyPem, publicCertPem, fingerprintSha256 } =
+      generateEnableBankingKeyAndCert("UniCredit PSD2 Test");
+    expect(publicCertPem).toContain("-----BEGIN CERTIFICATE-----");
+    expect(privateKeyPem).toContain("-----BEGIN PRIVATE KEY-----");
+    expect(fingerprintSha256.length).toBeGreaterThan(30);
+
+    const x509 = new crypto.X509Certificate(publicCertPem);
+    expect(x509.verify(x509.publicKey)).toBe(true);
+    expect(x509.subject).toContain("CN=UniCredit PSD2 Test");
+
+    // 2. Enable Banking RS256 JWT header & claim verification against public certificate
+    const appId = "11111111-2222-3333-4444-555555555555";
+    const jwt = await createEnableBankingJwt({
+      applicationId: appId,
+      privateKeyPem,
+    });
+    const protectedHeader = decodeProtectedHeader(jwt);
+    expect(protectedHeader.alg).toBe("RS256");
+    expect(protectedHeader.typ).toBe("JWT");
+    expect(protectedHeader.kid).toBe(appId);
+
+    const verified = await jwtVerify(jwt, x509.publicKey, {
+      issuer: "enablebanking.com",
+      audience: "api.enablebanking.com",
+    });
+    expect(verified.payload.iss).toBe("enablebanking.com");
+
+    // 3. HMAC OAuth state verification & tamper rejection
+    const state = createOpenBankingOAuthState(1);
+    const parsedState = verifyOpenBankingOAuthState(state);
+    expect(parsedState?.tenantId).toBe(1);
+    expect(verifyOpenBankingOAuthState(`${state}tamper`)).toBeNull();
+    expect(verifyOpenBankingOAuthState(`2:${state.slice(2)}`)).toBeNull();
+
+    // 4. Enable Banking AIS transaction mapping -> automatic invoice reconciliation
+    const mapped = mapEnableBankingTransactions(
+      [
+        {
+          entry_reference: "UC-2026-0001",
+          status: "BOOK",
+          booking_date: "2026-12-08",
+          credit_debit_indicator: "CRDT",
+          transaction_amount: { amount: "1941.40", currency: "RON" },
+          debtor: { name: "GURMAND PLAMADEALA SRL", identification: "RO36803566" },
+          debtor_account: { iban: "RO40RZBR0000060023604914" },
+          remittance_information: ["Plata factura FACT-0026"],
+          balance_after_transaction: { balance_amount: { amount: "12540.80" } },
+        },
+        {
+          entry_reference: "UC-2026-PENDING",
+          status: "PDNG",
+          booking_date: "2026-12-08",
+          credit_debit_indicator: "DBIT",
+          transaction_amount: { amount: "50.00", currency: "RON" },
+          creditor: { name: "TEST PENDING HOLD" },
+        },
+      ],
+      { accountUid: "uid-unicredit-ron", currency: "RON" }
+    );
+
+    expect(mapped).toHaveLength(1);
+    expect(mapped[0].direction).toBe("credit");
+    expect(mapped[0].operationType).toBe("incasare");
+    expect(mapped[0].amount).toBe(1941.4);
+    expect(mapped[0].counterpartyCui).toBe("RO36803566");
+    expect(mapped[0].counterpartyBank).toBe("Raiffeisen Bank");
+    expect(mapped[0].runningBalance).toBe(12540.8);
+
+    const recMatches = matchBankTransactionsToInvoices(
+      [
+        {
+          id: 901,
+          statementId: 50,
+          txDate: mapped[0].txDate,
+          currency: mapped[0].currency,
+          bankName: "UniCredit Bank",
+          direction: mapped[0].direction,
+          operationType: mapped[0].operationType,
+          amount: mapped[0].amount,
+          counterparty: mapped[0].counterparty,
+          counterpartyCui: mapped[0].counterpartyCui,
+          counterpartyIban: mapped[0].counterpartyIban,
+          reference: mapped[0].reference,
+          rawDescription: mapped[0].rawDescription,
+        },
+      ],
+      [
+        {
+          table: "emitted",
+          id: 793,
+          direction: "out",
+          invoiceNumber: "FACT-0026",
+          series: "FACT",
+          partnerName: "GURMAND PLĂMĂDEALĂ SRL",
+          partnerCui: "RO36803566",
+          issueDate: "2026-12-08",
+          total: 1941.4,
+          currency: "RON",
+          status: "sent",
+        },
+      ]
+    );
+    expect(recMatches).toHaveLength(1);
+    expect(recMatches[0].invoiceId).toBe(793);
+  });
+});

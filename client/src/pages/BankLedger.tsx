@@ -1,5 +1,6 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 import {
+  Landmark,
   Search,
   Eye,
   RefreshCw,
@@ -16,6 +17,7 @@ import * as XLSX from "xlsx";
 import { trpc } from "@/lib/trpc";
 import DocumentModalPreview from "@/components/DocumentModalPreview";
 import BankStatementDetailModal from "@/components/BankStatementDetailModal";
+import OpenBankingModal from "@/components/OpenBankingModal";
 import { formatStatementMonthLabel } from "@/lib/statementMonthGroups";
 import {
   Select,
@@ -69,6 +71,7 @@ export default function BankLedger() {
   const [typeFilter, setTypeFilter] = useState("all");
   const [collapsedMonths, setCollapsedMonths] = useState<Record<string, boolean>>({});
   const [detailStatementId, setDetailStatementId] = useState<number | null>(null);
+  const [showOpenBankingModal, setShowOpenBankingModal] = useState(false);
   const [previewDoc, setPreviewDoc] = useState<{
     isOpen: boolean;
     title: string;
@@ -80,7 +83,63 @@ export default function BankLedger() {
     pdfUrl: null,
   });
 
+  const utils = trpc.useUtils();
   const { data, isLoading, refetch } = trpc.bankStatements.listTransactions.useQuery();
+  const obStatusQuery = trpc.openBanking.getStatus.useQuery();
+  const activeObConnections = useMemo(
+    () =>
+      (obStatusQuery.data?.connections || []).filter(
+        (c: any) => c.status === "active"
+      ).length,
+    [obStatusQuery.data?.connections]
+  );
+  const obSyncMutation = trpc.openBanking.syncNow.useMutation({
+    onSuccess: (res) => {
+      const recNote =
+        res.autoReconciledInvoices > 0
+          ? ` · ${res.autoReconciledInvoices} ${
+              res.autoReconciledInvoices === 1
+                ? "factură bifată automat"
+                : "facturi bifate automat"
+            }`
+          : "";
+      toast.success(
+        `Sincronizare PSD2 completă: ${res.importedTransactions} tranzacții preluate${recNote}.`
+      );
+      refetch();
+      obStatusQuery.refetch();
+      utils.bankStatements.list.invalidate();
+      utils.emittedInvoice.list.invalidate();
+      utils.invoiceArchive.list.invalidate();
+      utils.reinvoice.list.invalidate();
+    },
+    onError: (err) => toast.error(err.message),
+  });
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("ob_connected") === "1") {
+      const accs = Number(params.get("accounts") || 0);
+      const synced = Number(params.get("synced") || 0);
+      const rec = Number(params.get("reconciled") || 0);
+      const recNote =
+        rec > 0
+          ? ` · ${rec} ${rec === 1 ? "factură bifată automat" : "facturi bifate automat"}`
+          : "";
+      toast.success(
+        `Bancă conectată prin PSD2 (${accs} ${
+          accs === 1 ? "cont" : "conturi"
+        }, ${synced} tranzacții preluate${recNote}).`
+      );
+      window.history.replaceState({}, "", window.location.pathname);
+      refetch();
+      obStatusQuery.refetch();
+    } else if (params.get("ob_error")) {
+      toast.error(params.get("ob_error") || "Eroare la conectarea PSD2.");
+      window.history.replaceState({}, "", window.location.pathname);
+    }
+  }, []);
   const allItems = data?.items || [];
 
   const availableMonths = useMemo(() => {
@@ -286,6 +345,34 @@ export default function BankLedger() {
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
+          <button
+            type="button"
+            onClick={() => setShowOpenBankingModal(true)}
+            className="apple-btn-glass flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-full text-[12.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer"
+          >
+            <Landmark className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>
+              {activeObConnections > 0
+                ? `Bănci PSD2 (${activeObConnections})`
+                : "Conectare Bancă (PSD2)"}
+            </span>
+          </button>
+
+          {activeObConnections > 0 && (
+            <button
+              type="button"
+              onClick={() => obSyncMutation.mutate({ daysBack: 90 })}
+              disabled={obSyncMutation.isPending}
+              className="apple-btn-glass flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-full text-[12.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${obSyncMutation.isPending ? "animate-spin" : ""}`}
+                aria-hidden="true"
+              />
+              <span>Sincronizează PSD2</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={handleExportExcel}
@@ -713,6 +800,17 @@ export default function BankLedger() {
           })}
         </div>
       )}
+
+      {/* Open Banking PSD2 Modal */}
+      <OpenBankingModal
+        open={showOpenBankingModal}
+        onClose={() => setShowOpenBankingModal(false)}
+        returnPath="/evidenta-banca"
+        onSynced={() => {
+          refetch();
+          obStatusQuery.refetch();
+        }}
+      />
 
       {/* Statement Detail Modal */}
       <BankStatementDetailModal

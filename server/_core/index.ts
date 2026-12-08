@@ -65,6 +65,12 @@ async function startServer() {
   const { startSpvCron } = await import("../spvCron");
   startSpvCron();
 
+  const { registerOpenBankingRoutes } = await import("../openBankingRouter");
+  registerOpenBankingRoutes(app);
+
+  const { startOpenBankingCron } = await import("../openBankingService");
+  startOpenBankingCron();
+
   // tRPC API
   app.use(
     "/api/trpc",

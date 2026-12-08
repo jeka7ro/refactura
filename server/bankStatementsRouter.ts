@@ -567,10 +567,12 @@ export const bankStatementsRouter = router({
         statementDate: null,
       };
 
-      const stored = stmt.fileUrl
-        ? await readStoredFileBuffer({ tenantId, fileUrl: stmt.fileUrl })
-        : null;
-      if (stored?.buffer && String(stmt.fileType || "").toLowerCase() !== "zip") {
+      const fTypeLower = String(stmt.fileType || "").toLowerCase();
+      const stored =
+        stmt.fileUrl && fTypeLower !== "psd2" && fTypeLower !== "zip"
+          ? await readStoredFileBuffer({ tenantId, fileUrl: stmt.fileUrl })
+          : null;
+      if (stored?.buffer && fTypeLower !== "zip" && fTypeLower !== "psd2") {
         const parsed = parseBankStatementContent(stored.buffer, stmt.fileName, {
           currency: stmt.currency,
           statementMonth: stmt.statementMonth,
@@ -590,7 +592,7 @@ export const bankStatementsRouter = router({
       );
 
       let txRows: any[] = existingTxRows || [];
-      if (txRows.length === 0 && String(stmt.fileType || "").toLowerCase() !== "zip") {
+      if (txRows.length === 0 && fTypeLower !== "zip" && fTypeLower !== "psd2") {
         await syncStatementTransactions(db, stmt, stored?.buffer || null);
         const [reloaded]: any = await db.execute(
           sql`SELECT * FROM bankStatementTransactions WHERE tenantId = ${tenantId} AND statementId = ${stmt.id} ORDER BY txIndex ASC, id ASC`

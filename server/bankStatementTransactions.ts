@@ -1398,7 +1398,7 @@ export async function syncStatementTransactions(
   const statementId = Number(stmtRow.id);
   const fileType = String(stmtRow.fileType || "").toLowerCase();
 
-  if (fileType === "zip") {
+  if (fileType === "zip" || fileType === "psd2") {
     return {
       header: {
         companyName: null,
@@ -1593,7 +1593,8 @@ export async function ensureTenantStatementsIndexed(
     );
 
     for (const st of stmts) {
-      if (String(st.fileType || "").toLowerCase() === "zip") continue;
+      const fType = String(st.fileType || "").toLowerCase();
+      if (fType === "zip" || fType === "psd2") continue;
       if (
         st.transactionsCount === null ||
         st.transactionsCount === undefined ||

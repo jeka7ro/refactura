@@ -10,6 +10,7 @@ import { sagaRouter } from "../modules/saga";
 import { contractsRouter } from "./contractsRouter";
 import { accountantPortalRouter } from "./accountantPortalRouter";
 import { bankStatementsRouter } from "./bankStatementsRouter";
+import { openBankingRouter } from "./openBankingRouter";
 import { z } from "zod";
 import { generateReInvoicePDF } from "./pdf";
 import {
@@ -8693,6 +8694,7 @@ export const appRouter = router({
 
   accountantPortal: accountantPortalRouter,
   bankStatements: bankStatementsRouter,
+  openBanking: openBankingRouter,
 
 });
 

@@ -1,5 +1,20 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-08 17:01 — Integrare completă Open Banking PSD2 (Enable Banking AIS) pentru UniCredit Bank și bănci RO/UE + sincronizare automată și reconciliere facturi
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  1. **Serviciu PSD2 Open Banking AIS (`server/openBankingService.ts`):**
+     - Generator criptografic RFC-5280 de pereche RSA-2048 și certificat public X.509 (`.pem`) direct în aplicație (`generateEnableBankingKeyAndCert`), semnare JWT `RS256` (`iss: enablebanking.com`, `aud: api.enablebanking.com`, `kid: Application ID`) și protecție CSRF HMAC-SHA256 pe `state`.
+     - Conectare cu toate băncile din România și UE prin Enable Banking (`UniCredit Bank`, `Banca Transilvania`, `ING`, `BCR`, `Raiffeisen`, `BRD`, `CEC Bank`, `Revolut`, `Salt Bank`, `Libra`), atât pentru conturi `Business / Corporate`, cât și `Personal`, cu ajustare automată la `maximum_consent_validity` al băncii.
+     - Sincronizare paginată (`continuation_key`) pentru solduri și tranzacții decontate (`BOOK`), deduplicare automată față de extrasele PDF încărcate manual, sincronizare automată în fundal la 6 ore (conform limitei PSD2 RTS Art. 36 de max. 4 interogări automate / 24h) și rularea automată a reconcilierii facturilor (`reconcileTenantBankTransactions`) la fiecare sincronizare.
+  2. **Router tRPC & Callback OAuth PSD2 (`server/openBankingRouter.ts`, `server/routers.ts`, `server/_core/index.ts`):**
+     - Endpoint-uri izolate pe `tenantId` (`openBanking.getStatus`, `generateCertificate`, `saveConfig`, `listBanks`, `startAuth`, `syncNow`, `disconnect`) + ruta Express `/api/open-banking/callback` și suport atât pentru configurare din UI per firmă, cât și globală prin `ENABLE_BANKING_APP_ID` / `ENABLE_BANKING_PRIVATE_KEY`.
+  3. **Interfață monocromă Apple HIG fără culori stridente (`client/src/components/OpenBankingModal.tsx`, `BankStatements.tsx`, `BankLedger.tsx`):**
+     - Fereastră de conectare și administrare PSD2 (descărcare 1-click certificat `.pem`, copiere `Redirect URL`, conectare bancă, solduri conturi, `Sincronizează acum` și deconectare cu `AlertDialog`) accesibilă direct din `Extrase de Cont` și `Evidență Bancă`.
+- **Fișiere:** `server/{openBankingService.ts,openBankingRouter.ts,bankStatementTransactions.ts,bankStatementsRouter.ts,routers.ts,externalAndStatements.test.ts}`, `server/_core/index.ts`, `client/src/components/{OpenBankingModal.tsx,BankStatementDetailModal.tsx}`, `client/src/pages/{BankStatements.tsx,BankLedger.tsx}`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npx vitest run` (`21/21` passed), `npm run build` (`0` erori) și verificare Playwright pe `/extrase-cont`, `/evidenta-banca` și `/api/open-banking/callback` (Desktop `1440px` + Mobil `320–430px`, Light + Dark Mode, `0` erori, `0` overflow), fără `git push`.
+
 ### 2026-12-08 16:48 — Bifare automată a facturilor încasate / achitate din extrasele bancare importate + indicator monocrom `Din extras`
 - **Autor:** Antigravity
 - **Ce s-a făcut:**
