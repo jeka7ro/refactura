@@ -760,6 +760,114 @@ export function mapEnableBankingTransactions(
   return mapped;
 }
 
+export interface DailyPsd2BalanceSummary {
+  openingBalance: number | null;
+  closingBalance: number | null;
+  totalDebit: number;
+  totalCredit: number;
+}
+
+/**
+ * Computes exact daily openingBalance, closingBalance, and per-transaction runningBalance
+ * across all settled PSD2 transactions of an account.
+ *
+ * Primary anchor: `latestBalance` (live account balance after the latest booked day), walking backwards.
+ * Fallback anchor (if `latestBalance` is unavailable): `priorClosingBalance` before the first day, walking forwards.
+ */
+export function computeDailyPsd2Balances(
+  allTransactions: MappedPsd2Transaction[],
+  latestBalance: number | null,
+  priorClosingBalance: number | null = null
+): Map<string, DailyPsd2BalanceSummary> {
+  const round2 = (n: number) => Number((Math.round((n + Number.EPSILON) * 100) / 100).toFixed(2));
+  const byDay = new Map<string, MappedPsd2Transaction[]>();
+  for (const tx of allTransactions) {
+    const bucket = byDay.get(tx.txDate) || [];
+    bucket.push(tx);
+    byDay.set(tx.txDate, bucket);
+  }
+
+  const sortedDays = Array.from(byDay.keys()).sort();
+  const summaries = new Map<string, DailyPsd2BalanceSummary>();
+  if (sortedDays.length === 0) return summaries;
+
+  if (latestBalance !== null && Number.isFinite(latestBalance)) {
+    let cursorClosing = round2(latestBalance);
+    for (let i = sortedDays.length - 1; i >= 0; i--) {
+      const dayKey = sortedDays[i];
+      const dayTxs = byDay.get(dayKey) || [];
+      const totalDebit = round2(dayTxs.reduce((s, t) => s + (t.debit || 0), 0));
+      const totalCredit = round2(dayTxs.reduce((s, t) => s + (t.credit || 0), 0));
+      const dayClosing = cursorClosing;
+      const dayOpening = round2(dayClosing - totalCredit + totalDebit);
+
+      let run = dayOpening;
+      for (const tx of dayTxs) {
+        run = round2(run + (tx.credit || 0) - (tx.debit || 0));
+        if (tx.runningBalance === null || !Number.isFinite(tx.runningBalance)) {
+          tx.runningBalance = run;
+        }
+      }
+
+      summaries.set(dayKey, {
+        openingBalance: dayOpening,
+        closingBalance: dayClosing,
+        totalDebit,
+        totalCredit,
+      });
+      cursorClosing = dayOpening;
+    }
+    return summaries;
+  }
+
+  if (priorClosingBalance !== null && Number.isFinite(priorClosingBalance)) {
+    let cursorOpening = round2(priorClosingBalance);
+    for (const dayKey of sortedDays) {
+      const dayTxs = byDay.get(dayKey) || [];
+      const totalDebit = round2(dayTxs.reduce((s, t) => s + (t.debit || 0), 0));
+      const totalCredit = round2(dayTxs.reduce((s, t) => s + (t.credit || 0), 0));
+      const dayOpening = cursorOpening;
+
+      let run = dayOpening;
+      for (const tx of dayTxs) {
+        run = round2(run + (tx.credit || 0) - (tx.debit || 0));
+        if (tx.runningBalance === null || !Number.isFinite(tx.runningBalance)) {
+          tx.runningBalance = run;
+        }
+      }
+
+      const dayClosing = round2(dayOpening + totalCredit - totalDebit);
+      summaries.set(dayKey, {
+        openingBalance: dayOpening,
+        closingBalance: dayClosing,
+        totalDebit,
+        totalCredit,
+      });
+      cursorOpening = dayClosing;
+    }
+    return summaries;
+  }
+
+  for (const dayKey of sortedDays) {
+    const dayTxs = byDay.get(dayKey) || [];
+    const totalDebit = round2(dayTxs.reduce((s, t) => s + (t.debit || 0), 0));
+    const totalCredit = round2(dayTxs.reduce((s, t) => s + (t.credit || 0), 0));
+    const lastRun =
+      dayTxs.length > 0 ? dayTxs[dayTxs.length - 1].runningBalance : null;
+    const dayClosing =
+      lastRun !== null && Number.isFinite(lastRun) ? round2(lastRun) : null;
+    const dayOpening =
+      dayClosing !== null ? round2(dayClosing - totalCredit + totalDebit) : null;
+    summaries.set(dayKey, {
+      openingBalance: dayOpening,
+      closingBalance: dayClosing,
+      totalDebit,
+      totalCredit,
+    });
+  }
+  return summaries;
+}
+
 // ─── Authorization & Sync Orchestration ───────────────────────────────────────
 
 export async function startEnableBankingAuthorization(opts: {
@@ -1161,12 +1269,29 @@ export async function syncOpenBankingConnection(
             { psuIp: options?.psuIp, psuUserAgent: options?.psuUserAgent }
           );
           const balList = Array.isArray(balRes?.balances) ? balRes.balances : [];
-          const preferred =
-            balList.find((b: any) =>
-              ["CLBD", "ITBD", "XPCD", " InterimAvailable", "ClosingBooked"].includes(
-                String(b?.balance_type || "")
-              )
-            ) || balList[0];
+          const priorityTypes = [
+            "CLBD",
+            "ClosingBooked",
+            "ITBD",
+            "InterimBooked",
+            "XPCD",
+            "Expected",
+            "ITAV",
+            "InterimAvailable",
+          ];
+          let preferred: any = null;
+          for (const pType of priorityTypes) {
+            const match = balList.find(
+              (b: any) =>
+                String(b?.balance_type || "").trim().toLowerCase() ===
+                pType.toLowerCase()
+            );
+            if (match) {
+              preferred = match;
+              break;
+            }
+          }
+          if (!preferred) preferred = balList[0];
           const rawBal =
             preferred?.balance_amount?.amount ?? preferred?.amount ?? null;
           if (rawBal !== null && rawBal !== undefined) {
@@ -1248,6 +1373,33 @@ export async function syncOpenBankingConnection(
           }
         }
 
+        // Compute continuous daily openingBalance, closingBalance, and per-transaction runningBalance
+        // across ALL booked transactions before skipping manually uploaded PDF duplicates
+        let priorClosingBalance: number | null = null;
+        if (latestBalance === null && mappedTxs.length > 0 && cleanAccIban) {
+          const earliestMappedDay = mappedTxs[0].txDate;
+          const [priorRows]: any = await db.execute(sql`
+            SELECT closingBalance
+            FROM bankStatements
+            WHERE tenantId = ${tenantId}
+              AND REPLACE(UPPER(COALESCE(iban, '')), ' ', '') = ${cleanAccIban}
+              AND UPPER(COALESCE(currency, 'RON')) = ${accCur}
+              AND closingBalance IS NOT NULL
+              AND COALESCE(periodEnd, CONCAT(statementMonth, '-31')) < ${earliestMappedDay}
+            ORDER BY COALESCE(periodEnd, CONCAT(statementMonth, '-31')) DESC, id DESC
+            LIMIT 1
+          `);
+          const rawPrior = priorRows?.[0]?.closingBalance;
+          if (rawPrior !== null && rawPrior !== undefined && Number.isFinite(Number(rawPrior))) {
+            priorClosingBalance = Number(Number(rawPrior).toFixed(2));
+          }
+        }
+        const dailyBalanceMap = computeDailyPsd2Balances(
+          mappedTxs,
+          latestBalance,
+          priorClosingBalance
+        );
+
         // Filter out transactions already present in manually uploaded PDF statements, grouping 1 statement per banking day (YYYY-MM-DD)
         const filteredByDay = new Map<string, MappedPsd2Transaction[]>();
         for (const mtx of mappedTxs) {
@@ -1273,8 +1425,6 @@ export async function syncOpenBankingConnection(
         }
 
         const sortedDays = Array.from(filteredByDay.keys()).sort();
-        const latestDayForAccount =
-          sortedDays.length > 0 ? sortedDays[sortedDays.length - 1] : null;
 
         // Upsert 1 PSD2 statement per (accountUid, YYYY-MM-DD) + its transactions
         let accountImportedCount = 0;
@@ -1288,10 +1438,17 @@ export async function syncOpenBankingConnection(
 
           const periodStart = dayKey;
           const periodEnd = dayKey;
+          const daySummary = dailyBalanceMap.get(dayKey);
           const totalDebit = dayTxs.reduce((s, t) => s + (t.debit || 0), 0);
           const totalCredit = dayTxs.reduce((s, t) => s + (t.credit || 0), 0);
+          const openingBal =
+            daySummary && daySummary.openingBalance !== null
+              ? daySummary.openingBalance
+              : null;
           const closingBal =
-            dayKey === latestDayForAccount ? latestBalance : null;
+            daySummary && daySummary.closingBalance !== null
+              ? daySummary.closingBalance
+              : null;
           const fileName = `PSD2_${bankDisplayName.replace(/\s+/g, "_")}_${accCur}_${dayKey}.pdf`;
 
           let statementId: number;
@@ -1306,7 +1463,10 @@ export async function syncOpenBankingConnection(
                 statementMonth: monthKey,
                 periodStart,
                 periodEnd,
-                closingBalance: closingBal !== null ? (closingBal.toFixed(2) as any) : undefined,
+                openingBalance:
+                  openingBal !== null ? (openingBal.toFixed(2) as any) : undefined,
+                closingBalance:
+                  closingBal !== null ? (closingBal.toFixed(2) as any) : undefined,
                 totalDebit: totalDebit.toFixed(2) as any,
                 totalCredit: totalCredit.toFixed(2) as any,
                 transactionsCount: dayTxs.length,
@@ -1328,7 +1488,7 @@ export async function syncOpenBankingConnection(
               statementMonth: monthKey,
               periodStart,
               periodEnd,
-              openingBalance: null,
+              openingBalance: openingBal !== null ? (openingBal.toFixed(2) as any) : null,
               closingBalance: closingBal !== null ? (closingBal.toFixed(2) as any) : null,
               totalDebit: totalDebit.toFixed(2) as any,
               totalCredit: totalCredit.toFixed(2) as any,

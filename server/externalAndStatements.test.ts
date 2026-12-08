@@ -1043,4 +1043,82 @@ describe("Enable Banking PSD2 Open Banking Service", () => {
     expect(recMatches).toHaveLength(1);
     expect(recMatches[0].invoiceId).toBe(793);
   });
+
+  it("computes continuous daily openingBalance, closingBalance, and runningBalance across daily PSD2 statements", async () => {
+    const { mapEnableBankingTransactions, computeDailyPsd2Balances } =
+      await import("./openBankingService");
+
+    const mapped = mapEnableBankingTransactions(
+      [
+        {
+          entry_reference: "EUR-1",
+          status: "BOOK",
+          booking_date: "2026-11-17",
+          credit_debit_indicator: "DBIT",
+          transaction_amount: { amount: "82.61", currency: "EUR" },
+          creditor: { name: "Amazon.de" },
+        },
+        {
+          entry_reference: "EUR-2",
+          status: "BOOK",
+          booking_date: "2026-11-18",
+          credit_debit_indicator: "DBIT",
+          transaction_amount: { amount: "391.71", currency: "EUR" },
+          creditor: { name: "WWW.AMAZON.*" },
+        },
+        {
+          entry_reference: "EUR-3",
+          status: "BOOK",
+          booking_date: "2026-11-26",
+          credit_debit_indicator: "CRDT",
+          transaction_amount: { amount: "540.00", currency: "EUR" },
+          debtor: { name: "DAVIDE CHAPE SRL" },
+          remittance_information: ["Factura FACT-0018"],
+        },
+        {
+          entry_reference: "EUR-4",
+          status: "BOOK",
+          booking_date: "2026-12-03",
+          credit_debit_indicator: "DBIT",
+          transaction_amount: { amount: "979.20", currency: "EUR" },
+          creditor: { name: "Furnizor Extern" },
+        },
+      ],
+      { accountUid: "uid-unicredit-eur", currency: "EUR" }
+    );
+
+    const summaries = computeDailyPsd2Balances(mapped, 306.41);
+
+    expect(summaries.get("2026-11-17")).toEqual({
+      openingBalance: 1219.93,
+      closingBalance: 1137.32,
+      totalDebit: 82.61,
+      totalCredit: 0,
+    });
+    expect(summaries.get("2026-11-18")).toEqual({
+      openingBalance: 1137.32,
+      closingBalance: 745.61,
+      totalDebit: 391.71,
+      totalCredit: 0,
+    });
+    expect(summaries.get("2026-11-26")).toEqual({
+      openingBalance: 745.61,
+      closingBalance: 1285.61,
+      totalDebit: 0,
+      totalCredit: 540,
+    });
+    expect(summaries.get("2026-12-03")).toEqual({
+      openingBalance: 1285.61,
+      closingBalance: 306.41,
+      totalDebit: 979.2,
+      totalCredit: 0,
+    });
+
+    expect(mapped.map((t) => t.runningBalance)).toEqual([
+      1137.32,
+      745.61,
+      1285.61,
+      306.41,
+    ]);
+  });
 });

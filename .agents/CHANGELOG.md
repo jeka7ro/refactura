@@ -1,5 +1,24 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-08 21:00 — Solduri zilnice continue (`Sold inițial`, `Sold final`, `Sold` per tranzacție) și structură contabilă `EXTRAS DE CONT` pe extrasele zilnice PSD2
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  1. **Calcul continuu pe fiecare zi bancară pentru `Sold inițial`, `Sold final` și `Sold` după fiecare tranzacție (`server/openBankingService.ts` + backfill în DB pe extrasele zilnice PSD2):**
+     - Adăugat `computeDailyPsd2Balances` în `server/openBankingService.ts` (acoperit cu test `vitest` în `server/externalAndStatements.test.ts`), care calculează exact soldul inițial și final al fiecărei zile cu mișcări (`17.11.2026`, `18.11.2026`, `26.11.2026` etc.) pornind din soldul curent al contului (`CLBD` > `ITBD` > `XPCD`), cu continuitate la centimă față de extrasele PDF încărcate anterior (`1.219,93 → 1.137,32 → 745,61 → 1.285,61 → 306,41 EUR` și `2.130,94 → ... → 1.580,11 RON`).
+  2. **Aliniat structura PDF A4 a extraselor zilnice PSD2 (`GET /api/pdf/bank-statement/:id` în `server/pdfRoute.ts`) la modelul contabil de extras zilnic (`1 zi = 1 extras de 1 pagină`):**
+     - Antet contabil complet (`DATA EXTRAS CONT`, `PERIOADA: ZZ.LL.AAAA - ZZ.LL.AAAA`, `DENUMIRE COMPANIE`, `CUI`, `ADRESA`, `TIP CONT: Cont Curent`, `IBAN`, `MONEDA`), `EXTRAS DE CONT` + `SUMAR CONT` (`Sold inițial` | `Sume debitate` | `Sume creditate` | `Sold final`) și tabelul `TRANZACȚII` (`Data` | `Descriere` + factura reconciliată | `Debit` | `Credit` | `Sold`), fără sigle sau semnături bancare falsificate.
+- **Fișiere:** `server/openBankingService.ts`, `server/pdfRoute.ts`, `server/externalAndStatements.test.ts`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npx vitest run server/externalAndStatements.test.ts` (`21/21` passed), `npm run build` (`0` erori), verificare PDF `pypdf` pe extrasele separate `17.11.2026`, `18.11.2026`, `26.11.2026` (`1` pagină fiecare, solduri continue) și verificare Playwright Desktop/Mobil Light/Dark (`0` erori, `0` overflow), fără `git push`.
+
+### 2026-12-08 20:43 — Eliminare completă texte din toate containerele de acțiune (butoane circulare icon-only `w-8 h-8` / `w-9 h-9` cu tooltip) în Bancă & Extrase și Dashboard
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - Transformat toate butoanele din containerele de acțiune în controale circulare Apple icon-only (`w-8 h-8` / `w-9 h-9 rounded-full`, fără text în butoane, cu `title` + `aria-label`): bara de selecție multiplă, antetele lunilor (`Printează`, `ZIP`), antetul paginilor `Extrase de Cont` și `Evidență Bancă`, bara de filtre (`Selectează toate`), modalul de detaliu al extrasului, coada de printare și secțiunea `Solduri Conturi Bancare` din `Dashboard`.
+- **Fișiere:** `client/src/pages/{BankStatements.tsx,BankLedger.tsx}`, `client/src/components/{BankStatementDetailModal.tsx,BankStatementPrintQueueModal.tsx,BankBalancesStrip.tsx,OpenBankingModal.tsx}`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npm run build` (`0` erori) și verificare Playwright Desktop/Mobil Light/Dark (`0` erori, `0` overflow), fără `git push`.
+
 ### 2026-12-08 20:43 — Eliminare completă texte din toate containerele de acțiune (butoane circulare icon-only `w-8 h-8` / `w-9 h-9` cu tooltip) în Bancă & Extrase și Dashboard
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

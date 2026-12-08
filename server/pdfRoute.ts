@@ -3783,11 +3783,43 @@ export function registerPdfRoute(app: any) {
 
         const [tenantRow] = stmt.tenantId
           ? await db
-              .select({ name: tenants.name, cui: tenants.cui })
+              .select({
+                name: tenants.name,
+                cui: tenants.cui,
+                address: tenants.address,
+                settings: tenants.settings,
+              })
               .from(tenants)
               .where(eq(tenants.id, Number(stmt.tenantId)))
               .limit(1)
           : [];
+
+        let tenantSettingsObj: Record<string, any> = {};
+        if (tenantRow?.settings) {
+          try {
+            tenantSettingsObj = JSON.parse(String(tenantRow.settings)) || {};
+          } catch {}
+        }
+        const companyName = String(
+          tenantRow?.name || tenantSettingsObj.companyName || "—"
+        ).trim();
+        const rawCui = String(
+          tenantRow?.cui || tenantSettingsObj.cui || ""
+        ).trim();
+        const companyCui = rawCui
+          ? rawCui.toUpperCase().startsWith("RO")
+            ? rawCui.toUpperCase()
+            : rawCui
+          : "";
+        const normRoDiacritics = (s: string) =>
+          s
+            .replace(/\u015E/g, "Ș")
+            .replace(/\u015F/g, "ș")
+            .replace(/\u0162/g, "Ț")
+            .replace(/\u0163/g, "ț");
+        const companyAddress = normRoDiacritics(
+          String(tenantRow?.address || tenantSettingsObj.address || "").trim()
+        );
 
         const [txRows]: any = await db.execute(sql`
           SELECT *
@@ -3824,14 +3856,18 @@ export function registerPdfRoute(app: any) {
         });
 
         const cur = String(stmt.currency || "RON").toUpperCase();
-        const fmtAmt = (n: any): string => {
+        const fmtNum = (n: any): string => {
           if (n === null || n === undefined || n === "" || Number.isNaN(Number(n))) {
             return "—";
           }
-          return `${Number(n).toLocaleString("ro-RO", {
+          return Number(n).toLocaleString("ro-RO", {
             minimumFractionDigits: 2,
             maximumFractionDigits: 2,
-          })} ${cur}`;
+          });
+        };
+        const fmtAmt = (n: any): string => {
+          const formatted = fmtNum(n);
+          return formatted === "—" ? "—" : `${formatted} ${cur}`;
         };
         const fmtDate = (iso: any): string => {
           if (!iso) return "—";
@@ -3839,62 +3875,130 @@ export function registerPdfRoute(app: any) {
           return m ? `${m[3]}.${m[2]}.${m[1]}` : String(iso);
         };
 
-        const periodLabel =
-          stmt.periodStart && stmt.periodEnd
-            ? stmt.periodStart === stmt.periodEnd
-              ? fmtDate(stmt.periodStart)
-              : `${fmtDate(stmt.periodStart)} – ${fmtDate(stmt.periodEnd)}`
-            : String(stmt.statementMonth || "");
+        const pStartStr = stmt.periodStart ? fmtDate(stmt.periodStart) : "";
+        const pEndStr = stmt.periodEnd ? fmtDate(stmt.periodEnd) : pStartStr;
+        const periodRangeLabel =
+          pStartStr && pEndStr
+            ? `${pStartStr} - ${pEndStr}`
+            : String(stmt.statementMonth || "—");
+        const statementDateLabel = pEndStr || pStartStr || fmtDate(new Date().toISOString().slice(0, 10));
 
         const pageW = doc.page.width - 72; // 523.28 pt
         const leftX = 36;
 
-        // Top Header
+        // Top Bar: Bank Name + Period / Statement Date
         doc
           .font(fonts.bold)
-          .fontSize(14)
+          .fontSize(13)
           .fillColor("#1d1d1f")
-          .text(
-            `${stmt.bankName || "Bancă"} — ${periodLabel} (${cur})`,
-            leftX,
-            36,
-            { width: pageW - 150 }
-          );
-
-        doc
-          .font(fonts.bold)
-          .fontSize(8.5)
-          .fillColor("#525255")
-          .text(
-            isPsd2Stmt
-              ? "FIȘĂ TRANZACȚII PSD2"
-              : `FIȘĂ TRANZACȚII (${fileTypeLower.toUpperCase()})`,
-            leftX + pageW - 145,
-            38,
-            { width: 145, align: "right" }
-          );
-
-        let curY = doc.y + 4;
-        const metaParts: string[] = [];
-        if (tenantRow?.name) {
-          metaParts.push(
-            tenantRow.cui
-              ? `${tenantRow.name} (${String(tenantRow.cui).toUpperCase().startsWith("RO") ? tenantRow.cui : `CUI ${tenantRow.cui}`})`
-              : tenantRow.name
-          );
-        }
-        if (stmt.iban) metaParts.push(`IBAN: ${stmt.iban}`);
-        if (stmt.fileName) metaParts.push(stmt.fileName);
-
+          .text(String(stmt.bankName || "Bancă"), leftX, 34, {
+            width: pageW - 200,
+          });
         doc
           .font(fonts.reg)
+          .fontSize(8)
+          .fillColor("#6e6e73")
+          .text(
+            isPsd2Stmt
+              ? "Extras electronic sincronizat prin Open Banking PSD2"
+              : `Extras electronic generat din fișierul încărcat (${fileTypeLower.toUpperCase()})`,
+            leftX,
+            51,
+            { width: pageW - 200 }
+          );
+
+        doc
+          .font(fonts.bold)
+          .fontSize(8)
+          .fillColor("#1d1d1f")
+          .text(`DATA EXTRAS CONT: ${statementDateLabel}`, leftX + pageW - 195, 36, {
+            width: 195,
+            align: "right",
+          });
+        doc
+          .font(fonts.bold)
+          .fontSize(8)
+          .fillColor("#3a3a3c")
+          .text(`PERIOADA: ${periodRangeLabel}`, leftX + pageW - 195, 49, {
+            width: 195,
+            align: "right",
+          });
+
+        let curY = 68;
+        doc
+          .moveTo(leftX, curY)
+          .lineTo(leftX + pageW, curY)
+          .lineWidth(0.7)
+          .strokeColor("#d1d1d6")
+          .stroke();
+
+        curY += 10;
+
+        // 2-Column Company & Account Metadata Block
+        const leftColW = 305;
+        const rightColX = leftX + leftColW + 14;
+        const rightColW = pageW - leftColW - 14;
+
+        const drawKeyValLine = (
+          x: number,
+          y: number,
+          w: number,
+          label: string,
+          value: string
+        ): number => {
+          const lineText = `${label}: ${value}`;
+          doc.font(fonts.reg).fontSize(8);
+          const h = doc.heightOfString(lineText, { width: w });
+          doc
+            .font(fonts.bold)
+            .fontSize(7.8)
+            .fillColor("#525255")
+            .text(`${label}: `, x, y, { width: w, continued: true })
+            .font(fonts.reg)
+            .fontSize(8)
+            .fillColor("#1d1d1f")
+            .text(value);
+          return y + Math.max(12, Math.ceil(h) + 2);
+        };
+
+        let leftMetaY = curY;
+        leftMetaY = drawKeyValLine(leftX, leftMetaY, leftColW, "DENUMIRE COMPANIE", companyName);
+        if (companyCui) {
+          leftMetaY = drawKeyValLine(leftX, leftMetaY, leftColW, "CUI", companyCui);
+        }
+        if (companyAddress) {
+          leftMetaY = drawKeyValLine(leftX, leftMetaY, leftColW, "ADRESA", companyAddress);
+        }
+
+        let rightMetaY = curY;
+        rightMetaY = drawKeyValLine(rightColX, rightMetaY, rightColW, "TIP CONT", "Cont Curent");
+        rightMetaY = drawKeyValLine(
+          rightColX,
+          rightMetaY,
+          rightColW,
+          "IBAN",
+          stmt.iban ? String(stmt.iban) : "—"
+        );
+        rightMetaY = drawKeyValLine(rightColX, rightMetaY, rightColW, "MONEDA", cur);
+
+        curY = Math.max(leftMetaY, rightMetaY) + 10;
+
+        // Title: EXTRAS DE CONT
+        doc
+          .font(fonts.bold)
+          .fontSize(13)
+          .fillColor("#1d1d1f")
+          .text("EXTRAS DE CONT", leftX, curY, { width: pageW });
+        curY = doc.y + 6;
+
+        // SUMAR CONT section (matching exact accounting order: Sold inițial | Sume debitate | Sume creditate | Sold final)
+        doc
+          .font(fonts.bold)
           .fontSize(8.5)
-          .fillColor("#525255")
-          .text(metaParts.join("  ·  "), leftX, curY, { width: pageW });
+          .fillColor("#3a3a3c")
+          .text("SUMAR CONT", leftX, curY, { width: pageW });
+        curY = doc.y + 4;
 
-        curY = doc.y + 10;
-
-        // 4 Summary Boxes (Monochrome)
         const computedCredit = txs.reduce(
           (s, t) => s + (t.credit !== null && t.credit !== undefined ? Number(t.credit) : 0),
           0
@@ -3914,8 +4018,8 @@ export function registerPdfRoute(app: any) {
 
         const summaryCards = [
           { label: "Sold inițial", value: fmtAmt(stmt.openingBalance) },
-          { label: "Sume creditate (Încasări)", value: `+${fmtAmt(displayCredit)}` },
-          { label: "Sume debitate (Plăți)", value: `-${fmtAmt(displayDebit)}` },
+          { label: "Sume debitate", value: fmtAmt(displayDebit) },
+          { label: "Sume creditate", value: fmtAmt(displayCredit) },
           { label: "Sold final", value: fmtAmt(stmt.closingBalance) },
         ];
 
@@ -3925,7 +4029,7 @@ export function registerPdfRoute(app: any) {
         summaryCards.forEach((c, idx) => {
           const cx = leftX + idx * (cardW + cardGap);
           doc
-            .roundedRect(cx, curY, cardW, cardH, 6)
+            .roundedRect(cx, curY, cardW, cardH, 5)
             .fillAndStroke("#f7f7f8", "#e5e5ea");
           doc
             .font(fonts.reg)
@@ -3939,35 +4043,42 @@ export function registerPdfRoute(app: any) {
             .text(c.value, cx + 8, curY + 19, { width: cardW - 16, lineBreak: false });
         });
 
-        curY += cardH + 14;
+        curY += cardH + 12;
 
-        // Table columns (total = 523 pt)
+        // TRANZACȚII section
+        doc
+          .font(fonts.bold)
+          .fontSize(8.5)
+          .fillColor("#3a3a3c")
+          .text("TRANZACȚII", leftX, curY, { width: pageW });
+        curY = doc.y + 4;
+
+        // Table columns (total = 523 pt): Data | Descriere | Debit | Credit | Sold
         const cols = {
-          nr: { x: leftX, w: 22 },
-          date: { x: leftX + 22, w: 54 },
-          partner: { x: leftX + 76, w: 122 },
-          descr: { x: leftX + 198, w: 175 },
-          debit: { x: leftX + 373, w: 74 },
-          credit: { x: leftX + 447, w: 76 },
+          date: { x: leftX, w: 62 },
+          descr: { x: leftX + 62, w: 249 },
+          debit: { x: leftX + 311, w: 70 },
+          credit: { x: leftX + 381, w: 70 },
+          balance: { x: leftX + 451, w: 72 },
         };
 
         const drawTableHeader = (yPos: number): number => {
           doc.rect(leftX, yPos, pageW, 18).fill("#f2f2f7");
           doc.font(fonts.bold).fontSize(7.5).fillColor("#3a3a3c");
-          doc.text("Nr.", cols.nr.x + 3, yPos + 5, { width: cols.nr.w - 4 });
-          doc.text("Dată", cols.date.x + 2, yPos + 5, { width: cols.date.w - 4 });
-          doc.text("Partener / Operațiune", cols.partner.x + 2, yPos + 5, {
-            width: cols.partner.w - 4,
+          doc.text("Data", cols.date.x + 4, yPos + 5, { width: cols.date.w - 6 });
+          doc.text("Descriere", cols.descr.x + 4, yPos + 5, {
+            width: cols.descr.w - 8,
           });
-          doc.text("Descriere din extras", cols.descr.x + 2, yPos + 5, {
-            width: cols.descr.w - 4,
-          });
-          doc.text("Debit (Plată)", cols.debit.x, yPos + 5, {
+          doc.text(`Debit (${cur})`, cols.debit.x, yPos + 5, {
             width: cols.debit.w - 4,
             align: "right",
           });
-          doc.text("Credit (Încasare)", cols.credit.x, yPos + 5, {
+          doc.text(`Credit (${cur})`, cols.credit.x, yPos + 5, {
             width: cols.credit.w - 4,
+            align: "right",
+          });
+          doc.text(`Sold (${cur})`, cols.balance.x, yPos + 5, {
+            width: cols.balance.w - 4,
             align: "right",
           });
           doc
@@ -4006,27 +4117,28 @@ export function registerPdfRoute(app: any) {
               tx.counterparty ||
               opLabels[String(tx.operationType || "")] ||
               (tx.direction === "credit" ? "Încasare" : "Plată");
-            const subLines: string[] = [];
-            if (tx.counterpartyIban) subLines.push(String(tx.counterpartyIban));
-            if (tx.reference) subLines.push(String(tx.reference));
+            const rawDescr = normRoDiacritics(
+              String(tx.rawDescription || tx.reference || "—")
+                .replace(/[ \t]{2,}/g, " ")
+                .trim()
+            );
+            const detailLines: string[] = [rawDescr];
             if (matchedInv) {
-              subLines.push(
-                `${matchedInv.direction === "in" ? "Achitat" : "Încasat"}: ${matchedInv.invoiceNumber}`
+              detailLines.push(
+                `${matchedInv.direction === "in" ? "Factură achitată" : "Factură încasată"}: ${matchedInv.invoiceNumber}`
               );
             }
-            const partnerFull = subLines.length
-              ? `${partnerTitle}\n${subLines.join("\n")}`
-              : partnerTitle;
-            const rawDescr = String(tx.rawDescription || tx.reference || "—");
+            const descrBody = detailLines.join("\n");
 
-            doc.font(fonts.reg).fontSize(7.5);
-            const hPartner = doc.heightOfString(partnerFull, {
-              width: cols.partner.w - 6,
+            doc.font(fonts.bold).fontSize(7.8);
+            const hTitle = doc.heightOfString(partnerTitle, {
+              width: cols.descr.w - 8,
             });
-            const hDescr = doc.heightOfString(rawDescr, {
-              width: cols.descr.w - 6,
+            doc.font(fonts.reg).fontSize(7.4);
+            const hBody = doc.heightOfString(descrBody, {
+              width: cols.descr.w - 8,
             });
-            const rowH = Math.max(18, Math.ceil(Math.max(hPartner, hDescr)) + 8);
+            const rowH = Math.max(20, Math.ceil(hTitle + hBody) + 10);
 
             if (curY + rowH > doc.page.height - 52) {
               doc.addPage();
@@ -4038,71 +4150,66 @@ export function registerPdfRoute(app: any) {
             }
 
             doc
-              .font(fonts.reg)
-              .fontSize(7.5)
-              .fillColor("#6e6e73")
-              .text(String(i + 1), cols.nr.x + 3, curY + 2, {
-                width: cols.nr.w - 4,
+              .font(fonts.bold)
+              .fontSize(7.6)
+              .fillColor("#1d1d1f")
+              .text(fmtDate(tx.txDate), cols.date.x + 4, curY + 2, {
+                width: cols.date.w - 6,
               });
 
             doc
               .font(fonts.bold)
-              .fontSize(7.5)
+              .fontSize(7.8)
               .fillColor("#1d1d1f")
-              .text(fmtDate(tx.txDate), cols.date.x + 2, curY + 2, {
-                width: cols.date.w - 4,
+              .text(partnerTitle, cols.descr.x + 4, curY + 2, {
+                width: cols.descr.w - 8,
               });
-
-            doc
-              .font(fonts.bold)
-              .fontSize(7.5)
-              .fillColor("#1d1d1f")
-              .text(partnerTitle, cols.partner.x + 2, curY + 2, {
-                width: cols.partner.w - 6,
-              });
-            if (subLines.length > 0) {
-              const afterTitleY = doc.y;
-              doc
-                .font(fonts.reg)
-                .fontSize(6.8)
-                .fillColor("#525255")
-                .text(subLines.join("\n"), cols.partner.x + 2, afterTitleY, {
-                  width: cols.partner.w - 6,
-                });
-            }
-
+            const afterTitleY = doc.y + 1;
             doc
               .font(fonts.reg)
-              .fontSize(7.3)
+              .fontSize(7.4)
               .fillColor("#3a3a3c")
-              .text(rawDescr, cols.descr.x + 2, curY + 2, {
-                width: cols.descr.w - 6,
+              .text(descrBody, cols.descr.x + 4, afterTitleY, {
+                width: cols.descr.w - 8,
               });
 
-            const debitVal =
-              tx.debit !== null && tx.debit !== undefined && Number(tx.debit) > 0
-                ? `-${fmtAmt(tx.debit)}`
-                : "—";
-            const creditVal =
-              tx.credit !== null && tx.credit !== undefined && Number(tx.credit) > 0
-                ? `+${fmtAmt(tx.credit)}`
-                : "—";
+            const hasDebit =
+              tx.debit !== null && tx.debit !== undefined && Number(tx.debit) > 0;
+            const hasCredit =
+              tx.credit !== null && tx.credit !== undefined && Number(tx.credit) > 0;
+            const hasRunBal =
+              tx.runningBalance !== null &&
+              tx.runningBalance !== undefined &&
+              !Number.isNaN(Number(tx.runningBalance));
+
+            const debitVal = hasDebit ? fmtNum(tx.debit) : "—";
+            const creditVal = hasCredit ? fmtNum(tx.credit) : "—";
+            const runBalVal = hasRunBal ? fmtNum(tx.runningBalance) : "—";
 
             doc
-              .font(debitVal !== "—" ? fonts.bold : fonts.reg)
-              .fontSize(7.5)
-              .fillColor(debitVal !== "—" ? "#1d1d1f" : "#8e8e93")
+              .font(hasDebit ? fonts.bold : fonts.reg)
+              .fontSize(7.8)
+              .fillColor(hasDebit ? "#1d1d1f" : "#8e8e93")
               .text(debitVal, cols.debit.x, curY + 2, {
                 width: cols.debit.w - 4,
                 align: "right",
               });
 
             doc
-              .font(creditVal !== "—" ? fonts.bold : fonts.reg)
-              .fontSize(7.5)
-              .fillColor(creditVal !== "—" ? "#1d1d1f" : "#8e8e93")
+              .font(hasCredit ? fonts.bold : fonts.reg)
+              .fontSize(7.8)
+              .fillColor(hasCredit ? "#1d1d1f" : "#8e8e93")
               .text(creditVal, cols.credit.x, curY + 2, {
                 width: cols.credit.w - 4,
+                align: "right",
+              });
+
+            doc
+              .font(hasRunBal ? fonts.bold : fonts.reg)
+              .fontSize(7.8)
+              .fillColor(hasRunBal ? "#1d1d1f" : "#8e8e93")
+              .text(runBalVal, cols.balance.x, curY + 2, {
+                width: cols.balance.w - 4,
                 align: "right",
               });
 
@@ -4128,7 +4235,7 @@ export function registerPdfRoute(app: any) {
             .fontSize(7)
             .fillColor("#8e8e93")
             .text(
-              `Fișă tranzacții generată din datele bancare sincronizate în FacturaSPV${
+              `Extras de cont electronic generat din tranzacțiile sincronizate în FacturaSPV${
                 isPsd2Stmt ? " (Open Banking PSD2)" : ""
               }  ·  Pagina ${p + 1} din ${pageRange.count}`,
               leftX,
