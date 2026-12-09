@@ -618,7 +618,7 @@ export default function BankLedger() {
         <div className="flex flex-wrap items-center gap-2 w-full min-w-0">
           <div className="apple-segmented max-w-full overflow-x-auto no-scrollbar shrink-0">
             {[
-              { id: "all", label: "Toate valutele" },
+              { id: "all", label: "Toate" },
               { id: "RON", label: "RON" },
               { id: "EUR", label: "EUR" },
               { id: "USD", label: "USD" },
@@ -628,7 +628,7 @@ export default function BankLedger() {
                 type="button"
                 data-active={currencyFilter === c.id}
                 onClick={() => setCurrencyFilter(c.id)}
-                className="apple-segmented-item px-3 shrink-0"
+                className="apple-segmented-item px-2.5 shrink-0"
               >
                 {c.label}
               </button>
@@ -648,18 +648,40 @@ export default function BankLedger() {
                 type="button"
                 data-active={typeFilter === t.id}
                 onClick={() => setTypeFilter(t.id)}
-                className="apple-segmented-item px-3 shrink-0"
+                className="apple-segmented-item px-2.5 shrink-0"
               >
                 {t.label}
               </button>
             ))}
           </div>
 
-          <div className="ml-auto flex flex-wrap sm:flex-nowrap items-center gap-2 w-full lg:w-auto lg:flex-1 justify-end min-w-0">
+          {/* Search Bar — placed immediately after Comisioane tab and expanded */}
+          <div className="relative w-full sm:w-auto sm:min-w-[260px] flex-1 min-w-0">
+            <Search className="w-4 h-4 text-[#8e8e93] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Caută partener, CUI, IBAN, factură, sumă, detalii..."
+              style={{ paddingLeft: 38, paddingRight: search ? 34 : 16 }}
+              className="apple-pill-control rounded-full w-full h-[40px] outline-none text-[16px] sm:text-[13.5px] text-[#1d1d1f] dark:text-white placeholder:text-[#8e8e93]"
+            />
+            {search && (
+              <button
+                type="button"
+                onClick={() => setSearch("")}
+                aria-label="Șterge căutarea"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full flex items-center justify-center hover:bg-black/[0.06] dark:hover:bg-white/[0.12] cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5 text-[#6e6e73] dark:text-[#98989d]" />
+              </button>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0 ml-auto">
             <Select value={monthFilter} onValueChange={setMonthFilter}>
               <SelectTrigger
                 data-filtered={monthFilter !== "all"}
-                className="apple-pill-control h-[34px] w-auto min-w-[150px] px-3 shrink-0"
+                className="apple-pill-control h-[40px] w-auto min-w-[136px] px-3 shrink-0"
               >
                 <Calendar className="w-3.5 h-3.5 text-[#6e6e73] dark:text-[#98989d] shrink-0 mr-1.5" />
                 <SelectValue placeholder="Toate lunile" />
@@ -674,27 +696,6 @@ export default function BankLedger() {
               </SelectContent>
             </Select>
 
-            <div className="relative flex-1 min-w-[160px] max-w-full sm:max-w-[300px]">
-              <Search className="w-3.5 h-3.5 text-[#8e8e93] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Caută partener, CUI, IBAN, factură..."
-                style={{ paddingLeft: 34, paddingRight: search ? 32 : 14 }}
-                className="apple-pill-control rounded-full w-full h-[34px] outline-none text-[16px] sm:text-[13px] text-[#1d1d1f] dark:text-white placeholder:text-[#8e8e93]"
-              />
-              {search && (
-                <button
-                  type="button"
-                  onClick={() => setSearch("")}
-                  aria-label="Șterge căutarea"
-                  className="absolute right-2 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full flex items-center justify-center hover:bg-black/[0.06] dark:hover:bg-white/[0.12] cursor-pointer"
-                >
-                  <X className="w-3 h-3 text-[#6e6e73] dark:text-[#98989d]" />
-                </button>
-              )}
-            </div>
-
             {hasActiveFilters && (
               <button
                 type="button"
@@ -705,9 +706,10 @@ export default function BankLedger() {
                   setSearch("");
                 }}
                 title="Resetează filtrele"
-                className="apple-pill-control w-[34px] h-[34px] shrink-0 flex items-center justify-center text-[#6e6e73] hover:text-[#1d1d1f] dark:text-[#98989d] dark:hover:text-white cursor-pointer"
+                aria-label="Resetează filtrele"
+                className="apple-pill-control w-[38px] h-[38px] shrink-0 flex items-center justify-center text-[#6e6e73] hover:text-[#1d1d1f] dark:text-[#98989d] dark:hover:text-white cursor-pointer"
               >
-                <X className="w-3.5 h-3.5" />
+                <X className="w-4 h-4" />
               </button>
             )}
           </div>

@@ -1,5 +1,13 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-09 10:24 — Mutare și mărire bară de căutare imediat după tabul `Comisioane` în `Evidență Bancă`
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - Mutat câmpul de căutare în `client/src/pages/BankLedger.tsx` imediat după selectorul segmentat de tip operațiune (`Comisioane`) și eliminat plafonarea la `max-w-[300px]`, astfel încât bara de căutare ocupă întreg spațiul disponibil (`flex-1`, înălțime mărită `38px`), urmată pe dreapta de selectorul de lună.
+- **Fișiere:** `client/src/pages/BankLedger.tsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npm run build` (`0` erori) și verificare geometrică Playwright pe `/evidenta-banca` (Desktop + Mobil `320–430px`, Light + Dark Mode, `0` erori, `0` overflow), fără `git push`.
+
 ### 2026-12-09 10:21 — Afișare pe rânduri separate a sumelor `RON` și `EUR` în cardurile KPI din `Extrase de Cont` și `Evidență Bancă`
 - **Autor:** Antigravity
 - **Ce s-a făcut:**
