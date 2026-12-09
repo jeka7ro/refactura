@@ -920,10 +920,18 @@ export default function DocumenteLipsaBancaPage() {
         <div className="relative flex-1 min-w-0 order-1 md:order-4">
           <Search className="w-4 h-4 text-[#8e8e93] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
-            type="text"
+            type="search"
+            role="searchbox"
+            name="missing_docs_filter_q"
+            autoComplete="off"
+            autoCorrect="off"
+            spellCheck={false}
+            data-lpignore="true"
+            data-1p-ignore="true"
+            data-form-type="other"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Caută comerciant, CUI, sumă, bancă, explicație..."
+            placeholder="Caută comerciant, CUI, sumă, cont, explicație..."
             className="apple-input w-full min-w-0 h-9 pl-9 pr-3 text-[16px] md:text-[13px] touch-manipulation"
           />
         </div>

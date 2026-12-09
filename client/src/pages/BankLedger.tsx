@@ -795,9 +795,18 @@ export default function BankLedger() {
             <div className="relative flex-1 min-w-0">
               <Search className="w-4 h-4 text-[#8e8e93] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
+                type="search"
+                role="searchbox"
+                name="ledger_filter_q_m"
+                autoComplete="off"
+                autoCorrect="off"
+                spellCheck={false}
+                data-lpignore="true"
+                data-1p-ignore="true"
+                data-form-type="other"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Caută partener, CUI, IBAN, factură, sumă..."
+                placeholder="Caută partener, CUI, cont, factură, sumă..."
                 style={{ paddingLeft: 36, paddingRight: search ? 32 : 12 }}
                 className="apple-pill-control rounded-full w-full h-[38px] text-[16px] outline-none text-[#1d1d1f] dark:text-white placeholder:text-[#8e8e93]"
               />
@@ -927,9 +936,18 @@ export default function BankLedger() {
           <div className="banking-filter-search">
             <Search className="w-3.5 h-3.5 text-[#8e8e93] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
+              type="search"
+              role="searchbox"
+              name="ledger_filter_q"
+              autoComplete="off"
+              autoCorrect="off"
+              spellCheck={false}
+              data-lpignore="true"
+              data-1p-ignore="true"
+              data-form-type="other"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Caută partener, CUI, IBAN, factură, sumă..."
+              placeholder="Caută partener, CUI, cont, factură, sumă..."
               style={{ paddingLeft: 32, paddingRight: search ? 30 : 12 }}
               className="apple-pill-control rounded-full w-full outline-none text-[#1d1d1f] dark:text-white placeholder:text-[#8e8e93] truncate"
             />

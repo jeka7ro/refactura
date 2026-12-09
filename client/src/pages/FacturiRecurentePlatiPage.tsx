@@ -2436,10 +2436,19 @@ export default function FacturiRecurentePlatiPage() {
               <div className="relative w-full min-w-0">
                 <Search className="w-4 h-4 text-[#8e8e93] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
+                  type="search"
+                  role="searchbox"
+                  name="supplier_batch_filter_q_m"
+                  autoComplete="off"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  data-lpignore="true"
+                  data-1p-ignore="true"
+                  data-form-type="other"
                   style={{ paddingLeft: 36, paddingRight: search ? 36 : 14 }}
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Caută furnizor, factură, IBAN..."
+                  placeholder="Caută furnizor, factură, cont..."
                   className="apple-pill-control rounded-full w-full h-[38px] outline-none text-[16px] text-[#1d1d1f] dark:text-white placeholder:text-[#8e8e93] touch-manipulation"
                 />
                 {search && (
@@ -2497,10 +2506,19 @@ export default function FacturiRecurentePlatiPage() {
                 <div className="relative flex-1 max-w-[260px] min-w-[140px]">
                   <Search className="w-3.5 h-3.5 text-[#8e8e93] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
+                    type="search"
+                    role="searchbox"
+                    name="supplier_batch_filter_q"
+                    autoComplete="off"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    data-lpignore="true"
+                    data-1p-ignore="true"
+                    data-form-type="other"
                     style={{ paddingLeft: 34, paddingRight: search ? 32 : 14 }}
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
-                    placeholder="Caută furnizor, factură, IBAN..."
+                    placeholder="Caută furnizor, factură, cont..."
                     className="apple-pill-control rounded-full w-full h-[34px] outline-none text-[13px] text-[#1d1d1f] dark:text-white placeholder:text-[#8e8e93]"
                   />
                   {search && (

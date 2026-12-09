@@ -2718,12 +2718,21 @@ export default function AccountantPortal() {
                     <div className="relative flex-1 min-w-[150px] max-w-full sm:max-w-[260px]">
                       <Search className="w-3.5 h-3.5 text-[#8e8e93] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                       <input
+                        type="search"
+                        role="searchbox"
+                        name="portal_stmt_filter_q"
+                        autoComplete="off"
+                        autoCorrect="off"
+                        spellCheck={false}
+                        data-lpignore="true"
+                        data-1p-ignore="true"
+                        data-form-type="other"
                         value={searchStatements}
                         onChange={e => {
                           setSearchStatements(e.target.value);
                           setPage(1);
                         }}
-                        placeholder="Caută bancă, IBAN, fișier..."
+                        placeholder="Caută extras, cont, fișier..."
                         style={{ paddingLeft: 34, paddingRight: searchStatements ? 32 : 14 }}
                         className="apple-pill-control rounded-full w-full h-[34px] outline-none text-[16px] sm:text-[13px] text-[#1d1d1f] dark:text-white placeholder:text-[#8e8e93]"
                       />

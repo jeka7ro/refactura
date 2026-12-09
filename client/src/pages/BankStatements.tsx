@@ -1415,9 +1415,18 @@ export default function BankStatements() {
             <div className="relative flex-1 min-w-0">
               <Search className="w-4 h-4 text-[#8e8e93] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
+                type="search"
+                role="searchbox"
+                name="stmt_filter_q_m"
+                autoComplete="off"
+                autoCorrect="off"
+                spellCheck={false}
+                data-lpignore="true"
+                data-1p-ignore="true"
+                data-form-type="other"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Caută bancă, IBAN, dată, sumă..."
+                placeholder="Caută extras, cont, dată, sumă..."
                 style={{ paddingLeft: 36, paddingRight: search ? 32 : 12 }}
                 className="apple-pill-control rounded-full w-full h-[38px] text-[16px] outline-none text-[#1d1d1f] dark:text-white placeholder:text-[#8e8e93]"
               />
@@ -1525,9 +1534,18 @@ export default function BankStatements() {
           <div className="banking-filter-search">
             <Search className="w-3.5 h-3.5 text-[#8e8e93] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
+              type="search"
+              role="searchbox"
+              name="stmt_filter_q"
+              autoComplete="off"
+              autoCorrect="off"
+              spellCheck={false}
+              data-lpignore="true"
+              data-1p-ignore="true"
+              data-form-type="other"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Caută bancă, IBAN, dată, sumă, fișier..."
+              placeholder="Caută extras, cont, dată, sumă, fișier..."
               style={{ paddingLeft: 32, paddingRight: search ? 30 : 12 }}
               className="apple-pill-control rounded-full w-full outline-none text-[#1d1d1f] dark:text-white placeholder:text-[#8e8e93] truncate"
             />
@@ -2703,6 +2721,10 @@ export default function BankStatements() {
                         Cont IBAN
                       </label>
                       <input
+                        autoComplete="one-time-code"
+                        data-lpignore="true"
+                        data-1p-ignore="true"
+                        data-form-type="other"
                         value={d.iban}
                         onChange={(e) => updateDraft(d.uid, { iban: e.target.value })}
                         placeholder="RO00BTRL..."
@@ -2894,6 +2916,10 @@ export default function BankStatements() {
                   Cont IBAN
                 </label>
                 <input
+                  autoComplete="one-time-code"
+                  data-lpignore="true"
+                  data-1p-ignore="true"
+                  data-form-type="other"
                   value={editingStmt.iban}
                   onChange={(e) => setEditingStmt({ ...editingStmt, iban: e.target.value })}
                   className="apple-input w-full h-9 px-3 text-[16px] sm:text-[13px] tabular-nums outline-none"
@@ -3121,6 +3147,10 @@ export default function BankStatements() {
                   Cont IBAN
                 </label>
                 <input
+                  autoComplete="one-time-code"
+                  data-lpignore="true"
+                  data-1p-ignore="true"
+                  data-form-type="other"
                   value={bulkForm.iban}
                   onChange={(e) => setBulkForm({ ...bulkForm, iban: e.target.value })}
                   placeholder="Lasă gol pentru a păstra neschimbat"

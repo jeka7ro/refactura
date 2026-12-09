@@ -1,5 +1,14 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-09 21:38 — Eliminare pop-up nativ Chrome de completare automată a metodelor de plată pe barele de căutare bancare
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **Cauza rădăcină:** Euristica internă de Payment Autofill din Chromium (`IBANFieldParser`) scana `<input type="text">` fără `type="search"` / `autoComplete="off"` și, găsind cuvintele `bancă` și `IBAN` în `placeholder` (`"Caută bancă, IBAN, dată, sumă, fișier..."`), clasifica bara de căutare drept câmp de plată IBAN/card și afișa pe conexiuni `http://` balonul negru *„Completarea automată a metodelor de plată este dezactivată, deoarece acest formular nu utilizează o conexiune securizată”*.
+  - **Rezoluție (`BankStatements.tsx`, `BankLedger.tsx`, `AccountantPortal.tsx`, `DocumenteLipsaBancaPage.tsx`, `FacturiRecurentePlatiPage.tsx`, `index.css`):** Convertit barele de căutare la `type="search" role="searchbox" autoComplete="off" data-lpignore="true" data-1p-ignore="true" data-form-type="other"`, înlocuit cuvântul declanșator `IBAN` din `placeholder` cu `cont` (filtrarea după IBAN în cod rămânând 100% activă), ascuns butonul nativ WebKit `::-webkit-search-cancel-button` și protejat câmpurile IBAN din modalele de extrase cu `autoComplete="one-time-code"`.
+- **Fișiere:** `client/src/pages/BankStatements.tsx`, `client/src/pages/BankLedger.tsx`, `client/src/pages/AccountantPortal.tsx`, `client/src/pages/DocumenteLipsaBancaPage.tsx`, `client/src/pages/FacturiRecurentePlatiPage.tsx`, `client/src/index.css`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npm run build` (`0` erori) și verificare Playwright pe `/extrase-cont`.
+
 ### 2026-12-09 21:36 — Auto-hide sincronizat pentru headerul superior și bara de jos la scroll pe mobil (`< 768px`, iOS Safari & PWA)
 - **Autor:** Antigravity
 - **Ce s-a făcut:**
