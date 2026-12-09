@@ -1,5 +1,13 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-09 09:56 — Eliminare texte lungi din butoanele de acțiune în `DocumentModalPreview`, previzualizări PDF și paginile de detaliu documente (butoane circulare strict icon-only `w-8 h-8` / `w-9 h-9` cu tooltip)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - Transformat butonul `Descarcă PDF` din fereastra de previzualizare PDF (`client/src/components/DocumentModalPreview.tsx`) și toate butoanele din containerele de acțiune ale ferestrelor de previzualizare și paginilor de detaliu (`NirPreviewDialog.tsx`, `BankStatementDetailModal.tsx`, `OpenBankingModal.tsx`, `BankStatements.tsx`, `AllInvoices.tsx`, `InvoiceDetail.tsx`, `EmittedInvoiceDetail.tsx`, `ContractDetail.tsx`, `DevizDetail.tsx`, `BonConsumDetail.tsx`, `ReInvoiceDetail.tsx`) în controale circulare strict icon-only (`w-8 h-8` / `w-9 h-9 rounded-full` cu `title` + `aria-label`, fără texte în butoane), păstrând 100% toate acțiunile existente.
+- **Fișiere:** `client/src/components/{DocumentModalPreview.tsx,NirPreviewDialog.tsx,BankStatementDetailModal.tsx,OpenBankingModal.tsx}`, `client/src/pages/{BankStatements.tsx,AllInvoices.tsx,InvoiceDetail.tsx,EmittedInvoiceDetail.tsx,ContractDetail.tsx,DevizDetail.tsx,BonConsumDetail.tsx,ReInvoiceDetail.tsx}`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npm run build` (`0` erori) și verificare Playwright pe modalul de previzualizare PDF și paginile de extrase/detalii (Desktop + Mobil `320–430px`, Light + Dark Mode, `0` texte în butoanele de acțiune, `0` overflow), fără `git push`.
+
 ### 2026-12-08 21:38 — Identitate vizuală per tenant (logo firmă, subtitlu ex. `www.getapp.ro` și `themeColor` ca la facturi) pe PDF-urile extraselor PSD2 individuale și cumulate
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

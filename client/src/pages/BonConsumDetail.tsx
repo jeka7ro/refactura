@@ -58,15 +58,16 @@ export default function BonConsumDetail() {
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
           <a
             href={`/api/pdf/bon-consum/${bon.bon.id}?download=1`}
             target="_blank"
             rel="noreferrer"
-            className="apple-btn-prominent flex items-center justify-center gap-1.5 h-9 px-4 rounded-full text-white text-[12.5px] font-semibold transition-all"
+            title="Descarcă PDF"
+            aria-label="Descarcă PDF"
+            className="apple-btn-prominent w-9 h-9 rounded-full inline-flex items-center justify-center text-white transition-all"
           >
-            <Download className="w-4 h-4 shrink-0" />
-            <span>Descarcă PDF</span>
+            <Download className="w-4 h-4 shrink-0" aria-hidden="true" />
           </a>
         </div>
       </div>

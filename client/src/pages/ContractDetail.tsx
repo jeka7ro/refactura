@@ -225,40 +225,44 @@ export default function ContractDetail() {
           </div>
         </div>
 
-        <div className="flex items-center gap-2 flex-wrap">
+        <div className="flex items-center gap-1.5 flex-wrap">
           <button
             type="button"
             onClick={() => setShowAddLogModal(true)}
-            className="apple-btn-glass flex items-center gap-1.5 h-9 px-3.5 rounded-full text-[#1d1d1f] dark:text-[#f5f5f7] text-[12.5px] font-semibold transition-all cursor-pointer"
+            title="Adaugă Notă în Jurnal"
+            aria-label="Adaugă Notă în Jurnal"
+            className="apple-btn-glass w-9 h-9 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] transition-all cursor-pointer"
           >
-            <History className="h-3.5 w-3.5 text-[#6e6e73] dark:text-[#98989d] shrink-0" />
-            <span>Adaugă Notă în Jurnal</span>
+            <History className="h-4 w-4 shrink-0" aria-hidden="true" />
           </button>
 
           <Link
             href={`/contracte/new?parentContractId=${contract.id}&type=act_aditional`}
-            className="apple-btn-glass flex items-center gap-1.5 h-9 px-3.5 rounded-full text-[#1d1d1f] dark:text-[#f5f5f7] text-[12.5px] font-semibold transition-all"
+            title="Act Adițional Nou"
+            aria-label="Act Adițional Nou"
+            className="apple-btn-glass w-9 h-9 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] transition-all"
           >
-            <Plus className="h-3.5 w-3.5 text-[#0071e3] dark:text-[#0a84ff] shrink-0" />
-            <span>Act Adițional Nou</span>
+            <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
           </Link>
 
           <a
             href={`${pdfUrl}?download=1`}
             download
-            className="apple-btn-glass flex items-center gap-1.5 h-9 px-3.5 rounded-full text-[#1d1d1f] dark:text-[#f5f5f7] text-[12.5px] font-semibold transition-all"
+            title="Descarcă PDF"
+            aria-label="Descarcă PDF"
+            className="apple-btn-glass w-9 h-9 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] transition-all"
           >
-            <Download className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-            <span>Descarcă PDF</span>
+            <Download className="h-4 w-4 shrink-0" aria-hidden="true" />
           </a>
 
           <a
             href={`${pdfUrl}?download=1&format=word`}
             download
-            className="apple-btn-glass flex items-center gap-1.5 h-9 px-3.5 rounded-full text-[#1d1d1f] dark:text-[#f5f5f7] text-[12.5px] font-semibold transition-all"
+            title="Descarcă Word (.docx)"
+            aria-label="Descarcă Word (.docx)"
+            className="apple-btn-glass w-9 h-9 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] transition-all"
           >
-            <FileText className="h-3.5 w-3.5 text-[#0071e3] dark:text-[#0a84ff] shrink-0" />
-            <span>Descarcă Word (.docx)</span>
+            <FileText className="h-4 w-4 shrink-0" aria-hidden="true" />
           </a>
 
           <button
@@ -271,10 +275,11 @@ export default function ContractDetail() {
                 window.open(pdfUrl, "_blank");
               }
             }}
-            className="apple-btn-glass flex items-center gap-1.5 h-9 px-3.5 rounded-full text-[#1d1d1f] dark:text-[#f5f5f7] text-[12.5px] font-semibold transition-all cursor-pointer"
+            title="Tipărește"
+            aria-label="Tipărește"
+            className="apple-btn-glass w-9 h-9 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] transition-all cursor-pointer"
           >
-            <Printer className="h-3.5 w-3.5 text-[#6e6e73] dark:text-[#98989d] shrink-0" />
-            <span>Tipărește</span>
+            <Printer className="h-4 w-4 shrink-0" aria-hidden="true" />
           </button>
 
           <button
@@ -283,10 +288,11 @@ export default function ContractDetail() {
               setSigRole(!contract.supplierSignature ? "supplier" : "client");
               setShowSigModal(true);
             }}
-            className="apple-btn-prominent flex items-center justify-center gap-1.5 h-9 px-4 rounded-full text-white text-[12.5px] font-semibold transition-all cursor-pointer"
+            title="Semnează Olografic / Digital"
+            aria-label="Semnează Olografic / Digital"
+            className="apple-btn-prominent w-9 h-9 rounded-full inline-flex items-center justify-center text-white transition-all cursor-pointer"
           >
-            <PenTool className="h-3.5 w-3.5 shrink-0" />
-            <span>Semnează Olografic / Digital</span>
+            <PenTool className="h-4 w-4 shrink-0" aria-hidden="true" />
           </button>
         </div>
       </div>
@@ -305,10 +311,11 @@ export default function ContractDetail() {
                 href={pdfUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="hover:text-[#1d1d1f] dark:hover:text-white flex items-center gap-1 transition-colors font-medium"
+                title="Deschide în tab nou"
+                aria-label="Deschide în tab nou"
+                className="apple-btn-glass w-7 h-7 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] transition-colors"
               >
-                <span>Deschide în tab nou</span>
-                <ExternalLink className="h-3 w-3" />
+                <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
               </a>
             </div>
 

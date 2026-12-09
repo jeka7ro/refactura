@@ -186,22 +186,23 @@ export default function InvoiceDetail() {
           </div>
         </div>
 
-        <div className="flex items-center gap-2 flex-wrap">
+        <div className="flex items-center gap-1.5 flex-wrap">
           {pdfUrl && (
             <a
               href={`${pdfUrl}${pdfUrl.includes("?") ? "&" : "?"}download=1`}
               download
               target="_blank"
               rel="noopener noreferrer"
-              className="apple-btn-glass inline-flex items-center gap-1.5 px-3.5 h-9 rounded-full text-[12.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer"
+              title="Descarcă PDF"
+              aria-label="Descarcă PDF"
+              className="apple-btn-glass w-9 h-9 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer"
             >
-              <Download className="w-3.5 h-3.5" />
-              <span>Descarcă PDF</span>
+              <Download className="w-4 h-4" aria-hidden="true" />
             </a>
           )}
 
           {isEmitted ? (
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5">
               <span className="px-3 h-9 inline-flex items-center rounded-full text-[12px] font-medium bg-violet-500/10 text-violet-700 dark:bg-violet-500/18 dark:text-violet-300 border border-violet-500/20">
                 Factură Emisă (SPV)
               </span>
@@ -209,11 +210,11 @@ export default function InvoiceDetail() {
                 <button
                   type="button"
                   onClick={() => copyToClipboard(String(spvIndex), "Index SPV")}
-                  className="apple-btn-glass px-3 h-9 inline-flex items-center gap-1.5 rounded-full text-[12px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] tabular-nums cursor-pointer"
-                  title="Copiază Indexul SPV"
+                  className="apple-btn-glass w-9 h-9 inline-flex items-center justify-center rounded-full text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer"
+                  title={`Copiază Indexul SPV (#${spvIndex})`}
+                  aria-label={`Copiază Indexul SPV (#${spvIndex})`}
                 >
-                  <span>SPV #{spvIndex}</span>
-                  <Copy className="w-3 h-3 text-[#8e8e93]" />
+                  <Copy className="w-3.5 h-3.5" aria-hidden="true" />
                 </button>
               )}
             </div>
@@ -222,10 +223,11 @@ export default function InvoiceDetail() {
               <Link href={`/re-facturare/${invoice.id}`}>
                 <button
                   type="button"
-                  className="apple-btn-glass inline-flex items-center gap-1.5 px-3.5 h-9 rounded-full text-[#1d1d1f] dark:text-[#f5f5f7] text-[12.5px] font-semibold cursor-pointer"
+                  title="Re-facturează"
+                  aria-label="Re-facturează"
+                  className="apple-btn-glass w-9 h-9 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer"
                 >
-                  <Send className="w-3.5 h-3.5" />
-                  <span>Re-facturează</span>
+                  <Send className="w-4 h-4" aria-hidden="true" />
                 </button>
               </Link>
 
@@ -233,21 +235,22 @@ export default function InvoiceDetail() {
                 <Link href={`/nir/edit/${existingNir.id}`}>
                   <button
                     type="button"
-                    className="apple-btn-prominent inline-flex items-center gap-1.5 px-4 h-9 rounded-full text-white text-[12.5px] font-semibold cursor-pointer tabular-nums"
+                    title={`Vezi NIR (${existingNir.nirNumber})`}
+                    aria-label={`Vezi NIR (${existingNir.nirNumber})`}
+                    className="apple-btn-prominent w-9 h-9 rounded-full inline-flex items-center justify-center text-white cursor-pointer"
                   >
-                    <ClipboardCheck className="w-3.5 h-3.5" />
-                    <span>Vezi NIR ({existingNir.nirNumber})</span>
+                    <ClipboardCheck className="w-4 h-4" aria-hidden="true" />
                   </button>
                 </Link>
               ) : (
                 <Link href={`/nir/nou/${invoice.id}`}>
                   <button
                     type="button"
-                    className="apple-btn-prominent inline-flex items-center gap-1.5 px-4 h-9 rounded-full text-white text-[12.5px] font-semibold cursor-pointer"
+                    title="Creează NIR"
+                    aria-label="Creează NIR"
+                    className="apple-btn-prominent w-9 h-9 rounded-full inline-flex items-center justify-center text-white cursor-pointer"
                   >
-                    <ClipboardCheck className="w-3.5 h-3.5" />
-                    <span>Creează NIR</span>
-                    <ArrowRight className="w-3.5 h-3.5" />
+                    <ClipboardCheck className="w-4 h-4" aria-hidden="true" />
                   </button>
                 </Link>
               )}
@@ -411,32 +414,35 @@ export default function InvoiceDetail() {
               )}
             </div>
 
-            <div className="flex items-center gap-2 flex-wrap">
+            <div className="flex items-center gap-1.5">
               <a
                 href={pdfUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="apple-btn-glass inline-flex items-center gap-1.5 px-3.5 h-8 rounded-full text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]"
+                title="Deschide în tab nou"
+                aria-label="Deschide în tab nou"
+                className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7]"
               >
-                <ExternalLink className="w-3.5 h-3.5" />
-                <span>Deschide în tab nou</span>
+                <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
               </a>
               <a
                 href={`${pdfUrl}${pdfUrl.includes("?") ? "&" : "?"}download=1`}
                 download
                 target="_blank"
                 rel="noopener noreferrer"
-                className="apple-btn-glass inline-flex items-center gap-1.5 px-3.5 h-8 rounded-full text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]"
+                title="Descarcă PDF"
+                aria-label="Descarcă PDF"
+                className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7]"
               >
-                <Download className="w-3.5 h-3.5" />
-                <span>Descarcă</span>
+                <Download className="w-3.5 h-3.5" aria-hidden="true" />
               </a>
               <a
                 href={`mailto:?subject=Factura ${invoice.invoiceNumber}&body=Regăsiți atașată factura ${invoice.invoiceNumber}.`}
-                className="apple-btn-glass inline-flex items-center gap-1.5 px-3.5 h-8 rounded-full text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]"
+                title="Trimite pe Email"
+                aria-label="Trimite pe Email"
+                className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7]"
               >
-                <Mail className="w-3.5 h-3.5" />
-                <span>Trimite</span>
+                <Mail className="w-3.5 h-3.5" aria-hidden="true" />
               </a>
             </div>
           </div>

@@ -122,25 +122,26 @@ export default function NirPreviewDialog({
                 Documentul reflectă datele curente din formular, inclusiv modificările nesalvate.
               </DialogDescription>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5">
               <button
                 type="button"
                 onClick={generate}
                 disabled={loading}
-                className="flex items-center gap-1.5 px-3 h-8 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50"
+                title="Reîmprospătează previzualizarea"
+                aria-label="Reîmprospătează previzualizarea"
+                className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#3a3a3c] dark:text-[#ebebf5] disabled:opacity-50 cursor-pointer"
               >
-                <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
-                Reîmprospătează
+                <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} aria-hidden="true" />
               </button>
               <button
                 type="button"
                 onClick={handleSave}
                 disabled={loading || !blobUrl}
-                style={{ backgroundColor: "var(--tenant-theme-color, #16a34a)" }}
-                className="flex items-center gap-1.5 px-3 h-8 rounded-lg text-white text-xs font-bold disabled:opacity-50 hover:brightness-90"
+                title="Descarcă PDF"
+                aria-label="Descarcă PDF"
+                className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#3a3a3c] dark:text-[#ebebf5] disabled:opacity-50 cursor-pointer"
               >
-                <FileDown className="w-3.5 h-3.5" />
-                Salvează PDF…
+                <FileDown className="w-3.5 h-3.5" aria-hidden="true" />
               </button>
             </div>
           </div>

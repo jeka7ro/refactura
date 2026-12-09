@@ -105,31 +105,34 @@ export default function DevizDetail() {
           <button
             type="button"
             onClick={() => setShowCodes(!showCodes)}
-            className="apple-btn-glass flex items-center justify-center gap-1.5 px-3.5 h-9 rounded-full text-[#1d1d1f] dark:text-[#f5f5f7] text-[12.5px] font-semibold cursor-pointer"
+            title={showCodes ? "Ascunde coduri" : "Arată coduri"}
+            aria-label={showCodes ? "Ascunde coduri" : "Arată coduri"}
+            className="apple-btn-glass w-9 h-9 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer"
           >
             {showCodes ? (
-              <EyeOff className="w-3.5 h-3.5" />
+              <EyeOff className="w-4 h-4" aria-hidden="true" />
             ) : (
-              <Eye className="w-3.5 h-3.5" />
+              <Eye className="w-4 h-4" aria-hidden="true" />
             )}
-            <span>{showCodes ? "Ascunde coduri" : "Arată coduri"}</span>
           </button>
           <a
             href={`/api/pdf/deviz/${deviz.id}?download=1&showCodes=${showCodes ? "1" : "0"}`}
             target="_blank"
             rel="noreferrer"
-            className="apple-btn-glass flex items-center justify-center gap-1.5 px-3.5 h-9 rounded-full text-[#1d1d1f] dark:text-[#f5f5f7] text-[12.5px] font-semibold cursor-pointer"
+            title="Descarcă PDF"
+            aria-label="Descarcă PDF"
+            className="apple-btn-glass w-9 h-9 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer"
           >
-            <FileDown className="w-3.5 h-3.5" />
-            <span>Descarcă PDF</span>
+            <FileDown className="w-4 h-4" aria-hidden="true" />
           </a>
           <button
             type="button"
             onClick={() => setIsEditOpen(true)}
-            className="apple-btn-prominent flex items-center justify-center gap-1.5 h-9 px-4 rounded-full text-white text-[12.5px] font-semibold cursor-pointer"
+            title="Editează rânduri"
+            aria-label="Editează rânduri"
+            className="apple-btn-prominent w-9 h-9 rounded-full inline-flex items-center justify-center text-white cursor-pointer"
           >
-            <Pencil className="w-3.5 h-3.5" />
-            <span>Editează rânduri</span>
+            <Pencil className="w-4 h-4" aria-hidden="true" />
           </button>
         </div>
       </div>

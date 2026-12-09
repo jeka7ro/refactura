@@ -147,16 +147,17 @@ export default function ReInvoiceDetail() {
           </div>
         </div>
 
-        <div className="flex items-center gap-2 flex-wrap">
+        <div className="flex items-center gap-1.5 flex-wrap">
           <a
             href={`${pdfUrl}?download=1`}
             download
             target="_blank"
             rel="noopener noreferrer"
-            className="apple-btn-glass inline-flex items-center gap-1.5 px-3.5 h-9 rounded-full text-[12.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]"
+            title="Descarcă PDF"
+            aria-label="Descarcă PDF"
+            className="apple-btn-glass w-9 h-9 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7]"
           >
-            <Download className="w-3.5 h-3.5" />
-            <span>Descarcă PDF</span>
+            <Download className="w-4 h-4" aria-hidden="true" />
           </a>
 
           {(invoice.spvStatus === "in_procesare" ||
@@ -165,14 +166,15 @@ export default function ReInvoiceDetail() {
               type="button"
               onClick={() => checkSpvStatus.mutate({ id: invoiceId })}
               disabled={checkSpvStatus.isPending}
-              className="apple-btn-glass inline-flex items-center gap-1.5 px-3.5 h-9 rounded-full text-[#1d1d1f] dark:text-[#f5f5f7] text-[12.5px] font-semibold cursor-pointer"
+              title="Verifică Status ANAF"
+              aria-label="Verifică Status ANAF"
+              className="apple-btn-glass w-9 h-9 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer"
             >
               {checkSpvStatus.isPending ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
               ) : (
-                <RefreshCw className="w-3.5 h-3.5" />
+                <RefreshCw className="w-4 h-4" aria-hidden="true" />
               )}
-              <span>Verifică Status ANAF</span>
             </button>
           )}
 
@@ -187,32 +189,35 @@ export default function ReInvoiceDetail() {
             <>
               <a
                 href={`mailto:${invoice.clientEmail || ""}?subject=Factura ${invoice.number}&body=Regăsiți atașată re-factura ${invoice.number}.`}
-                className="apple-btn-glass inline-flex items-center gap-1.5 px-3.5 h-9 rounded-full text-[12.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]"
+                title="Trimite pe Email"
+                aria-label="Trimite pe Email"
+                className="apple-btn-glass w-9 h-9 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7]"
               >
-                <Mail className="w-3.5 h-3.5" />
-                <span>Trimite pe Email</span>
+                <Mail className="w-4 h-4" aria-hidden="true" />
               </a>
               <button
                 type="button"
                 onClick={() => sendToSpv.mutate({ id: invoiceId })}
                 disabled={sendToSpv.isPending}
-                className="apple-btn-prominent inline-flex items-center gap-1.5 px-4 h-9 rounded-full text-white text-[12.5px] font-semibold disabled:opacity-60 cursor-pointer"
+                title="Trimite în SPV"
+                aria-label="Trimite în SPV"
+                className="apple-btn-prominent w-9 h-9 rounded-full inline-flex items-center justify-center text-white disabled:opacity-60 cursor-pointer"
               >
                 {sendToSpv.isPending ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
                 ) : (
-                  <Send className="w-3.5 h-3.5" />
+                  <Send className="w-4 h-4" aria-hidden="true" />
                 )}
-                <span>Trimite în SPV</span>
               </button>
             </>
           ) : (
             <a
               href={`mailto:${invoice.clientEmail || ""}?subject=Factura ${invoice.number}&body=Regăsiți atașată re-factura ${invoice.number}.`}
-              className="apple-btn-prominent inline-flex items-center gap-1.5 px-4 h-9 rounded-full text-[12.5px] font-semibold text-white"
+              title="Trimite pe Email"
+              aria-label="Trimite pe Email"
+              className="apple-btn-prominent w-9 h-9 rounded-full inline-flex items-center justify-center text-white"
             >
-              <Mail className="w-3.5 h-3.5" />
-              <span>Trimite pe Email</span>
+              <Mail className="w-4 h-4" aria-hidden="true" />
             </a>
           )}
         </div>
@@ -384,27 +389,30 @@ export default function ReInvoiceDetail() {
               href={pdfUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="apple-btn-glass inline-flex items-center gap-1.5 px-3.5 h-8 rounded-full text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]"
+              title="Deschide în tab nou"
+              aria-label="Deschide în tab nou"
+              className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7]"
             >
-              <ExternalLink className="w-3.5 h-3.5" />
-              <span>Tab nou</span>
+              <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
             </a>
             <a
               href={`${pdfUrl}?download=1`}
               download
               target="_blank"
               rel="noopener noreferrer"
-              className="apple-btn-glass inline-flex items-center gap-1.5 px-3.5 h-8 rounded-full text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]"
+              title="Descarcă PDF"
+              aria-label="Descarcă PDF"
+              className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7]"
             >
-              <Download className="w-3.5 h-3.5" />
-              <span>Descarcă</span>
+              <Download className="w-3.5 h-3.5" aria-hidden="true" />
             </a>
             <a
               href={`mailto:${invoice.clientEmail || ""}?subject=Factura ${invoice.number}&body=Regăsiți atașată re-factura ${invoice.number}.`}
-              className="apple-btn-glass inline-flex items-center gap-1.5 px-3.5 h-8 rounded-full text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]"
+              title="Trimite pe Email"
+              aria-label="Trimite pe Email"
+              className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7]"
             >
-              <Mail className="w-3.5 h-3.5" />
-              <span>Trimite pe Email</span>
+              <Mail className="w-3.5 h-3.5" aria-hidden="true" />
             </a>
           </div>
         </div>

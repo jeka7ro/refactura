@@ -268,10 +268,11 @@ export default function BankStatementDetailModal({
                           filename: stmt.fileName,
                         })
                       }
-                      className="apple-btn-prominent h-8 px-4 rounded-full text-white text-[12px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                      title="Deschide PDF-ul original"
+                      aria-label="Deschide PDF-ul original"
+                      className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#3a3a3c] dark:text-[#ebebf5] cursor-pointer"
                     >
-                      <Eye className="w-3.5 h-3.5" />
-                      <span>Deschide PDF-ul original</span>
+                      <Eye className="w-3.5 h-3.5" aria-hidden="true" />
                     </button>
                   )}
                 </div>

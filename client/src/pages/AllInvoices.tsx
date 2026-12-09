@@ -1390,24 +1390,24 @@ export default function AllInvoices() {
                 }
               }}
               disabled={syncOblio.isPending || syncSpvManual.isPending}
-              className="apple-btn-prominent flex items-center justify-center gap-1.5 px-4 h-[34px] rounded-full text-white text-[12.5px] font-semibold transition-all disabled:opacity-60 shrink-0 cursor-pointer"
+              className="apple-btn-prominent w-[34px] h-[34px] rounded-full inline-flex items-center justify-center text-white transition-all disabled:opacity-60 shrink-0 cursor-pointer"
               title="Sincronizează din sursele configurate (Oblio / SPV)"
+              aria-label="Sincronizează din sursele configurate (Oblio / SPV)"
             >
               {syncOblio.isPending || syncSpvManual.isPending ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
               ) : (
-                <RefreshCw className="w-3.5 h-3.5" />
+                <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
               )}
-              <span>Sync</span>
             </button>
           </div>
         </div>
       </div>
 
-      {/* Floating Apple Frosted Glass Multi-Selection Bar */}
+      {/* Floating Apple Frosted Glass Multi-Selection Bar — Icon-Only Action Buttons */}
       {selectedIds.size > 0 && (
-        <div className="apple-glass rounded-full px-4 py-2 flex items-center justify-between gap-3 flex-wrap">
-          <div className="flex items-center gap-2.5 text-[13px] font-semibold text-[#1d1d1f] dark:text-white tabular-nums">
+        <div className="apple-glass rounded-full px-3.5 py-1.5 flex items-center justify-between gap-3 flex-wrap">
+          <div className="flex items-center gap-2 text-[12.5px] font-semibold text-[#1d1d1f] dark:text-white tabular-nums">
             <span className="inline-flex items-center justify-center min-w-[24px] h-6 px-2 rounded-full bg-[#1d1d1f] dark:bg-white text-white dark:text-[#1d1d1f] text-[12px] font-bold">
               {selectedIds.size}
             </span>
@@ -1417,29 +1417,33 @@ export default function AllInvoices() {
                 : "facturi selectate"}
             </span>
           </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setSelectedIds(new Set())}
-              className="apple-pill-control px-3.5 h-8 text-[12px] font-semibold cursor-pointer"
-            >
-              Anulează
-            </button>
+          <div className="flex items-center gap-1.5">
             <button
               type="button"
               onClick={handleDownloadSelectedZip}
-              className="apple-btn-prominent px-4 h-8 rounded-full text-white text-[12px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              title="Descarcă PDF / ZIP"
+              aria-label="Descarcă PDF / ZIP"
+              className="apple-btn-prominent w-8 h-8 rounded-full text-white inline-flex items-center justify-center cursor-pointer"
             >
-              <Download className="w-3.5 h-3.5" />
-              <span>Descarcă PDF / ZIP</span>
+              <Download className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
             <button
               type="button"
               onClick={() => setBulkDeleteOpen(true)}
-              className="apple-btn-destructive-soft px-3.5 h-8 text-[12px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              title="Șterge selectate"
+              aria-label="Șterge selectate"
+              className="apple-btn-destructive-soft w-8 h-8 rounded-full inline-flex items-center justify-center cursor-pointer"
             >
-              <Trash2 className="w-3.5 h-3.5" />
-              <span>Șterge</span>
+              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setSelectedIds(new Set())}
+              title="Anulează selecția"
+              aria-label="Anulează selecția"
+              className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#3a3a3c] dark:text-[#ebebf5] cursor-pointer"
+            >
+              <X className="w-4 h-4" aria-hidden="true" />
             </button>
           </div>
         </div>

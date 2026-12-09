@@ -296,7 +296,7 @@ export default function EmittedInvoiceDetail() {
           </div>
         </div>
 
-        <div className="flex items-center gap-2 flex-wrap">
+        <div className="flex items-center gap-1.5 flex-wrap">
           {isSpvValidated ? (
             <>
               <div
@@ -309,11 +309,11 @@ export default function EmittedInvoiceDetail() {
               <Link href={`/facturi-emise-nou/storno/${invoice.id}`}>
                 <button
                   type="button"
-                  className="apple-btn-destructive-soft inline-flex items-center gap-1.5 px-3.5 h-9 rounded-full text-[12.5px] font-semibold cursor-pointer"
-                  title="Emite o factură de stornare (cu valori negative) conform legii fiscale"
+                  className="apple-btn-destructive-soft w-9 h-9 rounded-full inline-flex items-center justify-center cursor-pointer"
+                  title="Stornează — emite factură de stornare conform legii fiscale"
+                  aria-label="Stornează factura"
                 >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  <span>Stornează</span>
+                  <RotateCcw className="w-4 h-4" aria-hidden="true" />
                 </button>
               </Link>
             </>
@@ -322,20 +322,22 @@ export default function EmittedInvoiceDetail() {
               <Link href={`/facturi-emise-nou/${invoice.id}`}>
                 <button
                   type="button"
-                  className="apple-btn-glass inline-flex items-center gap-1.5 px-3.5 h-9 rounded-full text-[#1d1d1f] dark:text-[#f5f5f7] text-[12.5px] font-semibold cursor-pointer"
+                  title="Editează Factura"
+                  aria-label="Editează Factura"
+                  className="apple-btn-glass w-9 h-9 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer"
                 >
-                  <Pencil className="w-3.5 h-3.5" />
-                  <span>Editează Factura</span>
+                  <Pencil className="w-4 h-4" aria-hidden="true" />
                 </button>
               </Link>
               {linkedDeviz && (
                 <button
                   type="button"
                   onClick={() => setIsEditDevizOpen(true)}
-                  className="apple-btn-glass inline-flex items-center gap-1.5 px-3.5 h-9 rounded-full text-[#1d1d1f] dark:text-[#f5f5f7] text-[12.5px] font-semibold cursor-pointer"
+                  title="Editează Deviz"
+                  aria-label="Editează Deviz"
+                  className="apple-btn-glass w-9 h-9 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer"
                 >
-                  <Pencil className="w-3.5 h-3.5" />
-                  <span>Editează Deviz</span>
+                  <FileText className="w-4 h-4" aria-hidden="true" />
                 </button>
               )}
             </>
@@ -346,33 +348,36 @@ export default function EmittedInvoiceDetail() {
               <button
                 type="button"
                 onClick={() => openSendEmailModal()}
-                className="apple-btn-glass inline-flex items-center gap-1.5 px-3.5 h-9 rounded-full text-[#1d1d1f] dark:text-[#f5f5f7] text-[12.5px] font-semibold cursor-pointer"
+                title="Trimite pe Email"
+                aria-label="Trimite pe Email"
+                className="apple-btn-glass w-9 h-9 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer"
               >
-                <Mail className="w-3.5 h-3.5" />
-                <span>Trimite pe Email</span>
+                <Mail className="w-4 h-4" aria-hidden="true" />
               </button>
               <button
                 type="button"
                 onClick={() => sendToSpv.mutate({ id: invoice.id })}
                 disabled={sendToSpv.isPending}
-                className="apple-btn-prominent inline-flex items-center gap-1.5 px-4 h-9 rounded-full text-white text-[12.5px] font-semibold disabled:opacity-60 cursor-pointer"
+                title="Trimite în SPV"
+                aria-label="Trimite în SPV"
+                className="apple-btn-prominent w-9 h-9 rounded-full inline-flex items-center justify-center text-white disabled:opacity-60 cursor-pointer"
               >
                 {sendToSpv.isPending ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
                 ) : (
-                  <Send className="w-3.5 h-3.5" />
+                  <Send className="w-4 h-4" aria-hidden="true" />
                 )}
-                <span>Trimite în SPV</span>
               </button>
             </>
           ) : (
             <button
               type="button"
               onClick={() => openSendEmailModal()}
-              className="apple-btn-prominent inline-flex items-center gap-1.5 px-4 h-9 rounded-full text-white text-[12.5px] font-semibold cursor-pointer"
+              title="Trimite pe Email"
+              aria-label="Trimite pe Email"
+              className="apple-btn-prominent w-9 h-9 rounded-full inline-flex items-center justify-center text-white cursor-pointer"
             >
-              <Mail className="w-3.5 h-3.5" />
-              <span>Trimite pe Email</span>
+              <Mail className="w-4 h-4" aria-hidden="true" />
             </button>
           )}
         </div>
@@ -702,16 +707,17 @@ export default function EmittedInvoiceDetail() {
             )}
           </div>
 
-          <div className="mt-4 pt-3 border-t border-black/[0.06] dark:border-white/[0.08] flex items-center gap-2">
+          <div className="mt-4 pt-3 border-t border-black/[0.06] dark:border-white/[0.08] flex items-center justify-end gap-1.5">
             {latestEmailLog ? (
               <>
                 <button
                   type="button"
                   onClick={() => setViewSentEmailModal(true)}
-                  className="apple-btn-glass flex-1 flex items-center justify-center gap-1.5 px-3.5 h-8 rounded-full text-[#1d1d1f] dark:text-[#f5f5f7] text-[12px] font-semibold cursor-pointer"
+                  title="Previzualizează emailul expediat"
+                  aria-label="Previzualizează emailul expediat"
+                  className="w-8 h-8 rounded-full apple-btn-glass flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] shrink-0 cursor-pointer"
                 >
-                  <Eye className="w-3.5 h-3.5" />
-                  <span>Previzualizează Email</span>
+                  <Eye className="w-3.5 h-3.5" aria-hidden="true" />
                 </button>
                 <button
                   type="button"
@@ -724,17 +730,18 @@ export default function EmittedInvoiceDetail() {
                   title="Retrimite factura pe email"
                   className="w-8 h-8 rounded-full apple-btn-glass flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] shrink-0 cursor-pointer"
                 >
-                  <Send className="w-3.5 h-3.5" />
+                  <Send className="w-3.5 h-3.5" aria-hidden="true" />
                 </button>
               </>
             ) : (
               <button
                 type="button"
                 onClick={() => openSendEmailModal()}
-                className="apple-btn-glass w-full flex items-center justify-center gap-1.5 px-3.5 h-8 rounded-full text-[#1d1d1f] dark:text-[#f5f5f7] text-[12px] font-semibold cursor-pointer"
+                title="Configurează și trimite factura pe email"
+                aria-label="Configurează și trimite factura pe email"
+                className="w-8 h-8 rounded-full apple-btn-glass flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] shrink-0 cursor-pointer"
               >
-                <Mail className="w-3.5 h-3.5" />
-                <span>Configurează & Trimite</span>
+                <Mail className="w-3.5 h-3.5" aria-hidden="true" />
               </button>
             )}
           </div>
@@ -763,25 +770,27 @@ export default function EmittedInvoiceDetail() {
               </h2>
             </div>
 
-            <div className="flex items-center gap-2 flex-wrap">
+            <div className="flex items-center gap-1.5 flex-wrap">
               <a
                 href={`/api/pdf/emitted/${invoice.id}`}
                 target="_blank"
                 rel="noreferrer"
-                className="apple-btn-glass inline-flex items-center gap-1.5 px-3.5 h-8 rounded-full text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]"
+                title="Deschide în tab nou"
+                aria-label="Deschide în tab nou"
+                className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7]"
               >
-                <ExternalLink className="w-3.5 h-3.5" />
-                <span>Tab nou</span>
+                <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
               </a>
               <button
                 type="button"
                 onClick={() =>
                   window.open(`/api/pdf/emitted/${invoice.id}?download=1`, "_blank")
                 }
-                className="apple-btn-glass inline-flex items-center gap-1.5 px-3.5 h-8 rounded-full text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer"
+                title="Descarcă PDF"
+                aria-label="Descarcă PDF"
+                className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer"
               >
-                <Download className="w-3.5 h-3.5" />
-                <span>Descarcă</span>
+                <Download className="w-3.5 h-3.5" aria-hidden="true" />
               </button>
 
               {isExternal ? (
@@ -796,14 +805,15 @@ export default function EmittedInvoiceDetail() {
                       type="button"
                       onClick={() => sendToSpv.mutate({ id: invoice.id })}
                       disabled={sendToSpv.isPending}
-                      className="apple-btn-glass inline-flex items-center gap-1.5 px-3.5 h-8 text-[12px] font-semibold rounded-full text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer"
+                      title="Trimite în SPV"
+                      aria-label="Trimite în SPV"
+                      className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer"
                     >
                       {sendToSpv.isPending ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
                       ) : (
-                        <Send className="w-3.5 h-3.5" />
+                        <Send className="w-3.5 h-3.5" aria-hidden="true" />
                       )}
-                      <span>Trimite SPV</span>
                     </button>
                   )}
                   {(invoice.spvStatus === "in_procesare" ||
@@ -812,14 +822,15 @@ export default function EmittedInvoiceDetail() {
                       type="button"
                       onClick={() => checkSpvStatus.mutate({ id: invoice.id })}
                       disabled={checkSpvStatus.isPending}
-                      className="apple-btn-glass inline-flex items-center gap-1.5 px-3.5 h-8 text-[12px] font-semibold rounded-full text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer"
+                      title="Verifică Status ANAF"
+                      aria-label="Verifică Status ANAF"
+                      className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer"
                     >
                       {checkSpvStatus.isPending ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
                       ) : (
-                        <RefreshCw className="w-3.5 h-3.5" />
+                        <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
                       )}
-                      <span>Verifică Status ANAF</span>
                     </button>
                   )}
                 </>
@@ -862,34 +873,37 @@ export default function EmittedInvoiceDetail() {
                   {Number(linkedDeviz.deviz.total).toFixed(2)} RON
                 </span>
               </div>
-              <div className="flex items-center gap-2 flex-wrap">
+              <div className="flex items-center gap-1.5">
                 {!isSpvValidated && (
                   <button
                     type="button"
                     onClick={() => setIsEditDevizOpen(true)}
-                    className="apple-btn-glass inline-flex items-center gap-1.5 px-3.5 h-8 text-[12px] font-semibold rounded-full text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer"
+                    title="Editează Deviz"
+                    aria-label="Editează Deviz"
+                    className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer"
                   >
-                    <Pencil className="w-3.5 h-3.5" />
-                    <span>Editează Deviz</span>
+                    <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
                   </button>
                 )}
                 <a
                   href={`/api/pdf/deviz/${linkedDeviz.deviz.id}?download=1`}
                   target="_blank"
                   rel="noreferrer"
-                  className="apple-btn-glass inline-flex items-center gap-1.5 px-3.5 h-8 text-[12px] font-semibold rounded-full text-[#1d1d1f] dark:text-[#f5f5f7]"
+                  title="Descarcă Deviz PDF"
+                  aria-label="Descarcă Deviz PDF"
+                  className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7]"
                 >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>Descarcă</span>
+                  <Download className="w-3.5 h-3.5" aria-hidden="true" />
                 </a>
                 <a
                   href={`/api/pdf/deviz/${linkedDeviz.deviz.id}`}
                   target="_blank"
                   rel="noreferrer"
-                  className="apple-btn-glass inline-flex items-center gap-1.5 px-3.5 h-8 text-[12px] font-semibold rounded-full text-[#1d1d1f] dark:text-[#f5f5f7]"
+                  title="Deschide Deviz în tab nou"
+                  aria-label="Deschide Deviz în tab nou"
+                  className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7]"
                 >
-                  <ExternalLink className="w-3.5 h-3.5" />
-                  <span>Tab nou</span>
+                  <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
                 </a>
               </div>
             </div>

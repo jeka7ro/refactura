@@ -365,7 +365,7 @@ export default function OpenBankingModal({
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                      <div className="flex items-center gap-1.5 shrink-0">
                         {statusQuery.data?.publicCertPem && (
                           <>
                             <button
@@ -378,14 +378,15 @@ export default function OpenBankingModal({
                                 toast.success("Textul certificatului PEM a fost copiat!");
                                 setTimeout(() => setCopiedCert(false), 1800);
                               }}
-                              className="apple-btn-glass h-8 px-3 rounded-full inline-flex items-center gap-1.5 text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer"
+                              title="Copiază textul certificatului PEM"
+                              aria-label="Copiază textul certificatului PEM"
+                              className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer"
                             >
                               {copiedCert ? (
                                 <Check className="w-3.5 h-3.5" aria-hidden="true" />
                               ) : (
                                 <Copy className="w-3.5 h-3.5" aria-hidden="true" />
                               )}
-                              <span>Copiază PEM</span>
                             </button>
                             <button
                               type="button"
@@ -395,10 +396,11 @@ export default function OpenBankingModal({
                                   "enable-banking-cert.pem"
                                 )
                               }
-                              className="apple-btn-glass h-8 px-3 rounded-full inline-flex items-center gap-1.5 text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer"
+                              title="Descarcă fișierul .pem"
+                              aria-label="Descarcă fișierul .pem"
+                              className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer"
                             >
                               <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                              <span>Descarcă .pem</span>
                             </button>
                           </>
                         )}
@@ -406,18 +408,23 @@ export default function OpenBankingModal({
                           type="button"
                           onClick={() => generateCertMutation.mutate()}
                           disabled={generateCertMutation.isPending}
-                          className="apple-btn-glass h-8 px-3 rounded-full inline-flex items-center gap-1.5 text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer disabled:opacity-50"
+                          title={
+                            statusQuery.data?.hasPrivateKey
+                              ? "Regenerează certificatul (.pem)"
+                              : "Generează certificatul (.pem)"
+                          }
+                          aria-label={
+                            statusQuery.data?.hasPrivateKey
+                              ? "Regenerează certificatul (.pem)"
+                              : "Generează certificatul (.pem)"
+                          }
+                          className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer disabled:opacity-50"
                         >
                           {generateCertMutation.isPending ? (
                             <Loader2 className="w-3.5 h-3.5 animate-spin" />
                           ) : (
                             <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
                           )}
-                          <span>
-                            {statusQuery.data?.hasPrivateKey
-                              ? "Regenerează .pem"
-                              : "Generează Certificat (.pem)"}
-                          </span>
                         </button>
                       </div>
                     </div>
@@ -434,14 +441,15 @@ export default function OpenBankingModal({
                         <button
                           type="button"
                           onClick={handleCopyCallback}
-                          className="apple-btn-glass h-8 px-3 rounded-full inline-flex items-center gap-1.5 text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] shrink-0 cursor-pointer"
+                          title="Copiază Redirect URL"
+                          aria-label="Copiază Redirect URL"
+                          className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] shrink-0 cursor-pointer"
                         >
                           {copiedCallback ? (
                             <Check className="w-3.5 h-3.5" aria-hidden="true" />
                           ) : (
                             <Copy className="w-3.5 h-3.5" aria-hidden="true" />
                           )}
-                          <span>Copiază</span>
                         </button>
                       </div>
                     </div>
@@ -614,9 +622,11 @@ export default function OpenBankingModal({
                                   onClick={() =>
                                     handleConnectBank(conn.aspspName, conn.aspspCountry)
                                   }
-                                  className="apple-btn-prominent h-8 px-3 rounded-full text-white text-[12px] font-semibold cursor-pointer"
+                                  title="Reautorizează conexiunea PSD2"
+                                  aria-label={`Reautorizează ${conn.aspspName}`}
+                                  className="apple-btn-prominent w-8 h-8 rounded-full inline-flex items-center justify-center text-white cursor-pointer"
                                 >
-                                  Reautorizează
+                                  <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
                                 </button>
                               )}
                               <button

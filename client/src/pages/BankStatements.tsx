@@ -1285,10 +1285,11 @@ export default function BankStatements() {
               setDrafts([]);
               setShowUploadModal(true);
             }}
-            className="apple-btn-prominent inline-flex items-center gap-1.5 h-9 px-5 rounded-full text-white text-[12.5px] font-semibold cursor-pointer"
+            title="Încarcă extras de cont"
+            aria-label="Încarcă extras de cont"
+            className="apple-btn-prominent w-9 h-9 rounded-full inline-flex items-center justify-center text-white cursor-pointer"
           >
-            <Upload className="w-3.5 h-3.5" />
-            <span>Încarcă primul extras de cont</span>
+            <Upload className="w-4 h-4" aria-hidden="true" />
           </button>
         </div>
       ) : (
@@ -1567,14 +1568,14 @@ export default function BankStatements() {
                                       onClick={() => unpackZipMutation.mutate({ id: stmt.id })}
                                       disabled={unpackZipMutation.isPending}
                                       title="Extrage și afișează individual toate PDF-urile din arhiva ZIP"
-                                      className="apple-btn-prominent h-8 px-3 rounded-full inline-flex items-center gap-1.5 text-white text-[11.5px] font-semibold cursor-pointer disabled:opacity-50"
+                                      aria-label="Dezarhivează"
+                                      className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#3a3a3c] dark:text-[#ebebf5] cursor-pointer disabled:opacity-50"
                                     >
                                       {unpackZipMutation.isPending ? (
-                                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                        <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
                                       ) : (
-                                        <FileText className="w-3.5 h-3.5" />
+                                        <FileText className="w-3.5 h-3.5" aria-hidden="true" />
                                       )}
-                                      <span>Dezarhivează</span>
                                     </button>
                                   )}
                                   {(isPdf ||

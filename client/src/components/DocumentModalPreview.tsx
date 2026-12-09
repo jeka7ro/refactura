@@ -182,16 +182,16 @@ export default function DocumentModalPreview({
 
           {/* Bara de unelte / Acțiuni SAGA */}
           <div className="bg-[#F0F4F8] border-b border-[#BDC7D1] px-3 py-1.5 flex items-center justify-between text-xs">
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5">
               <button
                 type="button"
                 onClick={handleDownload}
                 disabled={loading || Boolean(error)}
-                className="flex items-center gap-1.5 px-3 py-1 bg-white hover:bg-slate-50 border border-[#BDC7D1] text-slate-800 font-semibold rounded text-xs shadow-2xs cursor-pointer disabled:opacity-50"
+                aria-label="Descarcă PDF"
                 title="Descarcă fișierul PDF pe calculator"
+                className="w-7 h-7 bg-white hover:bg-slate-50 border border-[#BDC7D1] text-slate-800 rounded flex items-center justify-center shadow-2xs cursor-pointer disabled:opacity-50"
               >
-                <Download className="w-3.5 h-3.5 text-blue-700" />
-                <span>Descarcă PDF</span>
+                <Download className="w-3.5 h-3.5 text-blue-700" aria-hidden="true" />
               </button>
               <button
                 type="button"
@@ -203,20 +203,22 @@ export default function DocumentModalPreview({
                   }
                 }}
                 disabled={loading || Boolean(error)}
-                className="flex items-center gap-1.5 px-3 py-1 bg-white hover:bg-slate-50 border border-[#BDC7D1] text-slate-800 font-semibold rounded text-xs shadow-2xs cursor-pointer disabled:opacity-50"
+                aria-label="Deschide în filă nouă pentru tipărire"
                 title="Deschide documentul într-o filă nouă pentru listare/tipărire"
+                className="w-7 h-7 bg-white hover:bg-slate-50 border border-[#BDC7D1] text-slate-800 rounded flex items-center justify-center shadow-2xs cursor-pointer disabled:opacity-50"
               >
-                <ExternalLink className="w-3.5 h-3.5 text-emerald-700" />
-                <span>Tipărire / Tab Nou</span>
+                <ExternalLink className="w-3.5 h-3.5 text-emerald-700" aria-hidden="true" />
               </button>
             </div>
 
             <button
               type="button"
               onClick={onClose}
-              className="px-3 py-1 bg-white hover:bg-slate-100 border border-[#BDC7D1] text-slate-700 font-medium rounded text-xs cursor-pointer shadow-2xs"
+              aria-label="Închide"
+              title="Închide [Esc]"
+              className="w-7 h-7 bg-white hover:bg-slate-100 border border-[#BDC7D1] text-slate-700 rounded flex items-center justify-center cursor-pointer shadow-2xs"
             >
-              Închide [Esc]
+              <X className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
           </div>
 
@@ -237,10 +239,11 @@ export default function DocumentModalPreview({
                 <button
                   type="button"
                   onClick={fetchPdf}
-                  className="mt-2 inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold border border-slate-300"
+                  title="Reîncearcă"
+                  aria-label="Reîncearcă"
+                  className="mt-2 w-8 h-8 rounded-full inline-flex items-center justify-center bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 cursor-pointer"
                 >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                  <span>Reîncearcă</span>
+                  <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
                 </button>
               </div>
             )}
@@ -281,23 +284,25 @@ export default function DocumentModalPreview({
             </DialogTitle>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
               onClick={handleDownload}
               disabled={loading || Boolean(error)}
-              className="apple-btn-prominent inline-flex items-center gap-1.5 h-8 px-3.5 rounded-full text-xs font-semibold text-white transition disabled:opacity-50 shrink-0 cursor-pointer"
+              title="Descarcă PDF"
+              aria-label="Descarcă PDF"
+              className="apple-btn-glass w-8 h-8 rounded-full shrink-0 aspect-square text-[#3a3a3c] dark:text-[#ebebf5] flex items-center justify-center transition disabled:opacity-50 cursor-pointer"
             >
-              <Download className="w-3.5 h-3.5" />
-              <span>Descarcă PDF</span>
+              <Download className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
             </button>
             <button
               type="button"
               onClick={onClose}
+              title="Închide fereastra"
               aria-label="Închide fereastra"
               className="apple-btn-glass w-8 h-8 rounded-full shrink-0 aspect-square text-[#3a3a3c] dark:text-[#ebebf5] flex items-center justify-center transition cursor-pointer"
             >
-              <X className="w-4 h-4 shrink-0" />
+              <X className="w-4 h-4 shrink-0" aria-hidden="true" />
             </button>
           </div>
         </DialogHeader>
@@ -319,10 +324,11 @@ export default function DocumentModalPreview({
               <button
                 type="button"
                 onClick={fetchPdf}
-                className="apple-btn-glass mt-2 inline-flex items-center gap-1.5 h-8 px-3.5 rounded-full text-xs font-semibold text-[#1d1d1f] dark:text-white transition"
+                title="Reîncearcă"
+                aria-label="Reîncearcă"
+                className="apple-btn-glass mt-2 w-8 h-8 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-white transition cursor-pointer"
               >
-                <RefreshCw className="w-3.5 h-3.5" />
-                <span>Reîncearcă</span>
+                <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
               </button>
             </div>
           )}
