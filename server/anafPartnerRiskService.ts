@@ -747,14 +747,13 @@ export async function scanTenantPartnersAnafRisk(
 
     const totalVal = Number(inv.total ?? 0) || 0;
     const totalVatVal = Number(inv.totalVAT ?? 0) || 0;
-    const maxLineVat = Number(inv.maxLineVatRate ?? 0) || 0;
     const rate = await getRateToRon(inv.currency || "RON");
     const amountRon = Math.round(totalVal * rate * 100) / 100;
 
     cand.spvInvoicesCount += 1;
     cand.spvTotalRon = Math.round((cand.spvTotalRon + amountRon) * 100) / 100;
 
-    if (Math.abs(totalVatVal) > 0.5 || maxLineVat > 0) {
+    if (Math.abs(totalVatVal) > 0.5) {
       cand.hasSpvWithVat = true;
     }
 
@@ -978,11 +977,28 @@ export async function scanTenantPartnersAnafRisk(
         `);
       }
     } else if (cached) {
+      const wasFalsePositiveNonVat =
+        !cached.isInactive &&
+        !cached.deregistrationDate &&
+        !cached.scpTVA &&
+        !cached.vatCancelDate &&
+        !cand.hasSpvWithVat &&
+        cached.riskLevel === "critical";
+
+      const effectiveRiskLevel = wasFalsePositiveNonVat
+        ? "ok"
+        : cached.riskLevel;
+      const effectiveReasons = wasFalsePositiveNonVat
+        ? []
+        : cached.riskReasons;
+
       // Keep cached ANAF flags intact, but refresh SPV invoice counts, totals & client linkage
       await db.execute(sql`
         UPDATE partnerFiscalRiskChecks
         SET clientId = ${cand.clientId ?? cached.clientId},
             isSupplier = ${cand.isSupplier || cached.isSupplier ? 1 : 0},
+            riskLevel = ${effectiveRiskLevel},
+            riskReasonsJson = ${JSON.stringify(effectiveReasons)},
             spvInvoicesCount = ${cand.spvInvoicesCount},
             spvTotalRon = ${cand.spvTotalRon.toFixed(2)},
             lastSpvInvoiceDate = ${cand.lastSpvInvoiceDate ?? cached.lastSpvInvoiceDate},
@@ -991,7 +1007,10 @@ export async function scanTenantPartnersAnafRisk(
           AND cuiNumeric = ${cuiNum}
       `);
 
-      if (cached.riskLevel === "critical" || cached.riskLevel === "warning") {
+      if (
+        effectiveRiskLevel === "critical" ||
+        effectiveRiskLevel === "warning"
+      ) {
         const spvDetail =
           cand.spvInvoicesCount > 0
             ? ` • ${cand.spvInvoicesCount} facturi SPV (${formatRonSummary(cand.spvTotalRon)} RON)`
@@ -1000,12 +1019,18 @@ export async function scanTenantPartnersAnafRisk(
           tenantId,
           alertKey: `anaf_risk:${cuiNum}`,
           category: "anaf_risk",
-          severity: cached.riskLevel as SmartAlertSeverity,
+          severity: effectiveRiskLevel as SmartAlertSeverity,
           title: `Risc fiscal ANAF: ${cached.partnerName} (${cached.cuiFormatted})`,
-          summary: `${cached.riskReasons.join(" • ") || "Risc fiscal ANAF detectat"}${spvDetail}`,
+          summary: `${effectiveReasons.join(" • ") || "Risc fiscal ANAF detectat"}${spvDetail}`,
           targetHref: `/risc-fiscal-parteneri?search=${encodeURIComponent(cuiNum)}`,
         });
         alertsSyncedCount += 1;
+      } else if (wasFalsePositiveNonVat) {
+        await db.execute(sql`
+          DELETE FROM tenantSmartAlerts
+          WHERE tenantId = ${tenantId}
+            AND alertKey = ${`anaf_risk:${cuiNum}`}
+        `);
       }
     } else if (!anafReachable) {
       // ANAF temporarily unreachable on first scan: store partner inventory row with old checkedAt so next scan retries
@@ -1192,6 +1217,35 @@ export async function listTenantSmartAlerts(
 }> {
   await ensurePartnerRiskTables(db);
   await syncTenantContractExpiryAlerts(db, tenantId);
+
+  // Self-heal any cached non-VAT suppliers that have totalVAT = 0 on SPV invoices
+  await db.execute(sql`
+    UPDATE partnerFiscalRiskChecks p
+    SET p.riskLevel = 'ok',
+        p.riskReasonsJson = '[]'
+    WHERE p.tenantId = ${tenantId}
+      AND p.riskLevel = 'critical'
+      AND p.isInactive = 0
+      AND (p.deregistrationDate IS NULL OR p.deregistrationDate = '')
+      AND p.scpTVA = 0
+      AND (p.vatCancelDate IS NULL OR p.vatCancelDate = '')
+      AND NOT EXISTS (
+        SELECT 1 FROM invoiceArchive ia
+        WHERE ia.tenantId = p.tenantId
+          AND (ia.direction = 'in' OR ia.direction IS NULL)
+          AND REPLACE(UPPER(TRIM(COALESCE(ia.supplierCUI, ''))), 'RO', '') = p.cuiNumeric
+          AND ABS(COALESCE(ia.totalVAT, 0)) > 0.5
+      )
+  `);
+  await db.execute(sql`
+    DELETE sa FROM tenantSmartAlerts sa
+    INNER JOIN partnerFiscalRiskChecks p
+      ON p.tenantId = sa.tenantId
+     AND sa.alertKey = CONCAT('anaf_risk:', p.cuiNumeric)
+    WHERE sa.tenantId = ${tenantId}
+      AND sa.category = 'anaf_risk'
+      AND p.riskLevel NOT IN ('critical', 'warning')
+  `);
 
   const safeLimit = Math.min(100, Math.max(1, Number(options?.limit) || 30));
 

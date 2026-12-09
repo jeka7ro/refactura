@@ -668,15 +668,14 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
     setLogoError(false);
   }, [companyLogo]);
 
-  // Count-uri reale din DB (zero hardcodat)
-  const { data: receivedInvoices = [] } = trpc.invoices.list.useQuery(undefined, {
-    enabled: !!user,
-  });
-  const pendingCount = (receivedInvoices as any[]).filter(
-    (i: any) => i.status === "pending"
-  ).length;
-
   const trpcUtils = trpc.useUtils();
+
+  const [sessionUnreadBankIds, setSessionUnreadBankIds] = useState<Set<number>>(
+    () => new Set()
+  );
+  const [sessionUnreadSmartIds, setSessionUnreadSmartIds] = useState<
+    Set<number>
+  >(() => new Set());
 
   const obNotifsQuery = trpc.openBanking.listNotifications.useQuery(undefined, {
     enabled: !!user,
@@ -699,19 +698,86 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
 
   const markSmartAlertsReadMutation =
     trpc.smartAlerts.markSmartAlertsRead.useMutation({
-      onSuccess: () => {
+      onMutate: (vars) => {
+        trpcUtils.smartAlerts.listSmartAlerts.setData(undefined, (old: any) => {
+          if (!old) return old;
+          const markAll = !vars?.id;
+          const nextItems = (old.items || []).map((it: any) =>
+            markAll || Number(it.id) === Number(vars?.id)
+              ? { ...it, isRead: true }
+              : it
+          );
+          const nextUnread = nextItems.filter((it: any) => !it.isRead).length;
+          const nextCrit = nextItems.filter(
+            (it: any) => !it.isRead && it.severity === "critical"
+          ).length;
+          return {
+            ...old,
+            items: nextItems,
+            alerts: nextItems,
+            unreadCount: nextUnread,
+            criticalUnreadCount: nextCrit,
+          };
+        });
+      },
+      onSettled: () => {
         trpcUtils.smartAlerts.listSmartAlerts.invalidate();
       },
     });
 
-  const totalAlertCount =
-    pendingCount + unreadBankNotifCount + unreadSmartAlertCount;
+  const markBankNotifReadMutation =
+    trpc.openBanking.markNotificationsRead.useMutation({
+      onMutate: (vars) => {
+        trpcUtils.openBanking.listNotifications.setData(
+          undefined,
+          (old: any) => {
+            if (!old) return old;
+            const markAll = !vars?.id;
+            const nextItems = (old.items || []).map((it: any) =>
+              markAll || Number(it.id) === Number(vars?.id)
+                ? { ...it, isRead: true }
+                : it
+            );
+            const nextUnread = nextItems.filter((it: any) => !it.isRead).length;
+            return {
+              ...old,
+              items: nextItems,
+              unreadCount: nextUnread,
+            };
+          }
+        );
+      },
+      onSettled: () => {
+        trpcUtils.openBanking.listNotifications.invalidate();
+      },
+    });
 
-  const markBankNotifReadMutation = trpc.openBanking.markNotificationsRead.useMutation({
-    onSuccess: () => {
-      obNotifsQuery.refetch();
-    },
-  });
+  const totalAlertCount = unreadBankNotifCount + unreadSmartAlertCount;
+
+  const handleNotifOpenChange = (open: boolean) => {
+    setNotifOpen(open);
+    if (open) {
+      const unreadBank = bankNotifs
+        .filter((n: any) => !n.isRead)
+        .map((n: any) => Number(n.id));
+      const unreadSmart = smartAlerts
+        .filter((a: any) => !a.isRead)
+        .map((a: any) => Number(a.id));
+
+      setSessionUnreadBankIds(new Set(unreadBank));
+      setSessionUnreadSmartIds(new Set(unreadSmart));
+
+      if (unreadBank.length > 0 || unreadBankNotifCount > 0) {
+        markBankNotifReadMutation.mutate();
+      }
+      if (unreadSmart.length > 0 || unreadSmartAlertCount > 0) {
+        markSmartAlertsReadMutation.mutate({});
+      }
+    } else {
+      setSessionUnreadBankIds(new Set());
+      setSessionUnreadSmartIds(new Set());
+    }
+  };
 
   // Sincronizare automată orară din sesiunea activă a utilizatorului (08:00–20:59, canal PSU-IP nelimitat PSD2)
   const canAutoSyncOb =
@@ -1195,8 +1261,8 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
           </span>
         </div>
 
-        {/* Notifications — fără count hardcodat */}
-        <Popover open={notifOpen} onOpenChange={setNotifOpen}>
+        {/* Notifications — fără count hardcodat; citirea în popover elimină imediat badge-ul */}
+        <Popover open={notifOpen} onOpenChange={handleNotifOpenChange}>
           <PopoverTrigger asChild>
             <button
               type="button"
@@ -1235,10 +1301,15 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
                     {totalAlertCount} {totalAlertCount === 1 ? "alertă" : "alerte"}
                   </Badge>
                 )}
-                {(unreadBankNotifCount > 0 || unreadSmartAlertCount > 0) && (
+                {(unreadBankNotifCount > 0 ||
+                  unreadSmartAlertCount > 0 ||
+                  sessionUnreadBankIds.size > 0 ||
+                  sessionUnreadSmartIds.size > 0) && (
                   <button
                     type="button"
                     onClick={() => {
+                      setSessionUnreadBankIds(new Set());
+                      setSessionUnreadSmartIds(new Set());
                       if (unreadBankNotifCount > 0) {
                         markBankNotifReadMutation.mutate();
                       }
@@ -1266,6 +1337,8 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
                   {smartAlerts.map((al: any) => {
                     const isCrit = al.severity === "critical";
                     const isContract = al.category === "contract_expiry";
+                    const isVisuallyUnread =
+                      !al.isRead || sessionUnreadSmartIds.has(Number(al.id));
                     return (
                       <Link
                         key={`smart-al-${al.id}`}
@@ -1274,12 +1347,12 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
                           if (!al.isRead) {
                             markSmartAlertsReadMutation.mutate({ id: al.id });
                           }
-                          setNotifOpen(false);
+                          handleNotifOpenChange(false);
                         }}
                       >
                         <div
                           className={`px-3 py-2.5 rounded-2xl border transition-colors cursor-pointer font-sans tabular-nums ${
-                            !al.isRead
+                            isVisuallyUnread
                               ? isCrit
                                 ? "bg-red-500/[0.07] dark:bg-red-500/[0.14] border-red-500/30 hover:bg-red-500/[0.11]"
                                 : "bg-amber-500/[0.08] dark:bg-amber-500/[0.14] border-amber-500/30 hover:bg-amber-500/[0.12]"
@@ -1306,7 +1379,7 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
                               <span className="text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] truncate">
                                 {al.title}
                               </span>
-                              {!al.isRead && (
+                              {isVisuallyUnread && (
                                 <span
                                   className={`w-1.5 h-1.5 rounded-full shrink-0 ${
                                     isCrit ? "bg-red-500" : "bg-amber-500"
@@ -1354,6 +1427,8 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
                     const targetHref = n.statementId
                       ? `/extrase-cont?statementId=${n.statementId}`
                       : "/evidenta-banca";
+                    const isVisuallyUnread =
+                      !n.isRead || sessionUnreadBankIds.has(Number(n.id));
 
                     return (
                       <Link
@@ -1363,12 +1438,12 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
                           if (!n.isRead) {
                             markBankNotifReadMutation.mutate({ id: n.id });
                           }
-                          setNotifOpen(false);
+                          handleNotifOpenChange(false);
                         }}
                       >
                         <div
                           className={`px-3 py-2.5 rounded-2xl border transition-colors cursor-pointer font-sans tabular-nums ${
-                            !n.isRead
+                            isVisuallyUnread
                               ? "bg-emerald-500/[0.06] dark:bg-emerald-400/[0.10] border-emerald-500/25 hover:bg-emerald-500/[0.10] dark:hover:bg-emerald-400/[0.15]"
                               : "bg-black/[0.025] dark:bg-white/[0.04] border-black/[0.05] dark:border-white/[0.07] hover:bg-black/[0.05] dark:hover:bg-white/[0.07]"
                           }`}
@@ -1385,7 +1460,7 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
                               <span className="px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-black/[0.05] dark:bg-white/[0.09] text-[#3a3a3c] dark:text-[#ebebf5] shrink-0">
                                 {n.currency}
                               </span>
-                              {!n.isRead && (
+                              {isVisuallyUnread && (
                                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
                               )}
                             </div>
@@ -1424,19 +1499,11 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
                 </div>
               )}
 
-              {(pendingCount > 0 ||
-                (bankNotifs.length === 0 && smartAlerts.length === 0)) && (
+              {bankNotifs.length === 0 && smartAlerts.length === 0 && (
                 <div className="px-3 py-2.5 rounded-2xl bg-black/[0.03] dark:bg-white/[0.05] border border-black/[0.05] dark:border-white/[0.07]">
-                  {pendingCount > 0 ? (
-                    <p className="text-xs text-[#3a3a3c] dark:text-[#ebebf5] leading-relaxed tabular-nums">
-                      Aveți <strong className="font-semibold text-[#1d1d1f] dark:text-white">{pendingCount}</strong>{" "}
-                      {pendingCount === 1 ? "factură primită" : "facturi primite"} în așteptare de procesare.
-                    </p>
-                  ) : (
-                    <p className="text-xs text-[#636366] dark:text-[#98989d] leading-relaxed">
-                      Nu există alerte noi. Toate documentele și soldurile sunt la zi.
-                    </p>
-                  )}
+                  <p className="text-xs text-[#636366] dark:text-[#98989d] leading-relaxed">
+                    Nu există alerte noi. Toate documentele și soldurile sunt la zi.
+                  </p>
                 </div>
               )}
 

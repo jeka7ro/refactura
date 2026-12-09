@@ -1,5 +1,14 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-09 20:42 — Eliminare contor blocat `22` / `25` din clopoțelul de notificări, marcare automată ca citite la deschiderea clopoțelului și eliminare alerte fals-pozitive pe furnizori neplătitori de TVA cu `totalVAT = 0`
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **Cauza rădăcină 1 (`client/src/components/DashboardLayout.tsx`):** `totalAlertCount` aduna permanent `pendingCount` (`22` facturi primite istorice cu `status === "pending"` de re-facturare), care nu se reseta niciodată indiferent dacă citeai mesajele sau apăsai `✓✓`, iar deschiderea popover-ului de notificări nu marca alertele ca citite. Eliminat complet `pendingCount` din badge-ul și popover-ul clopoțelului și adăugat marcare automată instantanee (`0ms` optimist + salvare în DB) ca citite în momentul deschiderii clopoțelului (`handleNotifOpenChange`), astfel încât contorul de pe clopoțel dispare imediat la citire și rămâne `0` după refresh.
+  - **Cauza rădăcină 2 (`server/anafPartnerRiskService.ts`):** `invoiceArchiveLines.vatRate` are `DEFAULT 19` în schemă chiar și pe facturi fără TVA (`totalVAT = 0.00`), ceea ce marca eronat furnizorii neplătitori de TVA normali (`OANCEA MIHAI-GABRIEL Î.I.`, `ANYSHOP ONLINE STORE S.R.L.`) drept „cu facturi purtătoare de TVA”. Verificarea `hasSpvWithVat` folosește acum strict `ABS(totalVAT) > 0.5`, cu auto-curățare în `listTenantSmartAlerts` și `scanTenantPartnersAnafRisk`.
+- **Fișiere:** `client/src/components/DashboardLayout.tsx`, `server/anafPartnerRiskService.ts`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npx vitest run` (`43/43` passed), `npm run build` (`0` erori) și verificare Playwright live pe `/extrase-cont` (`BEFORE_CLICK_BADGE: '1' -> DURING_OPEN_BADGE: '' -> AFTER_RELOAD_BADGE: ''`).
+
 ### 2026-12-09 18:56 — Implementare completă a celor 6 module Smart (Detector Facturi/Bonuri Lipsă Bancă, Radar TVA & Cash-Flow 30/60 zile, Portal Client Self-Service, Radar Risc Fiscal ANAF, Facturi & Memento pe WhatsApp și Act Adițional PDF 1-Click din Tarife Abonamente)
 - **Autor:** Antigravity
 - **Ce s-a făcut:**
