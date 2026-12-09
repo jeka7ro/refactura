@@ -231,17 +231,6 @@ export default function InvoiceArchive() {
           <h1 className="text-[22px] sm:text-[26px] font-bold tracking-[-0.026em] text-[#1d1d1f] dark:text-[#f5f5f7] leading-tight">
             Arhivă facturi
           </h1>
-          <p className="text-[12px] text-[#6e6e73] dark:text-[#98989d] mt-0.5 tabular-nums">
-            <strong className="text-[#1d1d1f] dark:text-[#f5f5f7] font-semibold">
-              {stats?.total ?? total}
-            </strong>{" "}
-            documente
-            {hasActiveFilters && (
-              <span className="ml-1.5 text-[#1d1d1f] dark:text-white font-medium">
-                ({total} afișate)
-              </span>
-            )}
-          </p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
           <button

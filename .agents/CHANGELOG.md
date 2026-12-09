@@ -1,5 +1,13 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-09 14:58 — Eliminare completă (Desktop + Mobil) a subtitlurilor redundante cu numărul de documente/extrase de sub titlul paginii (`85 documente`)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - Eliminat complet (atât pe Desktop, cât și pe Mobil, nu doar `hidden md:block`) paragraful redundant cu numărul de documente/extrase afișat imediat sub `<h1>` în `AllInvoices.tsx` (`85 documente` sub `Facturi`), `EmittedInvoices.tsx` (`documente` sub `Facturi Emise`), `ExternalInvoices.tsx` (`documente` sub `Facturi Externe`), `InvoiceArchive.tsx` (`documente` sub `Arhivă facturi`), `BankStatements.tsx` (`extrase` sub `Extrase de Cont`), `BankLedger.tsx` (`tranzacții din ... extrase` sub `Evidență Bancă`) și `DevizeList.tsx` (`documente` sub `Devize de lucrări`), întrucât numărul este deja afișat în primul card KPI imediat dedesubt și în paginarea din subsolul tabelului.
+- **Fișiere:** `client/src/pages/{AllInvoices.tsx,EmittedInvoices.tsx,ExternalInvoices.tsx,InvoiceArchive.tsx,BankStatements.tsx,BankLedger.tsx,DevizeList.tsx}`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npm run build` (`0` erori), `npx vitest run` (`25/25` passed) și verificare Playwright autentificată pe Desktop (`1440×900`) + Mobil (`440×956`) pe `/facturi`, `/facturi-emise-nou`, `/facturi-externe`, `/extrase-cont`, `/evidenta-banca` și `/devize` (`0` subtitluri sub `<h1>`, `0` overflow, `0` `pageerror`), fără `git push`.
+
 ### 2026-12-09 14:51 — Dosar Furnizor cu terminologie și KPI-uri de plăți (`Total plătit` / `Achitată` / `Neachitată`) și marcare automată `Achitată` pentru facturile SPV/PDF și POS plătite online cu cardul (CNAIR Rovinietă WEB, Card POS Amazon/Digi, PaymentMeansCode 48/54/55/10)
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

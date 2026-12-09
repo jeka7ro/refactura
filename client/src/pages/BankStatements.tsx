@@ -995,12 +995,6 @@ export default function BankStatements() {
             <h1 className="text-[22px] sm:text-[26px] font-bold tracking-[-0.026em] text-[#1d1d1f] dark:text-[#f5f5f7] leading-tight">
               Extrase de Cont
             </h1>
-            <p className="hidden md:block text-[12px] text-[#6e6e73] dark:text-[#98989d] mt-0.5 tabular-nums">
-              <strong className="text-[#1d1d1f] dark:text-[#f5f5f7] font-semibold">
-                {allItems.length}
-              </strong>{" "}
-              extrase
-            </p>
           </div>
 
           <div className="apple-segmented shrink-0">

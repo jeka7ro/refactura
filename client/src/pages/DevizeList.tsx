@@ -121,17 +121,6 @@ export default function DevizeList() {
           <h1 className="text-[22px] sm:text-[26px] font-bold tracking-[-0.026em] text-[#1d1d1f] dark:text-[#f5f5f7] leading-tight">
             Devize de lucrări
           </h1>
-          <p className="text-[12px] text-[#6e6e73] dark:text-[#98989d] mt-0.5 tabular-nums">
-            <strong className="text-[#1d1d1f] dark:text-[#f5f5f7] font-semibold">
-              {list.length}
-            </strong>{" "}
-            documente
-            {filtered.length !== list.length && (
-              <span className="ml-1.5 text-[#1d1d1f] dark:text-white font-medium">
-                ({filtered.length} afișate)
-              </span>
-            )}
-          </p>
         </div>
       </div>
 

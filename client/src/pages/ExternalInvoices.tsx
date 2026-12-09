@@ -448,17 +448,6 @@ export default function ExternalInvoices() {
           <h1 className="text-[22px] sm:text-[26px] font-bold tracking-[-0.026em] text-[#1d1d1f] dark:text-[#f5f5f7] leading-tight">
             Facturi Externe
           </h1>
-          <p className="text-[12.5px] text-[#6e6e73] dark:text-[#98989d] mt-0.5 tabular-nums">
-            <strong className="text-[#1d1d1f] dark:text-white font-semibold">
-              {counts.total}
-            </strong>{" "}
-            documente
-            {filteredItems.length !== counts.total && (
-              <span className="ml-1.5 text-[#1d1d1f] dark:text-white font-medium">
-                ({filteredItems.length} afișate)
-              </span>
-            )}
-          </p>
         </div>
 
         <div className="flex items-center gap-2">

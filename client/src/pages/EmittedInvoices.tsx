@@ -457,12 +457,6 @@ export default function EmittedInvoices() {
           <h1 className="text-[22px] sm:text-[26px] font-bold tracking-[-0.026em] text-[#1d1d1f] dark:text-[#f5f5f7] leading-tight">
             Facturi Emise
           </h1>
-          <p className="hidden md:block text-[12px] text-[#6e6e73] dark:text-[#98989d] mt-0.5 tabular-nums">
-            <strong className="text-[#1d1d1f] dark:text-white font-semibold">
-              {allData.length}
-            </strong>{" "}
-            documente
-          </p>
         </div>
         <div className="flex items-center gap-2">
           <Link href="/facturi-emise-nou/new">
