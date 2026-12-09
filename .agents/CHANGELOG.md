@@ -1,5 +1,15 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-09 12:55 — Compactare card antet Dashboard: eliminare badge redundant „Live”, unificare CUI + „Conectat SPV / e-Factura” pe același rând și integrare buton circular Refresh fără rând suplimentar
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - Eliminat badge-ul redundant `Live` din antetul `client/src/pages/Dashboard.tsx`.
+  - Așezat `RO42322117` și `• Conectat SPV / e-Factura` împreună pe un singur rând compact sub numele companiei.
+  - Mutat butonul circular icon-only `Refresh` în colțul dreapta-sus pe același rând cu titlul pe mobil (`md:hidden`) și pe același rând `flex-nowrap` cu selectorul de perioadă pe desktop (`hidden md:inline-flex`), cu distribuție uniformă `grid-cols-6` a perioadelor pe toată lățimea cardului mobil (zero rânduri goale irosite).
+- **Fișiere:** `client/src/pages/Dashboard.tsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npm run build` (`0` erori) și verificare geometrică Playwright pe `320px`, `375px`, `390px`, `430px` (Light/Dark) + `1024px`, `1280px`, `1440px` (`0` erori, `0` overflow, înălțime card redusă la `130px`), fără `git push`.
+
 ### 2026-12-09 12:20 — Experiență nativă iOS / Apple Liquid Glass exclusiv pe Mobil & PWA (safe-area Dynamic Island, bară plutitoare cu 4 taburi și auto-hide la scroll, PDF Retina `<canvas>` și carduri mobile în locul tabelelor late)
 - **Autor:** Antigravity
 - **Ce s-a făcut:**
