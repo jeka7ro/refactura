@@ -1039,7 +1039,7 @@ export default function BonuriDeconturiPage() {
 
       {/* Camera-First Upload / Edit Modal */}
       <Dialog open={modalOpen} onOpenChange={setModalOpen}>
-        <DialogContent className="max-w-lg max-h-[90dvh] overflow-y-auto overscroll-contain font-sans">
+        <DialogContent className="sm:max-w-[600px] max-h-[90dvh] overflow-y-auto overscroll-contain font-sans">
           <DialogHeader>
             <DialogTitle className="text-[18px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7]">
               {form.id ? "Editează Bonul Fiscal" : "Scanează / Încarcă Bon Fiscal"}

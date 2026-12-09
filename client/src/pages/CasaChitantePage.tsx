@@ -1749,7 +1749,7 @@ export default function CasaChitantePage() {
 
       {/* Emit Chitanță Modal */}
       <Dialog open={receiptModalOpen} onOpenChange={setReceiptModalOpen}>
-        <DialogContent className="w-[95vw] max-w-xl max-h-[92dvh] overflow-y-auto overscroll-contain bg-white dark:bg-[#1c1c1e] text-[#1d1d1f] dark:text-[#f5f5f7] border border-black/[0.08] dark:border-white/[0.1] rounded-2xl p-4 sm:p-6 font-sans">
+        <DialogContent className="w-[calc(100vw-1.5rem)] sm:max-w-[640px] max-h-[92dvh] overflow-y-auto overscroll-contain bg-white dark:bg-[#1c1c1e] text-[#1d1d1f] dark:text-[#f5f5f7] border border-black/[0.08] dark:border-white/[0.1] rounded-2xl p-4 sm:p-6 font-sans">
           <DialogHeader>
             <DialogTitle className="text-[18px] font-bold flex items-center gap-2">
               <Receipt className="w-5 h-5 text-[#6e6e73]" />
@@ -1871,7 +1871,7 @@ export default function CasaChitantePage() {
                 </div>
               )}
 
-              <div className="grid grid-cols-3 gap-2.5 font-sans tabular-nums">
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 font-sans tabular-nums">
                 <div className="min-w-0">
                   <label className="block text-[11.5px] font-semibold text-[#6e6e73] dark:text-[#98989d] mb-1">
                     Serie
@@ -1897,7 +1897,7 @@ export default function CasaChitantePage() {
                     className="apple-input h-10 w-full min-w-0 px-3 text-[16px] md:text-[13px] touch-manipulation"
                   />
                 </div>
-                <div className="min-w-0">
+                <div className="col-span-2 sm:col-span-1 min-w-0">
                   <label className="block text-[11.5px] font-semibold text-[#6e6e73] dark:text-[#98989d] mb-1">
                     Data
                   </label>
@@ -1906,7 +1906,7 @@ export default function CasaChitantePage() {
                     required
                     value={receiptDate}
                     onChange={(e) => setReceiptDate(e.target.value)}
-                    className="apple-input h-10 w-full min-w-0 px-2.5 text-[16px] md:text-[13px] touch-manipulation"
+                    className="apple-input h-10 w-full min-w-0 px-3 text-[16px] md:text-[13px] touch-manipulation"
                   />
                 </div>
               </div>
@@ -2030,7 +2030,7 @@ export default function CasaChitantePage() {
 
       {/* Manual Cash Register Operation Modal */}
       <Dialog open={registerModalOpen} onOpenChange={setRegisterModalOpen}>
-        <DialogContent className="w-[95vw] max-w-lg max-h-[92dvh] overflow-y-auto overscroll-contain bg-white dark:bg-[#1c1c1e] text-[#1d1d1f] dark:text-[#f5f5f7] border border-black/[0.08] dark:border-white/[0.1] rounded-2xl p-4 sm:p-6 font-sans">
+        <DialogContent className="w-[95vw] sm:max-w-[580px] max-h-[92dvh] overflow-y-auto overscroll-contain bg-white dark:bg-[#1c1c1e] text-[#1d1d1f] dark:text-[#f5f5f7] border border-black/[0.08] dark:border-white/[0.1] rounded-2xl p-4 sm:p-6 font-sans">
           <DialogHeader>
             <DialogTitle className="text-[18px] font-bold flex items-center gap-2">
               <Wallet className="w-5 h-5 text-[#6e6e73]" />
@@ -2063,7 +2063,7 @@ export default function CasaChitantePage() {
               </Select>
             </div>
 
-            <div className="grid grid-cols-2 gap-2.5 font-sans tabular-nums">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 font-sans tabular-nums">
               <div className="min-w-0">
                 <label className="block text-[11.5px] font-semibold text-[#6e6e73] dark:text-[#98989d] mb-1">
                   Data operațiunii *
@@ -2073,7 +2073,7 @@ export default function CasaChitantePage() {
                   required
                   value={regEntryDate}
                   onChange={(e) => setRegEntryDate(e.target.value)}
-                  className="apple-input h-10 w-full min-w-0 px-2.5 text-[16px] md:text-[13px] touch-manipulation"
+                  className="apple-input h-10 w-full min-w-0 px-3 text-[16px] md:text-[13px] touch-manipulation"
                 />
               </div>
               <div className="min-w-0">

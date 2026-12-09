@@ -1987,50 +1987,53 @@ export default function ProformeAvizePage() {
 
       {/* Create / Edit Commercial Document Dialog */}
       <Dialog open={editorOpen} onOpenChange={setEditorOpen}>
-        <DialogContent className="w-[96vw] max-w-4xl max-h-[92dvh] overflow-y-auto overscroll-contain bg-white dark:bg-[#1c1c1e] text-[#1d1d1f] dark:text-[#f5f5f7] border border-black/[0.08] dark:border-white/[0.1] rounded-2xl p-4 sm:p-6 font-sans">
-          <DialogHeader>
-            <DialogTitle className="text-[18px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7]">
-              {editingDocId !== null
-                ? `Editează ${formDocType === "aviz" ? "avizul" : "proforma"} ${formNumber}`
-                : formDocType === "aviz"
-                  ? "Aviz de însoțire nou"
-                  : "Factură proformă nouă"}
-            </DialogTitle>
-            <DialogDescription className="text-[12.5px] text-[#6e6e73] dark:text-[#98989d]">
-              {formDocType === "proforma"
-                ? "Include automat cod QR EPC de plată bancară instant pe PDF-ul generat."
-                : "Configurează bunurile livrate, delegatul, mijlocul de transport și opțiunea de afișare a prețurilor."}
-            </DialogDescription>
-          </DialogHeader>
+        <DialogContent className="w-[calc(100vw-1.5rem)] sm:max-w-[840px] max-h-[92dvh] overflow-y-auto overscroll-contain p-0 gap-0 bg-[#f5f5f7] dark:bg-[#141416] text-[#1d1d1f] dark:text-[#f5f5f7] border border-black/[0.08] dark:border-white/[0.1] rounded-2xl font-sans">
+          <div className="p-4 sm:p-5 bg-white dark:bg-[#1c1c1e] border-b border-black/[0.06] dark:border-white/[0.08]">
+            <DialogHeader className="text-left">
+              <DialogTitle className="text-[18px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7]">
+                {editingDocId !== null
+                  ? `Editează ${formDocType === "aviz" ? "avizul" : "proforma"} ${formNumber}`
+                  : formDocType === "aviz"
+                    ? "Aviz de însoțire nou"
+                    : "Factură proformă nouă"}
+              </DialogTitle>
+              <DialogDescription className="text-[12.5px] text-[#6e6e73] dark:text-[#98989d]">
+                {formDocType === "proforma"
+                  ? "Include automat cod QR EPC de plată bancară instant pe PDF-ul generat."
+                  : "Configurează bunurile livrate, delegatul, mijlocul de transport și opțiunea de afișare a prețurilor."}
+              </DialogDescription>
+            </DialogHeader>
+          </div>
 
-          <form onSubmit={handleSubmitForm} className="space-y-4 pt-1">
-            {/* Client Picker & Identification */}
-            <div className="rounded-xl bg-[#f5f5f7]/80 dark:bg-[#2c2c2e]/60 p-3.5 space-y-3 border border-black/[0.05] dark:border-white/[0.07]">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="min-w-0">
-                  <label className="block text-[11.5px] font-semibold text-[#6e6e73] dark:text-[#98989d] mb-1">
+          <form onSubmit={handleSubmitForm} className="p-3.5 sm:p-4 space-y-3">
+            {/* Section 1: Client Picker & Identification */}
+            <div className="apple-surface p-3.5 space-y-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                <div className="sm:col-span-7 min-w-0">
+                  <label className="block text-[11.5px] font-medium text-[#6e6e73] dark:text-[#98989d] mb-1">
                     Selectează client din nomenclator
                   </label>
-                  <Select value={formClientId} onValueChange={handleSelectClient}>
-                    <SelectTrigger className="apple-input h-10 w-full min-w-0 px-3 text-[16px] md:text-[13px]">
-                      <SelectValue placeholder="Client nou / introducere manuală" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="manual">
-                        Introducere manuală / CUI ANAF
-                      </SelectItem>
-                      {(clientsData as any[]).map((c) => (
-                        <SelectItem key={c.id} value={String(c.id)}>
+                  <select
+                    value={formClientId}
+                    onChange={(e) => handleSelectClient(e.target.value)}
+                    className="apple-input h-9 w-full min-w-0 px-3 text-[16px] md:text-[13px] touch-manipulation"
+                  >
+                    <option value="manual">
+                      — Introducere manuală / CUI ANAF —
+                    </option>
+                    {(clientsData as any[])
+                      .filter((c) => !c.isSupplier)
+                      .map((c) => (
+                        <option key={c.id} value={String(c.id)}>
                           {c.name}
                           {c.cui ? ` (${c.cui})` : ""}
-                        </SelectItem>
+                        </option>
                       ))}
-                    </SelectContent>
-                  </Select>
+                  </select>
                 </div>
 
-                <div className="min-w-0">
-                  <label className="block text-[11.5px] font-semibold text-[#6e6e73] dark:text-[#98989d] mb-1">
+                <div className="sm:col-span-5 min-w-0">
+                  <label className="block text-[11.5px] font-medium text-[#6e6e73] dark:text-[#98989d] mb-1">
                     CIF / CUI Client
                   </label>
                   <div className="flex items-center gap-1.5 min-w-0">
@@ -2039,7 +2042,7 @@ export default function ProformeAvizePage() {
                       value={formClientCui}
                       onChange={(e) => setFormClientCui(e.target.value)}
                       placeholder="Ex: RO12345678"
-                      className="apple-input h-10 flex-1 min-w-0 px-3 text-[16px] md:text-[13px] font-sans tabular-nums touch-manipulation"
+                      className="apple-input h-9 flex-1 min-w-0 px-3 text-[16px] md:text-[13px] font-sans tabular-nums touch-manipulation"
                     />
                     <button
                       type="button"
@@ -2059,9 +2062,9 @@ export default function ProformeAvizePage() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div className="sm:col-span-2 min-w-0">
-                  <label className="block text-[11.5px] font-semibold text-[#6e6e73] dark:text-[#98989d] mb-1">
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                <div className="sm:col-span-5 min-w-0">
+                  <label className="block text-[11.5px] font-medium text-[#6e6e73] dark:text-[#98989d] mb-1">
                     Denumire client *
                   </label>
                   <input
@@ -2070,11 +2073,11 @@ export default function ProformeAvizePage() {
                     value={formClientName}
                     onChange={(e) => setFormClientName(e.target.value)}
                     placeholder="Denumire firmă sau persoană fizică"
-                    className="apple-input h-10 w-full min-w-0 px-3 text-[16px] md:text-[13px] touch-manipulation"
+                    className="apple-input h-9 w-full min-w-0 px-3 text-[16px] md:text-[13px] touch-manipulation"
                   />
                 </div>
-                <div className="min-w-0">
-                  <label className="block text-[11.5px] font-semibold text-[#6e6e73] dark:text-[#98989d] mb-1">
+                <div className="sm:col-span-3 min-w-0">
+                  <label className="block text-[11.5px] font-medium text-[#6e6e73] dark:text-[#98989d] mb-1">
                     Nr. Reg. Com.
                   </label>
                   <input
@@ -2082,38 +2085,11 @@ export default function ProformeAvizePage() {
                     value={formClientRegCom}
                     onChange={(e) => setFormClientRegCom(e.target.value)}
                     placeholder="J40/1234/2024"
-                    className="apple-input h-10 w-full min-w-0 px-3 text-[16px] md:text-[13px] font-sans tabular-nums touch-manipulation"
+                    className="apple-input h-9 w-full min-w-0 px-3 text-[16px] md:text-[13px] font-sans tabular-nums touch-manipulation"
                   />
                 </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div className="min-w-0">
-                  <label className="block text-[11.5px] font-semibold text-[#6e6e73] dark:text-[#98989d] mb-1">
-                    Adresă
-                  </label>
-                  <input
-                    type="text"
-                    value={formClientAddress}
-                    onChange={(e) => setFormClientAddress(e.target.value)}
-                    placeholder="Stradă, număr, sector"
-                    className="apple-input h-10 w-full min-w-0 px-3 text-[16px] md:text-[13px] touch-manipulation"
-                  />
-                </div>
-                <div className="min-w-0">
-                  <label className="block text-[11.5px] font-semibold text-[#6e6e73] dark:text-[#98989d] mb-1">
-                    Localitate / Județ
-                  </label>
-                  <input
-                    type="text"
-                    value={formClientCity}
-                    onChange={(e) => setFormClientCity(e.target.value)}
-                    placeholder="București"
-                    className="apple-input h-10 w-full min-w-0 px-3 text-[16px] md:text-[13px] touch-manipulation"
-                  />
-                </div>
-                <div className="min-w-0">
-                  <label className="block text-[11.5px] font-semibold text-[#6e6e73] dark:text-[#98989d] mb-1">
+                <div className="sm:col-span-4 min-w-0">
+                  <label className="block text-[11.5px] font-medium text-[#6e6e73] dark:text-[#98989d] mb-1">
                     Email client
                   </label>
                   <input
@@ -2121,216 +2097,243 @@ export default function ProformeAvizePage() {
                     value={formClientEmail}
                     onChange={(e) => setFormClientEmail(e.target.value)}
                     placeholder="office@client.ro"
-                    className="apple-input h-10 w-full min-w-0 px-3 text-[16px] md:text-[13px] touch-manipulation"
+                    className="apple-input h-9 w-full min-w-0 px-3 text-[16px] md:text-[13px] touch-manipulation"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                <div className="sm:col-span-8 min-w-0">
+                  <label className="block text-[11.5px] font-medium text-[#6e6e73] dark:text-[#98989d] mb-1">
+                    Adresă
+                  </label>
+                  <input
+                    type="text"
+                    value={formClientAddress}
+                    onChange={(e) => setFormClientAddress(e.target.value)}
+                    placeholder="Stradă, număr, sector"
+                    className="apple-input h-9 w-full min-w-0 px-3 text-[16px] md:text-[13px] touch-manipulation"
+                  />
+                </div>
+                <div className="sm:col-span-4 min-w-0">
+                  <label className="block text-[11.5px] font-medium text-[#6e6e73] dark:text-[#98989d] mb-1">
+                    Localitate / Județ
+                  </label>
+                  <input
+                    type="text"
+                    value={formClientCity}
+                    onChange={(e) => setFormClientCity(e.target.value)}
+                    placeholder="București"
+                    className="apple-input h-9 w-full min-w-0 px-3 text-[16px] md:text-[13px] touch-manipulation"
                   />
                 </div>
               </div>
             </div>
 
-            {/* Series, Dates, Currency & IBAN */}
-            <div className="grid grid-cols-2 sm:grid-cols-6 gap-2.5 font-sans tabular-nums">
-              <div className="min-w-0">
-                <label className="block text-[11.5px] font-semibold text-[#6e6e73] dark:text-[#98989d] mb-1">
-                  Serie
-                </label>
-                <input
-                  type="text"
-                  value={formSeries}
-                  onChange={(e) => setFormSeries(e.target.value.toUpperCase())}
-                  className="apple-input h-10 w-full min-w-0 px-3 text-[16px] md:text-[13px] uppercase touch-manipulation"
-                />
+            {/* Section 2: Series, Dates, Currency & Banking / Transport */}
+            <div className="apple-surface p-3.5 space-y-2.5 font-sans tabular-nums">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="min-w-0">
+                  <label className="block text-[11.5px] font-medium text-[#6e6e73] dark:text-[#98989d] mb-1">
+                    Serie
+                  </label>
+                  <input
+                    type="text"
+                    value={formSeries}
+                    onChange={(e) => setFormSeries(e.target.value.toUpperCase())}
+                    className="apple-input h-9 w-full min-w-0 px-3 text-[16px] md:text-[13px] uppercase touch-manipulation"
+                  />
+                </div>
+
+                <div className="min-w-0">
+                  <label className="block text-[11.5px] font-medium text-[#6e6e73] dark:text-[#98989d] mb-1">
+                    Număr document
+                  </label>
+                  <input
+                    type="text"
+                    value={formNumber}
+                    onChange={(e) => setFormNumber(e.target.value)}
+                    placeholder="Auto"
+                    className="apple-input h-9 w-full min-w-0 px-3 text-[16px] md:text-[13px] touch-manipulation"
+                  />
+                </div>
+
+                <div className="col-span-2 min-[400px]:col-span-1 min-w-0">
+                  <label className="block text-[11.5px] font-medium text-[#6e6e73] dark:text-[#98989d] mb-1">
+                    Data emiterii
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={formIssueDate}
+                    onChange={(e) => setFormIssueDate(e.target.value)}
+                    className="apple-input h-9 w-full min-w-0 px-3 text-[16px] md:text-[13px] touch-manipulation"
+                  />
+                </div>
+
+                <div className="col-span-2 min-[400px]:col-span-1 min-w-0">
+                  <label className="block text-[11.5px] font-medium text-[#6e6e73] dark:text-[#98989d] mb-1">
+                    {formDocType === "proforma" ? "Valabilă până la" : "Scadență"}
+                  </label>
+                  <input
+                    type="date"
+                    value={
+                      formDocType === "proforma" ? formValidUntil : formDueDate
+                    }
+                    onChange={(e) =>
+                      formDocType === "proforma"
+                        ? setFormValidUntil(e.target.value)
+                        : setFormDueDate(e.target.value)
+                    }
+                    className="apple-input h-9 w-full min-w-0 px-3 text-[16px] md:text-[13px] touch-manipulation"
+                  />
+                </div>
               </div>
 
-              <div className="min-w-0">
-                <label className="block text-[11.5px] font-semibold text-[#6e6e73] dark:text-[#98989d] mb-1">
-                  Număr
-                </label>
-                <input
-                  type="text"
-                  value={formNumber}
-                  onChange={(e) => setFormNumber(e.target.value)}
-                  placeholder="Auto"
-                  className="apple-input h-10 w-full min-w-0 px-3 text-[16px] md:text-[13px] touch-manipulation"
-                />
-              </div>
-
-              <div className="min-w-0">
-                <label className="block text-[11.5px] font-semibold text-[#6e6e73] dark:text-[#98989d] mb-1">
-                  Data emiterii
-                </label>
-                <input
-                  type="date"
-                  required
-                  value={formIssueDate}
-                  onChange={(e) => setFormIssueDate(e.target.value)}
-                  className="apple-input h-10 w-full min-w-0 px-2.5 text-[16px] md:text-[13px] touch-manipulation"
-                />
-              </div>
-
-              <div className="min-w-0">
-                <label className="block text-[11.5px] font-semibold text-[#6e6e73] dark:text-[#98989d] mb-1">
-                  {formDocType === "proforma" ? "Valabilă până la" : "Scadență"}
-                </label>
-                <input
-                  type="date"
-                  value={
-                    formDocType === "proforma" ? formValidUntil : formDueDate
-                  }
-                  onChange={(e) =>
-                    formDocType === "proforma"
-                      ? setFormValidUntil(e.target.value)
-                      : setFormDueDate(e.target.value)
-                  }
-                  className="apple-input h-10 w-full min-w-0 px-2.5 text-[16px] md:text-[13px] touch-manipulation"
-                />
-              </div>
-
-              <div className="min-w-0">
-                <label className="block text-[11.5px] font-semibold text-[#6e6e73] dark:text-[#98989d] mb-1">
-                  Monedă
-                </label>
-                <Select
-                  value={formCurrency}
-                  onValueChange={applyCurrencyBankAndRate}
-                >
-                  <SelectTrigger className="apple-input h-10 w-full min-w-0 px-3 text-[16px] md:text-[13px]">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
+              <div className="grid grid-cols-2 sm:grid-cols-12 gap-3">
+                <div className="sm:col-span-3 min-w-0">
+                  <label className="block text-[11.5px] font-medium text-[#6e6e73] dark:text-[#98989d] mb-1">
+                    Monedă
+                  </label>
+                  <select
+                    value={formCurrency}
+                    onChange={(e) => applyCurrencyBankAndRate(e.target.value)}
+                    className="apple-input h-9 w-full min-w-0 px-3 text-[16px] md:text-[13px] touch-manipulation"
+                  >
                     {CURRENCIES.map((c) => (
-                      <SelectItem key={c} value={c}>
+                      <option key={c} value={c}>
                         {c}
-                      </SelectItem>
+                      </option>
                     ))}
-                  </SelectContent>
-                </Select>
+                  </select>
+                </div>
+
+                <div className="sm:col-span-3 min-w-0">
+                  <label className="block text-[11.5px] font-medium text-[#6e6e73] dark:text-[#98989d] mb-1">
+                    Curs BNR
+                  </label>
+                  <input
+                    type="number"
+                    step="0.0001"
+                    min="0.0001"
+                    disabled={formCurrency === "RON"}
+                    value={formCurrency === "RON" ? "1.0000" : formExchangeRate}
+                    onChange={(e) => setFormExchangeRate(e.target.value)}
+                    className="apple-input h-9 w-full min-w-0 px-3 text-[16px] md:text-[13px] disabled:opacity-50 touch-manipulation"
+                  />
+                </div>
+
+                {formDocType === "proforma" && (
+                  <div className="col-span-2 sm:col-span-6 min-w-0">
+                    <label className="block text-[11.5px] font-medium text-[#6e6e73] dark:text-[#98989d] mb-1">
+                      Bancă încasare
+                    </label>
+                    <input
+                      type="text"
+                      value={formCompanyBank}
+                      onChange={(e) => setFormCompanyBank(e.target.value)}
+                      placeholder="Ex: UniCredit Bank"
+                      className="apple-input h-9 w-full min-w-0 px-3 text-[16px] md:text-[13px] touch-manipulation"
+                    />
+                  </div>
+                )}
               </div>
 
-              <div className="min-w-0">
-                <label className="block text-[11.5px] font-semibold text-[#6e6e73] dark:text-[#98989d] mb-1">
-                  Curs BNR
-                </label>
-                <input
-                  type="number"
-                  step="0.0001"
-                  min="0.0001"
-                  disabled={formCurrency === "RON"}
-                  value={formCurrency === "RON" ? "1.0000" : formExchangeRate}
-                  onChange={(e) => setFormExchangeRate(e.target.value)}
-                  className="apple-input h-10 w-full min-w-0 px-2.5 text-[16px] md:text-[13px] disabled:opacity-50 touch-manipulation"
-                />
-              </div>
-            </div>
-
-            {/* Proforma PSD2 & IBAN Options OR Aviz Delegate & ShowPrices Options */}
-            {formDocType === "proforma" ? (
-              <div className="rounded-xl bg-[#f5f5f7]/80 dark:bg-[#2c2c2e]/60 p-3.5 space-y-3 border border-black/[0.05] dark:border-white/[0.07]">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {formDocType === "proforma" ? (
+                <>
                   <div className="min-w-0">
-                    <label className="block text-[11.5px] font-semibold text-[#6e6e73] dark:text-[#98989d] mb-1">
+                    <label className="block text-[11.5px] font-medium text-[#6e6e73] dark:text-[#98989d] mb-1">
                       IBAN încasare (pentru codul QR EPC de pe PDF)
                     </label>
                     <input
                       type="text"
                       value={formCompanyIban}
                       onChange={(e) => setFormCompanyIban(e.target.value)}
-                      placeholder="RO00BTRLRONCRT0000000000"
-                      className="apple-input h-10 w-full min-w-0 px-3 text-[16px] md:text-[13px] font-sans tabular-nums touch-manipulation"
+                      placeholder="RO00BACX0000000000000000"
+                      className="apple-input h-9 w-full min-w-0 px-3 text-[16px] md:text-[13px] font-sans tabular-nums touch-manipulation"
                     />
                   </div>
-                  <div className="min-w-0">
-                    <label className="block text-[11.5px] font-semibold text-[#6e6e73] dark:text-[#98989d] mb-1">
-                      Banca
-                    </label>
-                    <input
-                      type="text"
-                      value={formCompanyBank}
-                      onChange={(e) => setFormCompanyBank(e.target.value)}
-                      placeholder="Banca Transilvania"
-                      className="apple-input h-10 w-full min-w-0 px-3 text-[16px] md:text-[13px] touch-manipulation"
-                    />
-                  </div>
-                </div>
 
-                <div className="flex items-center justify-between gap-3 pt-1">
-                  <div className="min-w-0">
-                    <div className="text-[13px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">
-                      Transformă automat în Factură la încasare PSD2
+                  <div className="rounded-xl bg-[#f5f5f7] dark:bg-[#2c2c2e] p-3 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="text-[13px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">
+                        Transformă automat în Factură la încasare PSD2
+                      </div>
+                      <div className="text-[11.5px] text-[#6e6e73] dark:text-[#98989d]">
+                        Emite automat factura fiscală și o marchează încasată când sosește plata în extrasul bancar.
+                      </div>
                     </div>
-                    <div className="text-[11.5px] text-[#6e6e73] dark:text-[#98989d]">
-                      Emite automat factura fiscală și o marchează încasată când sosește plata în extrasul bancar.
-                    </div>
+                    <Switch
+                      checked={formAutoConvertPsd2}
+                      onCheckedChange={setFormAutoConvertPsd2}
+                    />
                   </div>
-                  <Switch
-                    checked={formAutoConvertPsd2}
-                    onCheckedChange={setFormAutoConvertPsd2}
-                  />
-                </div>
-              </div>
-            ) : (
-              <div className="rounded-xl bg-[#f5f5f7]/80 dark:bg-[#2c2c2e]/60 p-3.5 space-y-3 border border-black/[0.05] dark:border-white/[0.07]">
-                <div className="flex items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="text-[13px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">
-                      Afișează prețurile pe aviz
+                </>
+              ) : (
+                <>
+                  <div className="rounded-xl bg-[#f5f5f7] dark:bg-[#2c2c2e] p-3 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="text-[13px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">
+                        Afișează prețurile pe aviz
+                      </div>
+                      <div className="text-[11.5px] text-[#6e6e73] dark:text-[#98989d]">
+                        Dezactivează pentru a tipări pe PDF doar cantitățile și unitățile de măsură livrate.
+                      </div>
                     </div>
-                    <div className="text-[11.5px] text-[#6e6e73] dark:text-[#98989d]">
-                      Dezactivează pentru a tipări pe PDF doar cantitățile și unitățile de măsură livrate.
-                    </div>
+                    <Switch
+                      checked={formShowPrices}
+                      onCheckedChange={setFormShowPrices}
+                    />
                   </div>
-                  <Switch
-                    checked={formShowPrices}
-                    onCheckedChange={setFormShowPrices}
-                  />
-                </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
-                  <div className="min-w-0">
-                    <label className="block text-[11.5px] font-semibold text-[#6e6e73] dark:text-[#98989d] mb-1">
-                      Nume delegat
-                    </label>
-                    <input
-                      type="text"
-                      value={formDelegateName}
-                      onChange={(e) => setFormDelegateName(e.target.value)}
-                      placeholder="Ex: Popescu Andrei"
-                      className="apple-input h-10 w-full min-w-0 px-3 text-[16px] md:text-[13px] touch-manipulation"
-                    />
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div className="min-w-0">
+                      <label className="block text-[11.5px] font-medium text-[#6e6e73] dark:text-[#98989d] mb-1">
+                        Nume delegat
+                      </label>
+                      <input
+                        type="text"
+                        value={formDelegateName}
+                        onChange={(e) => setFormDelegateName(e.target.value)}
+                        placeholder="Ex: Popescu Andrei"
+                        className="apple-input h-9 w-full min-w-0 px-3 text-[16px] md:text-[13px] touch-manipulation"
+                      />
+                    </div>
+                    <div className="min-w-0">
+                      <label className="block text-[11.5px] font-medium text-[#6e6e73] dark:text-[#98989d] mb-1">
+                        CI / BI delegat
+                      </label>
+                      <input
+                        type="text"
+                        value={formDelegateIdCard}
+                        onChange={(e) => setFormDelegateIdCard(e.target.value)}
+                        placeholder="Ex: RX 123456"
+                        className="apple-input h-9 w-full min-w-0 px-3 text-[16px] md:text-[13px] font-sans tabular-nums touch-manipulation"
+                      />
+                    </div>
+                    <div className="min-w-0">
+                      <label className="block text-[11.5px] font-medium text-[#6e6e73] dark:text-[#98989d] mb-1">
+                        Mijloc transport / Nr. auto
+                      </label>
+                      <input
+                        type="text"
+                        value={formVehicleNumber}
+                        onChange={(e) =>
+                          setFormVehicleNumber(e.target.value.toUpperCase())
+                        }
+                        placeholder="Ex: B 101 ABC"
+                        className="apple-input h-9 w-full min-w-0 px-3 text-[16px] md:text-[13px] font-sans tabular-nums uppercase touch-manipulation"
+                      />
+                    </div>
                   </div>
-                  <div className="min-w-0">
-                    <label className="block text-[11.5px] font-semibold text-[#6e6e73] dark:text-[#98989d] mb-1">
-                      CI / BI delegat
-                    </label>
-                    <input
-                      type="text"
-                      value={formDelegateIdCard}
-                      onChange={(e) => setFormDelegateIdCard(e.target.value)}
-                      placeholder="Ex: RX 123456"
-                      className="apple-input h-10 w-full min-w-0 px-3 text-[16px] md:text-[13px] font-sans tabular-nums touch-manipulation"
-                    />
-                  </div>
-                  <div className="min-w-0">
-                    <label className="block text-[11.5px] font-semibold text-[#6e6e73] dark:text-[#98989d] mb-1">
-                      Mijloc transport / Nr. auto
-                    </label>
-                    <input
-                      type="text"
-                      value={formVehicleNumber}
-                      onChange={(e) =>
-                        setFormVehicleNumber(e.target.value.toUpperCase())
-                      }
-                      placeholder="Ex: B 101 ABC"
-                      className="apple-input h-10 w-full min-w-0 px-3 text-[16px] md:text-[13px] font-sans tabular-nums uppercase touch-manipulation"
-                    />
-                  </div>
-                </div>
-              </div>
-            )}
+                </>
+              )}
+            </div>
 
-            {/* Dynamic Document Lines */}
-            <div className="space-y-2">
+            {/* Section 3: Dynamic Document Lines */}
+            <div className="apple-surface p-3.5 sm:p-4 space-y-3">
               <div className="flex items-center justify-between">
-                <span className="text-[12.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">
+                <span className="text-[13px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">
                   Articole / Servicii
                 </span>
                 <button
@@ -2431,7 +2434,7 @@ export default function ProformeAvizePage() {
                 </div>
               )}
 
-              <div className="space-y-2">
+              <div className="space-y-2.5">
                 {formLines.map((line, index) => {
                   const qtyNum = parseFloat(line.quantity.replace(",", ".")) || 0;
                   const priceNum =
@@ -2441,9 +2444,9 @@ export default function ProformeAvizePage() {
                   return (
                     <div
                       key={line.uid}
-                      className="rounded-xl bg-[#f5f5f7]/70 dark:bg-[#2c2c2e]/50 p-2.5 border border-black/[0.05] dark:border-white/[0.07] grid grid-cols-2 sm:grid-cols-12 gap-2 items-center min-w-0 font-sans tabular-nums"
+                      className="rounded-xl bg-[#f5f5f7] dark:bg-[#2c2c2e]/70 p-3 border border-black/[0.05] dark:border-white/[0.07] space-y-2.5 min-w-0 font-sans tabular-nums"
                     >
-                      <div className="relative col-span-2 sm:col-span-5 min-w-0">
+                      <div className="relative flex items-center gap-2 min-w-0">
                         <input
                           type="text"
                           required
@@ -2471,9 +2474,25 @@ export default function ProformeAvizePage() {
                               )
                             );
                           }}
-                          placeholder={`Denumire produs / serviciu #${index + 1}`}
-                          className="apple-input h-9 w-full min-w-0 px-3 text-[16px] md:text-[13px] touch-manipulation"
+                          placeholder={`Descriere produs / serviciu #${index + 1}...`}
+                          className="apple-input bg-white dark:bg-[#1c1c1e] h-9 flex-1 min-w-0 px-3 text-[16px] md:text-[13px] touch-manipulation"
                         />
+
+                        {formLines.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setFormLines((prev) =>
+                                prev.filter((_, i) => i !== index)
+                              )
+                            }
+                            title="Elimină linia"
+                            aria-label="Elimină linia"
+                            className="w-8 h-8 rounded-full apple-btn-destructive-soft inline-flex items-center justify-center shrink-0 cursor-pointer touch-manipulation"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
 
                         {focusedDocLineUid === line.uid &&
                           ((hasDocClientFilter &&
@@ -2481,7 +2500,7 @@ export default function ProformeAvizePage() {
                             filteredDocCatalogProducts.length > 0) && (
                             <div
                               onMouseDown={(e) => e.stopPropagation()}
-                              className="absolute top-10 left-0 z-50 w-full sm:w-[540px] max-w-[calc(100vw-3rem)] bg-white dark:bg-[#1c1c1e] border border-black/[0.08] dark:border-white/[0.12] shadow-2xl rounded-2xl overflow-hidden flex flex-col"
+                              className="absolute top-10 left-0 right-0 z-50 bg-white dark:bg-[#1c1c1e] border border-black/[0.08] dark:border-white/[0.12] shadow-2xl rounded-2xl overflow-hidden flex flex-col"
                             >
                               {hasDocClientFilter &&
                               enrichedDocClientProducts.length > 0 &&
@@ -2792,123 +2811,125 @@ export default function ProformeAvizePage() {
                           )}
                       </div>
 
-                      <div className="col-span-1 sm:col-span-1 min-w-0">
-                        <select
-                          value={line.unit}
-                          onChange={(e) =>
-                            setFormLines((prev) =>
-                              prev.map((item, i) =>
-                                i === index
-                                  ? { ...item, unit: e.target.value }
-                                  : item
-                              )
-                            )
-                          }
-                          aria-label="Unitate de măsură"
-                          className="apple-input h-9 w-full min-w-0 px-2 text-[16px] md:text-[12.5px] touch-manipulation"
-                        >
-                          {!UNITS.includes(line.unit) && line.unit && (
-                            <option value={line.unit}>{line.unit}</option>
-                          )}
-                          {UNITS.map((u) => (
-                            <option key={u} value={u}>
-                              {u}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-
-                      <div className="col-span-1 sm:col-span-2 min-w-0">
-                        <input
-                          type="number"
-                          step="0.01"
-                          min="0.01"
-                          required
-                          value={line.quantity}
-                          onChange={(e) =>
-                            setFormLines((prev) =>
-                              prev.map((item, i) =>
-                                i === index
-                                  ? { ...item, quantity: e.target.value }
-                                  : item
-                              )
-                            )
-                          }
-                          placeholder="Cant."
-                          aria-label="Cantitate"
-                          className="apple-input h-9 w-full min-w-0 px-2.5 text-right text-[16px] md:text-[13px] touch-manipulation"
-                        />
-                      </div>
-
-                      <div className="col-span-1 sm:col-span-2 min-w-0">
-                        <input
-                          type="number"
-                          step="0.01"
-                          min="0"
-                          required
-                          value={line.unitPrice}
-                          onChange={(e) =>
-                            setFormLines((prev) =>
-                              prev.map((item, i) =>
-                                i === index
-                                  ? {
-                                      ...item,
-                                      unitPrice: e.target.value,
-                                      baseForeignCurrency: null,
-                                      baseForeignPrice: null,
-                                    }
-                                  : item
-                              )
-                            )
-                          }
-                          placeholder="Preț unitar"
-                          aria-label="Preț unitar fără TVA"
-                          className="apple-input h-9 w-full min-w-0 px-2.5 text-right text-[16px] md:text-[13px] touch-manipulation"
-                        />
-                      </div>
-
-                      <div className="col-span-1 sm:col-span-1 min-w-0">
-                        <select
-                          value={line.vatRate}
-                          onChange={(e) =>
-                            setFormLines((prev) =>
-                              prev.map((item, i) =>
-                                i === index
-                                  ? { ...item, vatRate: e.target.value }
-                                  : item
-                              )
-                            )
-                          }
-                          aria-label="Cotă TVA"
-                          className="apple-input h-9 w-full min-w-0 px-1.5 text-[16px] md:text-[12.5px] touch-manipulation"
-                        >
-                          {VAT_RATES.map((r) => (
-                            <option key={r} value={String(r)}>
-                              {r}%
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-
-                      <div className="col-span-2 sm:col-span-1 flex items-center justify-between sm:justify-end gap-1.5 min-w-0">
-                        <span className="sm:hidden text-[12px] font-semibold text-[#6e6e73] dark:text-[#98989d]">
-                          Valoare: {formatAmount(lineNet, formCurrency)}
-                        </span>
-                        {formLines.length > 1 && (
-                          <button
-                            type="button"
-                            onClick={() =>
+                      <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 items-end min-w-0">
+                        <div className="min-w-0">
+                          <label className="block text-[10.5px] font-medium text-[#6e6e73] dark:text-[#98989d] mb-1">
+                            Cantitate
+                          </label>
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0.01"
+                            required
+                            value={line.quantity}
+                            onChange={(e) =>
                               setFormLines((prev) =>
-                                prev.filter((_, i) => i !== index)
+                                prev.map((item, i) =>
+                                  i === index
+                                    ? { ...item, quantity: e.target.value }
+                                    : item
+                                )
                               )
                             }
-                            title="Elimină linia"
-                            aria-label="Elimină linia"
-                            className="w-8 h-8 rounded-full apple-btn-glass text-[#ff3b30] dark:text-[#ff453a] inline-flex items-center justify-center shrink-0 cursor-pointer touch-manipulation"
+                            placeholder="1"
+                            aria-label="Cantitate"
+                            className="apple-input bg-white dark:bg-[#1c1c1e] h-9 w-full min-w-0 px-3 text-[16px] md:text-[13px] touch-manipulation"
+                          />
+                        </div>
+
+                        <div className="min-w-0">
+                          <label className="block text-[10.5px] font-medium text-[#6e6e73] dark:text-[#98989d] mb-1">
+                            U.M.
+                          </label>
+                          <select
+                            value={line.unit}
+                            onChange={(e) =>
+                              setFormLines((prev) =>
+                                prev.map((item, i) =>
+                                  i === index
+                                    ? { ...item, unit: e.target.value }
+                                    : item
+                                )
+                              )
+                            }
+                            aria-label="Unitate de măsură"
+                            className="apple-input bg-white dark:bg-[#1c1c1e] h-9 w-full min-w-0 px-2.5 text-[16px] md:text-[13px] touch-manipulation"
                           >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        )}
+                            {!UNITS.includes(line.unit) && line.unit && (
+                              <option value={line.unit}>{line.unit}</option>
+                            )}
+                            {UNITS.map((u) => (
+                              <option key={u} value={u}>
+                                {u}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div className="min-w-0">
+                          <label className="block text-[10.5px] font-medium text-[#6e6e73] dark:text-[#98989d] mb-1">
+                            Preț fără TVA
+                          </label>
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            required
+                            value={line.unitPrice}
+                            onChange={(e) =>
+                              setFormLines((prev) =>
+                                prev.map((item, i) =>
+                                  i === index
+                                    ? {
+                                        ...item,
+                                        unitPrice: e.target.value,
+                                        baseForeignCurrency: null,
+                                        baseForeignPrice: null,
+                                      }
+                                    : item
+                                )
+                              )
+                            }
+                            placeholder="0.00"
+                            aria-label="Preț unitar fără TVA"
+                            className="apple-input bg-white dark:bg-[#1c1c1e] h-9 w-full min-w-0 px-3 text-[16px] md:text-[13px] touch-manipulation"
+                          />
+                        </div>
+
+                        <div className="min-w-0">
+                          <label className="block text-[10.5px] font-medium text-[#6e6e73] dark:text-[#98989d] mb-1">
+                            Cotă TVA
+                          </label>
+                          <select
+                            value={line.vatRate}
+                            onChange={(e) =>
+                              setFormLines((prev) =>
+                                prev.map((item, i) =>
+                                  i === index
+                                    ? { ...item, vatRate: e.target.value }
+                                    : item
+                                )
+                              )
+                            }
+                            aria-label="Cotă TVA"
+                            className="apple-input bg-white dark:bg-[#1c1c1e] h-9 w-full min-w-0 px-2.5 text-[16px] md:text-[13px] touch-manipulation"
+                          >
+                            {VAT_RATES.map((r) => (
+                              <option key={r} value={String(r)}>
+                                {r}%
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div className="col-span-2 sm:col-span-1 min-w-0">
+                          <label className="block text-[10.5px] font-medium text-[#6e6e73] dark:text-[#98989d] mb-1 sm:text-right">
+                            Valoare linie
+                          </label>
+                          <div className="h-9 px-3 rounded-xl bg-white/80 dark:bg-[#1c1c1e]/80 border border-black/[0.06] dark:border-white/[0.08] flex items-center justify-end text-[13px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] whitespace-nowrap">
+                            {formatAmount(lineNet, formCurrency)}
+                          </div>
+                        </div>
                       </div>
                     </div>
                   );
@@ -2916,10 +2937,10 @@ export default function ProformeAvizePage() {
               </div>
             </div>
 
-            {/* Notes & Totals Summary */}
-            <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-start pt-1">
-              <div className="sm:col-span-7 min-w-0">
-                <label className="block text-[11.5px] font-semibold text-[#6e6e73] dark:text-[#98989d] mb-1">
+            {/* Section 4: Notes & Totals Summary */}
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-stretch">
+              <div className="sm:col-span-7 apple-surface p-3.5 sm:p-4 min-w-0">
+                <label className="block text-[11.5px] font-medium text-[#6e6e73] dark:text-[#98989d] mb-1.5">
                   Observații / Mențiuni pe document
                 </label>
                 <textarea
@@ -2931,22 +2952,24 @@ export default function ProformeAvizePage() {
                 />
               </div>
 
-              <div className="sm:col-span-5 rounded-xl bg-[#f5f5f7] dark:bg-[#2c2c2e] p-3.5 space-y-1.5 font-sans tabular-nums border border-black/[0.05] dark:border-white/[0.07]">
-                <div className="flex items-center justify-between text-[12.5px] text-[#6e6e73] dark:text-[#98989d]">
+              <div className="sm:col-span-5 apple-surface p-3.5 sm:p-4 flex flex-col justify-center space-y-1.5 font-sans tabular-nums">
+                <div className="flex items-center justify-between gap-2 text-[12.5px] text-[#6e6e73] dark:text-[#98989d]">
                   <span>Subtotal fără TVA</span>
-                  <span className="font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">
+                  <span className="font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] whitespace-nowrap">
                     {formatAmount(formTotals.subtotal, formCurrency)}
                   </span>
                 </div>
-                <div className="flex items-center justify-between text-[12.5px] text-[#6e6e73] dark:text-[#98989d]">
+                <div className="flex items-center justify-between gap-2 text-[12.5px] text-[#6e6e73] dark:text-[#98989d]">
                   <span>Total TVA</span>
-                  <span className="font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">
+                  <span className="font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] whitespace-nowrap">
                     {formatAmount(formTotals.vat, formCurrency)}
                   </span>
                 </div>
-                <div className="border-t border-black/[0.08] dark:border-white/[0.1] pt-1.5 flex items-center justify-between text-[15px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7]">
+                <div className="border-t border-black/[0.08] dark:border-white/[0.1] pt-1.5 flex items-center justify-between gap-2 text-[15.5px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7]">
                   <span>Total</span>
-                  <span>{formatAmount(formTotals.total, formCurrency)}</span>
+                  <span className="whitespace-nowrap">
+                    {formatAmount(formTotals.total, formCurrency)}
+                  </span>
                 </div>
               </div>
             </div>
@@ -3130,7 +3153,7 @@ export default function ProformeAvizePage() {
         >
           <DialogContent
             showCloseButton={false}
-            className="w-[94vw] max-w-5xl h-[90vh] p-0 gap-0 flex flex-col overflow-hidden bg-white dark:bg-[#1c1c1e] border border-black/[0.08] dark:border-white/[0.1] rounded-2xl font-sans"
+            className="w-[94vw] sm:max-w-5xl h-[90vh] p-0 gap-0 flex flex-col overflow-hidden bg-white dark:bg-[#1c1c1e] border border-black/[0.08] dark:border-white/[0.1] rounded-2xl font-sans"
           >
             <div className="px-4 py-2.5 border-b border-black/[0.06] dark:border-white/[0.08] flex items-center justify-between gap-3">
               <div className="flex items-center gap-2 min-w-0">

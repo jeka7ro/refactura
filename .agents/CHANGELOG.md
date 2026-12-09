@@ -1,5 +1,20 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-09 18:19 — Reparare cauză rădăcină `DialogContent` (`sm:max-w-lg`) și refacere layout Apple HIG pentru modalul `Factură proformă nouă` / `Aviz de însoțire nou` și toate modalele aplicației
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **Cauza rădăcină eliminată global (`client/src/components/ui/dialog.tsx`, `client/src/components/ui/alert-dialog.tsx`, `client/src/index.css`):**
+    - `DialogContent` și `AlertDialogContent` aveau `sm:max-w-lg` (`512px`) forțat în clasa de bază, care în Tailwind v4 suprascria orice `max-w-xl` / `max-w-2xl` / `max-w-3xl` / `max-w-4xl` / `max-w-5xl` neprefixat pe ecrane `>= 640px`, strivind formularele largi la `512px`. Acum `sm:max-w-lg` se aplică exclusiv când modalul nu specifică propriul `max-w-*`.
+    - Exclus `:not([role="combobox"]):not(.apple-input)` din regula `button.h-6..button.h-11 { border-radius: 9999px !important }` (`client/src/index.css`), astfel încât selectoarele `<SelectTrigger className="apple-input">` păstrează colțurile de câmp `12px` fără tăierea textului (`RO` în loc de `RON`).
+  - **Refacere completă layout `Factură proformă nouă` & `Aviz de însoțire nou` (`client/src/pages/ProformeAvizePage.tsx` — lățime `840px` pe Desktop):**
+    - Organizat formularul în secțiuni `apple-surface` aerisite: `Serie | Număr document | Data emiterii | Valabilă până la` pe 4 coloane largi (`185px` fiecare), `Monedă | Curs BNR | Bancă încasare`, plus `IBAN încasare` pe toată lățimea (`776px`, IBAN-ul `RO31BACX0000001999343001` vizibil integral).
+    - Reproiectat liniile din `Articole / Servicii` pe 2 rânduri curate: `Descriere produs / serviciu` pe toată lățimea (`746px`) + buton rotund de ștergere pe rândul 1, și `Cantitate | U.M. | Preț fără TVA | Cotă TVA | Valoare linie` etichetate și aliniate la aceeași linie de bază (`141px` fiecare) pe rândul 2, plus `whitespace-nowrap` pe sumele din sumarul `Subtotal / Total TVA / Total`.
+  - **Aliniere și extindere pe toate modalele surori (`ETransportPage.tsx`, `CasaChitantePage.tsx`, `BonuriDeconturiPage.tsx`, `MultiGestiunePage.tsx`, `TarifeAbonamentePage.tsx`, `FacturiRecurentePlatiPage.tsx`):**
+    - Extins modalul `RO e-Transport` la `sm:max-w-[840px]` cu bunurile transportate pe 2 rânduri aerisite, `Multi-Gestiune` la `sm:max-w-[760px]`, `Tarife Abonamente` și `Abonamente Recurente` la `sm:max-w-[740px]`, `Casă & Chitanțe` la `sm:max-w-[640px]` / `sm:max-w-[580px]` și `Bonuri & Deconturi` la `sm:max-w-[600px]`.
+- **Fișiere:** `client/src/components/ui/{dialog.tsx,alert-dialog.tsx}`, `client/src/index.css`, `client/src/pages/{ProformeAvizePage.tsx,ETransportPage.tsx,CasaChitantePage.tsx,BonuriDeconturiPage.tsx,MultiGestiunePage.tsx,TarifeAbonamentePage.tsx,FacturiRecurentePlatiPage.tsx}`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npx vitest run` (`37/37` passed), `npm run build` (`0` erori) și audit geometric + vizual Playwright pe 13 combinații modal/rezoluție (`1440×900`, `768×1024`, iPhone 17 Pro Max PWA `440×956` Dark Mode, `320×568`, `0` câmpuri tăiate, `0` overflow, `0` `pageerror`).
+
 ### 2026-12-09 17:16 — Înlocuire carduri grupate cu tabel standard curat în `Tarife Abonamente` (identic cu `Facturi` / `Facturi Emise`)
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

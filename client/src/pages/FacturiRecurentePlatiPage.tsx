@@ -2835,7 +2835,7 @@ export default function FacturiRecurentePlatiPage() {
           MODAL 1: CREATE / EDIT RECURRING SUBSCRIPTION
       ═══════════════════════════════════════════════════════════════════════ */}
       <Dialog open={showRecurringModal} onOpenChange={setShowRecurringModal}>
-        <DialogContent className="sm:max-w-[680px] max-h-[90vh] overflow-y-auto overscroll-contain p-0 gap-0 bg-[#f5f5f7] dark:bg-[#141416] font-sans">
+        <DialogContent className="sm:max-w-[740px] max-h-[90vh] overflow-y-auto overscroll-contain p-0 gap-0 bg-[#f5f5f7] dark:bg-[#141416] font-sans">
           <div className="p-4 sm:p-5 bg-white dark:bg-[#1c1c1e] border-b border-black/[0.06] dark:border-white/[0.08]">
             <DialogHeader className="text-left">
               <DialogTitle className="text-[18px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7]">

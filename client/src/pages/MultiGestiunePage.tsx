@@ -1420,7 +1420,7 @@ export default function MultiGestiunePage() {
 
       {/* Create Stock Transfer Modal */}
       <Dialog open={trModalOpen} onOpenChange={setTrModalOpen}>
-        <DialogContent className="max-w-2xl max-h-[90dvh] overflow-y-auto overscroll-contain font-sans">
+        <DialogContent className="sm:max-w-[760px] max-h-[90dvh] overflow-y-auto overscroll-contain font-sans">
           <DialogHeader>
             <DialogTitle className="text-[18px] font-bold">
               Notă de Transfer între Gestiuni

@@ -1039,7 +1039,7 @@ export default function ETransportPage() {
 
       {/* Create / Edit Notificare UIT Modal */}
       <Dialog open={modalOpen} onOpenChange={setModalOpen}>
-        <DialogContent className="max-w-3xl max-h-[90dvh] overflow-y-auto overscroll-contain font-sans">
+        <DialogContent className="sm:max-w-[840px] max-h-[90dvh] overflow-y-auto overscroll-contain font-sans">
           <DialogHeader>
             <DialogTitle className="text-[18px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7]">
               {form.id
@@ -1090,8 +1090,8 @@ export default function ETransportPage() {
             )}
 
             {/* Operation & Document Details */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 min-w-0">
-              <div className="space-y-1 min-w-0">
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 min-w-0">
+              <div className="sm:col-span-5 space-y-1 min-w-0">
                 <label className="text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d]">
                   Tip operațiune ANAF *
                 </label>
@@ -1113,7 +1113,7 @@ export default function ETransportPage() {
                 </select>
               </div>
 
-              <div className="space-y-1 min-w-0">
+              <div className="sm:col-span-4 space-y-1 min-w-0">
                 <label className="text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d]">
                   Nr. Document Transport / Factură *
                 </label>
@@ -1129,7 +1129,7 @@ export default function ETransportPage() {
                 />
               </div>
 
-              <div className="space-y-1 min-w-0">
+              <div className="sm:col-span-3 space-y-1 min-w-0">
                 <label className="text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d]">
                   Data documentului *
                 </label>
@@ -1377,116 +1377,137 @@ export default function ETransportPage() {
                 </button>
               </div>
 
-              <div className="space-y-2">
+              <div className="space-y-2.5">
                 {form.items.map((item, idx) => (
                   <div
                     key={idx}
-                    className="p-2.5 rounded-2xl bg-black/[0.025] dark:bg-white/[0.04] grid grid-cols-2 sm:grid-cols-12 gap-2 items-end min-w-0 font-sans tabular-nums"
+                    className="p-3 rounded-2xl bg-black/[0.025] dark:bg-white/[0.04] space-y-2.5 min-w-0 font-sans tabular-nums"
                   >
-                    <div className="col-span-2 sm:col-span-2 space-y-0.5 min-w-0">
-                      <label className="text-[11px] text-[#6e6e73] dark:text-[#98989d]">
-                        Cod NC (8 cifre) *
-                      </label>
-                      <input
-                        type="text"
-                        maxLength={10}
-                        required
-                        value={item.ncCode}
-                        onChange={(e) =>
-                          updateItemField(idx, "ncCode", e.target.value)
-                        }
-                        placeholder="04069021"
-                        className="apple-input w-full h-9 px-2.5 rounded-xl text-[16px] md:text-[12.5px] touch-manipulation"
-                      />
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end min-w-0">
+                      <div className="sm:col-span-3 space-y-0.5 min-w-0">
+                        <label className="text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d]">
+                          Cod NC (8 cifre) *
+                        </label>
+                        <input
+                          type="text"
+                          maxLength={10}
+                          required
+                          value={item.ncCode}
+                          onChange={(e) =>
+                            updateItemField(idx, "ncCode", e.target.value)
+                          }
+                          placeholder="04069021"
+                          className="apple-input w-full h-9 px-3 rounded-xl text-[16px] md:text-[13px] touch-manipulation"
+                        />
+                      </div>
+
+                      <div className="sm:col-span-9 flex items-end gap-2 min-w-0">
+                        <div className="flex-1 space-y-0.5 min-w-0">
+                          <label className="text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d]">
+                            Denumire marfă *
+                          </label>
+                          <input
+                            type="text"
+                            required
+                            value={item.name}
+                            onChange={(e) =>
+                              updateItemField(idx, "name", e.target.value)
+                            }
+                            placeholder="Denumire produs transportat"
+                            className="apple-input w-full h-9 px-3 rounded-xl text-[16px] md:text-[13px] touch-manipulation"
+                          />
+                        </div>
+
+                        {form.items.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setForm((prev) => ({
+                                ...prev,
+                                items: prev.items.filter((_, i) => i !== idx),
+                              }))
+                            }
+                            title="Elimină linia"
+                            aria-label="Elimină linia"
+                            className="apple-btn-destructive-soft w-8 h-8 rounded-full inline-flex items-center justify-center shrink-0 mb-0.5 cursor-pointer touch-manipulation"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
                     </div>
 
-                    <div className="col-span-2 sm:col-span-3 space-y-0.5 min-w-0">
-                      <label className="text-[11px] text-[#6e6e73] dark:text-[#98989d]">
-                        Denumire marfă *
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={item.name}
-                        onChange={(e) =>
-                          updateItemField(idx, "name", e.target.value)
-                        }
-                        placeholder="Denumire produs"
-                        className="apple-input w-full h-9 px-2.5 rounded-xl text-[16px] md:text-[12.5px] touch-manipulation"
-                      />
-                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 items-end min-w-0">
+                      <div className="space-y-0.5 min-w-0">
+                        <label className="text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d]">
+                          Cantitate *
+                        </label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0.01"
+                          required
+                          value={item.quantity}
+                          onChange={(e) =>
+                            updateItemField(idx, "quantity", e.target.value)
+                          }
+                          className="apple-input w-full h-9 px-3 rounded-xl text-[16px] md:text-[13px] touch-manipulation"
+                        />
+                      </div>
 
-                    <div className="col-span-1 sm:col-span-1 space-y-0.5 min-w-0">
-                      <label className="text-[11px] text-[#6e6e73] dark:text-[#98989d]">
-                        Cant.
-                      </label>
-                      <input
-                        type="number"
-                        step="0.01"
-                        min="0.01"
-                        required
-                        value={item.quantity}
-                        onChange={(e) =>
-                          updateItemField(idx, "quantity", e.target.value)
-                        }
-                        className="apple-input w-full h-9 px-2 rounded-xl text-[16px] md:text-[12.5px] touch-manipulation"
-                      />
-                    </div>
+                      <div className="space-y-0.5 min-w-0">
+                        <label className="text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d]">
+                          U.M.
+                        </label>
+                        <input
+                          type="text"
+                          value={item.unit}
+                          onChange={(e) =>
+                            updateItemField(idx, "unit", e.target.value)
+                          }
+                          className="apple-input w-full h-9 px-3 rounded-xl text-[16px] md:text-[13px] touch-manipulation"
+                        />
+                      </div>
 
-                    <div className="col-span-1 sm:col-span-1 space-y-0.5 min-w-0">
-                      <label className="text-[11px] text-[#6e6e73] dark:text-[#98989d]">
-                        U.M.
-                      </label>
-                      <input
-                        type="text"
-                        value={item.unit}
-                        onChange={(e) =>
-                          updateItemField(idx, "unit", e.target.value)
-                        }
-                        className="apple-input w-full h-9 px-2 rounded-xl text-[16px] md:text-[12.5px] touch-manipulation"
-                      />
-                    </div>
+                      <div className="space-y-0.5 min-w-0">
+                        <label className="text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d]">
+                          Greutate netă (kg) *
+                        </label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          required
+                          value={item.netWeightKg}
+                          onChange={(e) =>
+                            updateItemField(idx, "netWeightKg", e.target.value)
+                          }
+                          placeholder="0.00"
+                          className="apple-input w-full h-9 px-3 rounded-xl text-[16px] md:text-[13px] touch-manipulation"
+                        />
+                      </div>
 
-                    <div className="col-span-1 sm:col-span-2 space-y-0.5 min-w-0">
-                      <label className="text-[11px] text-[#6e6e73] dark:text-[#98989d]">
-                        Net (kg) *
-                      </label>
-                      <input
-                        type="number"
-                        step="0.01"
-                        min="0"
-                        required
-                        value={item.netWeightKg}
-                        onChange={(e) =>
-                          updateItemField(idx, "netWeightKg", e.target.value)
-                        }
-                        placeholder="0.00"
-                        className="apple-input w-full h-9 px-2 rounded-xl text-[16px] md:text-[12.5px] touch-manipulation"
-                      />
-                    </div>
+                      <div className="space-y-0.5 min-w-0">
+                        <label className="text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d]">
+                          Greutate brută (kg) *
+                        </label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          required
+                          value={item.grossWeightKg}
+                          onChange={(e) =>
+                            updateItemField(idx, "grossWeightKg", e.target.value)
+                          }
+                          placeholder="0.00"
+                          className="apple-input w-full h-9 px-3 rounded-xl text-[16px] md:text-[13px] touch-manipulation"
+                        />
+                      </div>
 
-                    <div className="col-span-1 sm:col-span-1 space-y-0.5 min-w-0">
-                      <label className="text-[11px] text-[#6e6e73] dark:text-[#98989d]">
-                        Brut (kg) *
-                      </label>
-                      <input
-                        type="number"
-                        step="0.01"
-                        min="0"
-                        required
-                        value={item.grossWeightKg}
-                        onChange={(e) =>
-                          updateItemField(idx, "grossWeightKg", e.target.value)
-                        }
-                        placeholder="0.00"
-                        className="apple-input w-full h-9 px-2 rounded-xl text-[16px] md:text-[12.5px] touch-manipulation"
-                      />
-                    </div>
-
-                    <div className="col-span-2 sm:col-span-2 flex items-end gap-1.5 min-w-0">
-                      <div className="flex-1 space-y-0.5 min-w-0">
-                        <label className="text-[11px] text-[#6e6e73] dark:text-[#98989d]">
-                          Valoare (RON) *
+                      <div className="col-span-2 sm:col-span-1 space-y-0.5 min-w-0">
+                        <label className="text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d]">
+                          Valoare fără TVA *
                         </label>
                         <input
                           type="number"
@@ -1502,26 +1523,9 @@ export default function ETransportPage() {
                             )
                           }
                           placeholder="0.00"
-                          className="apple-input w-full h-9 px-2 rounded-xl text-[16px] md:text-[12.5px] touch-manipulation"
+                          className="apple-input w-full h-9 px-3 rounded-xl text-[16px] md:text-[13px] touch-manipulation"
                         />
                       </div>
-
-                      {form.items.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setForm((prev) => ({
-                              ...prev,
-                              items: prev.items.filter((_, i) => i !== idx),
-                            }))
-                          }
-                          title="Elimină linia"
-                          aria-label="Elimină linia"
-                          className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-red-600 dark:text-red-400 shrink-0 mb-0.5 cursor-pointer touch-manipulation"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      )}
                     </div>
                   </div>
                 ))}
