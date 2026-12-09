@@ -457,7 +457,7 @@ export default function EmittedInvoices() {
           <h1 className="text-[22px] sm:text-[26px] font-bold tracking-[-0.026em] text-[#1d1d1f] dark:text-[#f5f5f7] leading-tight">
             Facturi Emise
           </h1>
-          <p className="text-[12px] text-[#6e6e73] dark:text-[#98989d] mt-0.5 tabular-nums">
+          <p className="hidden md:block text-[12px] text-[#6e6e73] dark:text-[#98989d] mt-0.5 tabular-nums">
             <strong className="text-[#1d1d1f] dark:text-white font-semibold">
               {allData.length}
             </strong>{" "}
@@ -563,9 +563,162 @@ export default function EmittedInvoices() {
       {/* Reminder Termen Legal SPV (5 zile lucrătoare) */}
       <SpvDeadlineBanner invoices={data} />
 
-      {/* Single-Row Unified Toolbar (Zero Duplicate Filters, Auto-Width Pills) */}
+      {/* Single-Row Unified Toolbar on Desktop + Comfortable Search & Dropdowns on Mobile */}
       <div className="apple-surface px-3 py-2.5">
-        <div className="flex flex-wrap xl:flex-nowrap items-center gap-1.5 2xl:gap-2 w-full min-w-0">
+        {/* ── MOBILE OPTIMIZED FILTER TOOLBAR (strictly < 768px) ── */}
+        <div className="md:hidden space-y-2">
+          <div className="flex items-center gap-1.5 w-full min-w-0">
+            <div className="relative flex-1 min-w-0">
+              <Search className="w-4 h-4 text-[#8e8e93] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                style={{ paddingLeft: 36, paddingRight: search ? 74 : 14 }}
+                className="apple-pill-control rounded-full w-full h-[38px] outline-none text-[16px] text-[#1d1d1f] dark:text-white placeholder:text-[#8e8e93] focus:bg-white dark:focus:bg-[#2c2c2e]"
+                placeholder="Caută factură, client, CUI..."
+                value={search}
+                onChange={e => {
+                  setSearch(e.target.value);
+                  setPage(1);
+                }}
+              />
+              {search && (
+                <>
+                  <span className="absolute right-8 top-1/2 -translate-y-1/2 bg-black/[0.07] dark:bg-white/[0.14] text-[#1d1d1f] dark:text-white rounded-full px-1.5 py-0.5 text-[10.5px] font-semibold tabular-nums">
+                    {filtered.length}/{allData.length}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="Șterge căutarea"
+                    onClick={() => setSearch("")}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full flex items-center justify-center hover:bg-black/[0.07] dark:hover:bg-white/[0.12] cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5 text-[#6e6e73] dark:text-[#98989d]" />
+                  </button>
+                </>
+              )}
+            </div>
+
+            {hasActiveFilters && (
+              <button
+                type="button"
+                aria-label="Elimină toate filtrele"
+                title="Elimină toate filtrele"
+                onClick={() => {
+                  setSearch("");
+                  setStatusFilter("all");
+                  setSpvFilter("all");
+                  setPeriod("all");
+                  setPage(1);
+                }}
+                className="apple-pill-control w-[38px] h-[38px] rounded-full shrink-0 flex items-center justify-center text-[#6e6e73] hover:text-[#1d1d1f] dark:text-[#98989d] dark:hover:text-white cursor-pointer touch-manipulation"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-3 gap-1.5 w-full min-w-0">
+            <Select
+              value={period}
+              onValueChange={val => {
+                setPeriod(val);
+                const range = getDateRange(val);
+                if (range && val !== "custom") {
+                  setCustomFrom(range[0]);
+                  setCustomTo(range[1]);
+                }
+                setPage(1);
+              }}
+            >
+              <SelectTrigger
+                data-filtered={period !== "all"}
+                className="apple-pill-control h-[34px] w-full min-w-0 px-2.5 text-[12px] flex items-center justify-between gap-1 [&>span]:truncate"
+              >
+                <SelectValue placeholder="Perioadă" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">Perioadă: Toate</SelectItem>
+                <SelectItem value="today">Azi</SelectItem>
+                <SelectItem value="month">Luna curentă</SelectItem>
+                <SelectItem value="lastMonth">Luna trecută</SelectItem>
+                <SelectItem value="year">Anul curent</SelectItem>
+                <SelectItem value="custom">Interval...</SelectItem>
+              </SelectContent>
+            </Select>
+
+            <Select
+              value={statusFilter}
+              onValueChange={val => {
+                setStatusFilter(val);
+                setPage(1);
+              }}
+            >
+              <SelectTrigger
+                data-filtered={statusFilter !== "all"}
+                className="apple-pill-control h-[34px] w-full min-w-0 px-2.5 text-[12px] flex items-center justify-between gap-1 tabular-nums [&>span]:truncate"
+              >
+                <SelectValue placeholder="Toate stările" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">Stare: Toate</SelectItem>
+                <SelectItem value="draft">Ciornă ({counts.draft})</SelectItem>
+                <SelectItem value="sent">Emise ({counts.sent})</SelectItem>
+                <SelectItem value="paid">Încasate ({counts.paid})</SelectItem>
+                <SelectItem value="overdue">Restanțe ({counts.overdue})</SelectItem>
+              </SelectContent>
+            </Select>
+
+            <Select
+              value={spvFilter}
+              onValueChange={val => {
+                setSpvFilter(val as any);
+                setPage(1);
+              }}
+            >
+              <SelectTrigger
+                data-filtered={spvFilter !== "all"}
+                className="apple-pill-control h-[34px] w-full min-w-0 px-2.5 text-[12px] flex items-center justify-between gap-1 [&>span]:truncate"
+              >
+                <SelectValue placeholder="Toate SPV" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">Toate SPV</SelectItem>
+                <SelectItem value="validat">Validate</SelectItem>
+                <SelectItem value="in_procesare">În procesare</SelectItem>
+                <SelectItem value="eroare">Erori SPV</SelectItem>
+                <SelectItem value="nesincronizat">Netrimise</SelectItem>
+                <SelectItem value="extern">Externe (D390)</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
+          {period === "custom" && (
+            <div className="grid grid-cols-2 gap-1.5 pt-0.5 tabular-nums">
+              <input
+                type="date"
+                value={customFrom}
+                onChange={e => {
+                  setCustomFrom(e.target.value);
+                  setPage(1);
+                }}
+                aria-label="De la data"
+                className="apple-pill-control h-[34px] px-3 rounded-full text-[13px] text-[#1d1d1f] dark:text-white outline-none w-full min-w-0"
+              />
+              <input
+                type="date"
+                value={customTo}
+                onChange={e => {
+                  setCustomTo(e.target.value);
+                  setPage(1);
+                }}
+                aria-label="Până la data"
+                className="apple-pill-control h-[34px] px-3 rounded-full text-[13px] text-[#1d1d1f] dark:text-white outline-none w-full min-w-0"
+              />
+            </div>
+          )}
+        </div>
+
+        {/* ── DESKTOP FILTER TOOLBAR (100% unchanged) ── */}
+        <div className="hidden md:flex flex-wrap xl:flex-nowrap items-center gap-1.5 2xl:gap-2 w-full min-w-0">
           {/* Period Segmented Track */}
           <div className="apple-segmented flex-wrap sm:flex-nowrap !rounded-2xl sm:!rounded-full max-w-full shrink-0">
             {[

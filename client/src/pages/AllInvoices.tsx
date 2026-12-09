@@ -966,8 +966,119 @@ export default function AllInvoices() {
     setPage(1);
   };
 
+  const handleManualSync = async () => {
+    const hasOblio = (dbIntegrations as any[]).some(
+      i => i.provider === "oblio" && i.status === "active"
+    );
+    const hasSpv = (dbIntegrations as any[]).some(
+      i => i.provider === "spv" && i.status === "active"
+    );
+    let syncedAny = false;
+
+    if (hasOblio || hasSpv) {
+      toast.loading("Sincronizare date în curs...", { id: "sync" });
+      let spvResult: any = null;
+      let oblioErr: string | null = null;
+      let spvErr: string | null = null;
+      const tasks: Promise<unknown>[] = [];
+      if (hasOblio) {
+        tasks.push(
+          syncOblio.mutateAsync().catch((err: unknown) => {
+            oblioErr = cleanErrorMessage(
+              err,
+              "Eroare la sincronizarea Oblio."
+            );
+          })
+        );
+      }
+      if (hasSpv) {
+        tasks.push(
+          syncSpvManual
+            .mutateAsync()
+            .then(r => {
+              spvResult = r;
+            })
+            .catch((err: unknown) => {
+              spvErr = cleanErrorMessage(
+                err,
+                "Eroare la sincronizarea SPV."
+              );
+            })
+        );
+      }
+      await Promise.all(tasks);
+      syncedAny = true;
+
+      r1();
+      r2();
+      r3();
+
+      if (oblioErr && spvErr) {
+        toast.error(
+          `Sincronizarea a eșuat: ${spvErr} · ${oblioErr}`,
+          { id: "sync" }
+        );
+      } else if (spvErr) {
+        toast.error(`Eroare sincronizare SPV: ${spvErr}`, {
+          id: "sync",
+        });
+      } else if (oblioErr) {
+        toast.warning(
+          `SPV sincronizat, dar Oblio a raportat o eroare: ${oblioErr}`,
+          { id: "sync" }
+        );
+      } else if (spvResult?.limitHit > 0) {
+        const facturiNoi =
+          spvResult.imported === 1
+            ? "1 factură nouă importată"
+            : `${spvResult.imported} facturi noi importate`;
+        const facturiLimita =
+          spvResult.limitHit === 1
+            ? "1 factură"
+            : `${spvResult.limitHit} facturi`;
+        toast.warning(
+          `Sync complet: ${facturiNoi}.\n${facturiLimita} nu ${
+            spvResult.limitHit === 1 ? "a putut" : "au putut"
+          } fi descărcată azi — ANAF permite maxim 10 descărcări/zi per fișier. Va fi importată automat mâine.`,
+          { id: "sync", duration: 8000 }
+        );
+      } else if (spvResult?.imported > 0) {
+        const facturiNoi =
+          spvResult.imported === 1
+            ? "1 factură nouă importată"
+            : `${spvResult.imported} facturi noi importate`;
+        toast.success(`Sync complet: ${facturiNoi} din SPV!`, {
+          id: "sync",
+        });
+      } else {
+        toast.success(
+          "Sincronizare completă! Nicio factură nouă de importat.",
+          { id: "sync" }
+        );
+      }
+    }
+
+    if (!syncedAny) {
+      toast.error("Nicio integrare activă de sincronizat.", {
+        action: {
+          label: "Configurează Integrări",
+          onClick: () => navigate("/integrari"),
+        },
+      });
+    }
+  };
+
+  const mobileWorkflowValue =
+    readFilter === "unread"
+      ? "unread"
+      : nirFilter === "fara_nir"
+        ? "fara_nir"
+        : nirFilter === "cu_nir"
+          ? "cu_nir"
+          : "all";
+
   return (
-    <div className="p-3 sm:p-5 max-w-full space-y-4">
+    <div className="p-2.5 sm:p-5 max-w-full space-y-3 sm:space-y-4">
       {/* Header — Apple macOS Window Title & Live Telemetry */}
       <div className="flex items-center justify-between gap-3 flex-wrap px-0.5">
         <div className="flex items-center gap-3">
@@ -975,7 +1086,7 @@ export default function AllInvoices() {
             <h1 className="text-[22px] sm:text-[26px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-[-0.026em] leading-tight">
               Facturi
             </h1>
-            <p className="text-[12px] text-[#6e6e73] dark:text-[#98989d] mt-0.5 tabular-nums">
+            <p className="hidden md:block text-[12px] text-[#6e6e73] dark:text-[#98989d] mt-0.5 tabular-nums">
               <strong className="text-[#1d1d1f] dark:text-[#f5f5f7] font-semibold">
                 {allRows.length}
               </strong>{" "}
@@ -1074,19 +1185,19 @@ export default function AllInvoices() {
           </span>
         </div>
 
-        {/* Card 4: Valoare Totală (fără echiv. BNR și fără subtexte) */}
+        {/* Card 4: Valoare Totală (fără echiv. BNR și fără subtexte; pe mobil monedele pe rânduri separate ca să nu trunchieze RON) */}
         <div className="apple-surface px-3.5 py-2 flex flex-col justify-center gap-0.5 min-w-0">
           <span className="text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
             Valoare totală
           </span>
-          <div className="flex items-baseline gap-1.5 min-w-0 truncate">
+          <div className="flex flex-col md:flex-row md:items-baseline gap-0 md:gap-1.5 min-w-0">
             {filteredTotals.entries.length === 0 ? (
               <span className="text-[17px] sm:text-[18px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-[-0.02em] leading-tight">
                 0,00 RON
               </span>
             ) : (
               <>
-                <span className="text-[16px] sm:text-[18px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-[-0.02em] leading-tight truncate">
+                <span className="text-[15.5px] sm:text-[18px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-[-0.02em] leading-tight truncate">
                   {formatCurrency(
                     filteredTotals.entries[0][1],
                     (filteredTotals.entries[0][0] as Currency) || "RON"
@@ -1095,7 +1206,7 @@ export default function AllInvoices() {
                 {filteredTotals.entries.slice(1).map(([curr, val]) => (
                   <span
                     key={curr}
-                    className="text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d] leading-tight shrink-0"
+                    className="text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d] leading-tight truncate shrink-0"
                   >
                     + {formatCurrency(val, (curr as Currency) || "EUR")}
                   </span>
@@ -1106,9 +1217,184 @@ export default function AllInvoices() {
         </div>
       </div>
 
-      {/* Single-Row Unified Toolbar (Zero Overflow, Zero Duplicate Filters, Tenant Active Tab Color) */}
+      {/* Single-Row Unified Toolbar on Desktop + Comfortable Search & Dropdowns on Mobile */}
       <div className="apple-surface px-3 py-2.5">
-        <div className="flex flex-wrap xl:flex-nowrap items-center gap-1.5 2xl:gap-2 w-full min-w-0">
+        {/* ── MOBILE OPTIMIZED FILTER TOOLBAR (strictly < 768px: full-width search + 3 clean dropdowns) ── */}
+        <div className="md:hidden space-y-2">
+          {/* Row 1: Wide, comfortable Search Bar + Reset + Sync */}
+          <div className="flex items-center gap-1.5 w-full min-w-0">
+            <div className="relative flex-1 min-w-0">
+              <Search className="w-4 h-4 text-[#8e8e93] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                style={{ paddingLeft: 36, paddingRight: search ? 74 : 14 }}
+                className="apple-pill-control rounded-full w-full h-[38px] outline-none text-[16px] text-[#1d1d1f] dark:text-white placeholder:text-[#8e8e93] focus:bg-white dark:focus:bg-[#2c2c2e] focus:border-black/15 dark:focus:border-white/20"
+                placeholder="Caută factură, partener, CUI..."
+                value={search}
+                onChange={e => {
+                  setSearch(e.target.value);
+                  setPage(1);
+                }}
+              />
+              {search && (
+                <>
+                  <span className="absolute right-8 top-1/2 -translate-y-1/2 bg-black/[0.07] dark:bg-white/[0.14] text-[#1d1d1f] dark:text-white rounded-full px-1.5 py-0.5 text-[10.5px] font-semibold tabular-nums">
+                    {filtered.length}/{allRows.length}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSearch("")}
+                    aria-label="Șterge căutarea"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full flex items-center justify-center hover:bg-black/[0.07] dark:hover:bg-white/[0.12] cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5 text-[#6e6e73] dark:text-[#98989d]" />
+                  </button>
+                </>
+              )}
+            </div>
+
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={resetAllFilters}
+                title="Elimină toate filtrele"
+                aria-label="Elimină toate filtrele"
+                className="apple-pill-control w-[38px] h-[38px] rounded-full shrink-0 flex items-center justify-center text-[#6e6e73] hover:text-[#1d1d1f] dark:text-[#98989d] dark:hover:text-white cursor-pointer touch-manipulation"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={handleManualSync}
+              disabled={syncOblio.isPending || syncSpvManual.isPending}
+              className="apple-btn-prominent w-[38px] h-[38px] rounded-full inline-flex items-center justify-center text-white transition-all disabled:opacity-60 shrink-0 cursor-pointer touch-manipulation"
+              title="Sincronizează din sursele configurate (Oblio / SPV)"
+              aria-label="Sincronizează din sursele configurate (Oblio / SPV)"
+            >
+              {syncOblio.isPending || syncSpvManual.isPending ? (
+                <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+              ) : (
+                <RefreshCw className="w-4 h-4" aria-hidden="true" />
+              )}
+            </button>
+          </div>
+
+          {/* Row 2: 3 Clean Equal-Width Dropdown Lists (Perioadă · NIR/Stare · Sursă) */}
+          <div className="grid grid-cols-3 gap-1.5 w-full min-w-0">
+            <Select
+              value={period}
+              onValueChange={val => {
+                setPeriod(val);
+                const range = getDateRange(val);
+                if (range && val !== "custom") {
+                  setCustomFrom(range[0]);
+                  setCustomTo(range[1]);
+                }
+                setPage(1);
+              }}
+            >
+              <SelectTrigger
+                data-filtered={period !== "all"}
+                className="apple-pill-control h-[34px] w-full min-w-0 px-2.5 text-[12px] flex items-center justify-between gap-1 [&>span]:truncate"
+              >
+                <SelectValue placeholder="Perioadă" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">Perioadă: Toate</SelectItem>
+                <SelectItem value="today">Azi</SelectItem>
+                <SelectItem value="month">Luna curentă</SelectItem>
+                <SelectItem value="lastMonth">Luna trecută</SelectItem>
+                <SelectItem value="year">Anul curent</SelectItem>
+                <SelectItem value="custom">Interval...</SelectItem>
+              </SelectContent>
+            </Select>
+
+            <Select
+              value={mobileWorkflowValue}
+              onValueChange={val => {
+                if (val === "unread") {
+                  setReadFilter("unread");
+                  setNirFilter("all");
+                } else if (val === "fara_nir") {
+                  setReadFilter("all");
+                  setNirFilter("fara_nir");
+                } else if (val === "cu_nir") {
+                  setReadFilter("all");
+                  setNirFilter("cu_nir");
+                } else {
+                  setReadFilter("all");
+                  setNirFilter("all");
+                }
+                setPage(1);
+              }}
+            >
+              <SelectTrigger
+                data-filtered={mobileWorkflowValue !== "all"}
+                className="apple-pill-control h-[34px] w-full min-w-0 px-2.5 text-[12px] flex items-center justify-between gap-1 tabular-nums [&>span]:truncate"
+              >
+                <SelectValue placeholder="NIR / Citire" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">NIR / Toate</SelectItem>
+                <SelectItem value="unread">Necitite ({readCounts.unread})</SelectItem>
+                <SelectItem value="fara_nir">Fără NIR ({nirCounts.faraNir})</SelectItem>
+                <SelectItem value="cu_nir">Cu NIR ({nirCounts.cuNir})</SelectItem>
+              </SelectContent>
+            </Select>
+
+            <Select
+              value={sourceFilter}
+              onValueChange={val => {
+                setSourceFilter(val);
+                setPage(1);
+              }}
+            >
+              <SelectTrigger
+                data-filtered={sourceFilter !== "all"}
+                className="apple-pill-control h-[34px] w-full min-w-0 px-2.5 text-[12px] flex items-center justify-between gap-1 tabular-nums [&>span]:truncate"
+              >
+                <SelectValue placeholder="Toate sursele" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">Toate sursele</SelectItem>
+                <SelectItem value="spv_anaf">SPV ANAF ({quickCounts.spv})</SelectItem>
+                <SelectItem value="external">Externe ({quickCounts.external})</SelectItem>
+                <SelectItem value="manual">Emise intern ({quickCounts.manual})</SelectItem>
+                <SelectItem value="oblio">Oblio</SelectItem>
+                <SelectItem value="smartbill">SmartBill</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
+          {period === "custom" && (
+            <div className="grid grid-cols-2 gap-1.5 pt-0.5 tabular-nums">
+              <input
+                type="date"
+                value={customFrom}
+                onChange={e => {
+                  setCustomFrom(e.target.value);
+                  setPage(1);
+                }}
+                aria-label="De la data"
+                className="apple-pill-control h-[34px] px-3 rounded-full text-[13px] text-[#1d1d1f] dark:text-[#f5f5f7] outline-none w-full min-w-0"
+              />
+              <input
+                type="date"
+                value={customTo}
+                onChange={e => {
+                  setCustomTo(e.target.value);
+                  setPage(1);
+                }}
+                aria-label="Până la data"
+                className="apple-pill-control h-[34px] px-3 rounded-full text-[13px] text-[#1d1d1f] dark:text-[#f5f5f7] outline-none w-full min-w-0"
+              />
+            </div>
+          )}
+        </div>
+
+        {/* ── DESKTOP FILTER TOOLBAR (100% unchanged) ── */}
+        <div className="hidden md:flex flex-wrap xl:flex-nowrap items-center gap-1.5 2xl:gap-2 w-full min-w-0">
           {/* 1. Period Segmented Track */}
           <div
             className="apple-segmented flex-wrap sm:flex-nowrap !rounded-2xl sm:!rounded-full max-w-full shrink-0"
@@ -1288,107 +1574,7 @@ export default function AllInvoices() {
 
             <button
               type="button"
-              onClick={async () => {
-                const hasOblio = (dbIntegrations as any[]).some(
-                  i => i.provider === "oblio" && i.status === "active"
-                );
-                const hasSpv = (dbIntegrations as any[]).some(
-                  i => i.provider === "spv" && i.status === "active"
-                );
-                let syncedAny = false;
-
-                if (hasOblio || hasSpv) {
-                  toast.loading("Sincronizare date în curs...", { id: "sync" });
-                  let spvResult: any = null;
-                  let oblioErr: string | null = null;
-                  let spvErr: string | null = null;
-                  const tasks: Promise<unknown>[] = [];
-                  if (hasOblio) {
-                    tasks.push(
-                      syncOblio.mutateAsync().catch((err: unknown) => {
-                        oblioErr = cleanErrorMessage(
-                          err,
-                          "Eroare la sincronizarea Oblio."
-                        );
-                      })
-                    );
-                  }
-                  if (hasSpv) {
-                    tasks.push(
-                      syncSpvManual
-                        .mutateAsync()
-                        .then(r => {
-                          spvResult = r;
-                        })
-                        .catch((err: unknown) => {
-                          spvErr = cleanErrorMessage(
-                            err,
-                            "Eroare la sincronizarea SPV."
-                          );
-                        })
-                    );
-                  }
-                  await Promise.all(tasks);
-                  syncedAny = true;
-
-                  r1();
-                  r2();
-                  r3();
-
-                  if (oblioErr && spvErr) {
-                    toast.error(
-                      `Sincronizarea a eșuat: ${spvErr} · ${oblioErr}`,
-                      { id: "sync" }
-                    );
-                  } else if (spvErr) {
-                    toast.error(`Eroare sincronizare SPV: ${spvErr}`, {
-                      id: "sync",
-                    });
-                  } else if (oblioErr) {
-                    toast.warning(
-                      `SPV sincronizat, dar Oblio a raportat o eroare: ${oblioErr}`,
-                      { id: "sync" }
-                    );
-                  } else if (spvResult?.limitHit > 0) {
-                    const facturiNoi =
-                      spvResult.imported === 1
-                        ? "1 factură nouă importată"
-                        : `${spvResult.imported} facturi noi importate`;
-                    const facturiLimita =
-                      spvResult.limitHit === 1
-                        ? "1 factură"
-                        : `${spvResult.limitHit} facturi`;
-                    toast.warning(
-                      `Sync complet: ${facturiNoi}.\n${facturiLimita} nu ${
-                        spvResult.limitHit === 1 ? "a putut" : "au putut"
-                      } fi descărcată azi — ANAF permite maxim 10 descărcări/zi per fișier. Va fi importată automat mâine.`,
-                      { id: "sync", duration: 8000 }
-                    );
-                  } else if (spvResult?.imported > 0) {
-                    const facturiNoi =
-                      spvResult.imported === 1
-                        ? "1 factură nouă importată"
-                        : `${spvResult.imported} facturi noi importate`;
-                    toast.success(`Sync complet: ${facturiNoi} din SPV!`, {
-                      id: "sync",
-                    });
-                  } else {
-                    toast.success(
-                      "Sincronizare completă! Nicio factură nouă de importat.",
-                      { id: "sync" }
-                    );
-                  }
-                }
-
-                if (!syncedAny) {
-                  toast.error("Nicio integrare activă de sincronizat.", {
-                    action: {
-                      label: "Configurează Integrări",
-                      onClick: () => navigate("/integrari"),
-                    },
-                  });
-                }
-              }}
+              onClick={handleManualSync}
               disabled={syncOblio.isPending || syncSpvManual.isPending}
               className="apple-btn-prominent w-[34px] h-[34px] rounded-full inline-flex items-center justify-center text-white transition-all disabled:opacity-60 shrink-0 cursor-pointer"
               title="Sincronizează din sursele configurate (Oblio / SPV)"

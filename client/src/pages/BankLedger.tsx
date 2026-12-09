@@ -392,7 +392,7 @@ export default function BankLedger() {
             <h1 className="text-[22px] sm:text-[26px] font-bold tracking-[-0.026em] text-[#1d1d1f] dark:text-[#f5f5f7] leading-tight">
               Evidență Bancă
             </h1>
-            <p className="text-[12px] text-[#6e6e73] dark:text-[#98989d] mt-0.5 tabular-nums">
+            <p className="hidden md:block text-[12px] text-[#6e6e73] dark:text-[#98989d] mt-0.5 tabular-nums">
               <strong className="text-[#1d1d1f] dark:text-[#f5f5f7] font-semibold">
                 {filteredItems.length}
               </strong>{" "}
@@ -626,9 +626,103 @@ export default function BankLedger() {
         </div>
       </div>
 
-      {/* Single-Row Fluid Filters Toolbar (never wraps to 2 rows on laptop/desktop monitors; search shrinks/expands elastically) */}
+      {/* Single-Row Fluid Filters Toolbar on Desktop + Comfortable Search & Dropdowns on Mobile */}
       <div className="apple-surface banking-filter-toolbar px-3 py-2">
-        <div className="banking-filter-row">
+        {/* ── MOBILE OPTIMIZED FILTER TOOLBAR (strictly < 768px) ── */}
+        <div className="md:hidden space-y-2 py-0.5">
+          <div className="flex items-center gap-1.5 w-full min-w-0">
+            <div className="relative flex-1 min-w-0">
+              <Search className="w-4 h-4 text-[#8e8e93] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Caută partener, CUI, IBAN, factură, sumă..."
+                style={{ paddingLeft: 36, paddingRight: search ? 32 : 12 }}
+                className="apple-pill-control rounded-full w-full h-[38px] text-[16px] outline-none text-[#1d1d1f] dark:text-white placeholder:text-[#8e8e93]"
+              />
+              {search && (
+                <button
+                  type="button"
+                  onClick={() => setSearch("")}
+                  aria-label="Șterge căutarea"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full flex items-center justify-center hover:bg-black/[0.06] dark:hover:bg-white/[0.12] cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5 text-[#6e6e73] dark:text-[#98989d]" />
+                </button>
+              )}
+            </div>
+
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMonthFilter("all");
+                  setCurrencyFilter("all");
+                  setTypeFilter("all");
+                  setSearch("");
+                }}
+                title="Resetează filtrele"
+                aria-label="Resetează filtrele"
+                className="apple-pill-control w-[38px] h-[38px] rounded-full shrink-0 flex items-center justify-center text-[#6e6e73] hover:text-[#1d1d1f] dark:text-[#98989d] dark:hover:text-white cursor-pointer touch-manipulation"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-3 gap-1.5 w-full min-w-0">
+            <Select value={currencyFilter} onValueChange={setCurrencyFilter}>
+              <SelectTrigger
+                data-filtered={currencyFilter !== "all"}
+                className="apple-pill-control h-[34px] w-full min-w-0 px-2.5 text-[12px] flex items-center justify-between gap-1 [&>span]:truncate"
+              >
+                <SelectValue placeholder="Valută" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">Valută: Toate</SelectItem>
+                <SelectItem value="RON">RON</SelectItem>
+                <SelectItem value="EUR">EUR</SelectItem>
+                <SelectItem value="USD">USD</SelectItem>
+              </SelectContent>
+            </Select>
+
+            <Select value={typeFilter} onValueChange={setTypeFilter}>
+              <SelectTrigger
+                data-filtered={typeFilter !== "all"}
+                className="apple-pill-control h-[34px] w-full min-w-0 px-2.5 text-[12px] flex items-center justify-between gap-1 [&>span]:truncate"
+              >
+                <SelectValue placeholder="Tip" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">Tip: Toate</SelectItem>
+                <SelectItem value="credit">Încasări</SelectItem>
+                <SelectItem value="debit">Plăți</SelectItem>
+                <SelectItem value="card">Card POS</SelectItem>
+                <SelectItem value="comision">Comisioane</SelectItem>
+              </SelectContent>
+            </Select>
+
+            <Select value={monthFilter} onValueChange={setMonthFilter}>
+              <SelectTrigger
+                data-filtered={monthFilter !== "all"}
+                className="apple-pill-control h-[34px] w-full min-w-0 px-2.5 text-[12px] flex items-center justify-between gap-1 [&>span]:truncate"
+              >
+                <SelectValue placeholder="Lună" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">Toate lunile</SelectItem>
+                {availableMonths.map((m) => (
+                  <SelectItem key={m} value={m}>
+                    {formatStatementMonthLabel(m)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        </div>
+
+        {/* ── DESKTOP FILTER ROW (100% unchanged) ── */}
+        <div className="banking-filter-row max-md:!hidden">
           <div className="apple-segmented max-w-full overflow-x-auto no-scrollbar shrink-0">
             {[
               { id: "all", label: "Toate" },

@@ -1,5 +1,17 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-09 13:52 — Eliminare subtitluri redundante cu numărul de documente pe mobil și optimizare filtre mobile în liste derulante compacte + bară de căutare lată pe tot ecranul
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - Ascuns pe mobil (`hidden md:block`, păstrând Desktop 100% neschimbat) subtitlurile redundante de sub titlul paginii (`84 documente`, `29 documente`, `22 extrase`, `tranzacții din extrase`) în `client/src/pages/AllInvoices.tsx`, `client/src/pages/EmittedInvoices.tsx`, `client/src/pages/BankStatements.tsx` și `client/src/pages/BankLedger.tsx`, întrucât numărul apare deja în primul card KPI imediat dedesubt.
+  - Afișat sumele multi-valută din cardul `Valoare totală` pe rânduri separate pe mobil în `AllInvoices.tsx` (fără trunchiere `50.752...`).
+  - Optimizat barele de filtre strict pe mobil (`md:hidden`) în `AllInvoices.tsx`, `EmittedInvoices.tsx`, `BankStatements.tsx` și `BankLedger.tsx`:
+    - **Rândul 1:** bară de căutare lată, comodă (`h-[38px]`, `text-[16px]`, pe toată lățimea disponibilă) + buton circular `Sync` / `Reset`.
+    - **Rândul 2:** toate filtrele secundare grupate în liste derulante (`Select` / drop list) egale pe un singur rând (`Perioadă` cu suport `Interval`, `NIR / Necitite`, `Sursă`, `Stare`, `SPV`, `Valută`, `Tip operațiune`, `Lună`).
+- **Fișiere:** `client/src/pages/{AllInvoices.tsx,EmittedInvoices.tsx,BankStatements.tsx,BankLedger.tsx}`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npm run build` (`0` erori) și verificare geometrică Playwright pe `/facturi`, `/facturi-emise-nou`, `/extrase-cont` și `/evidenta-banca` la `320px`, `390px`, `440×956` iPhone 17 Pro Max (Light/Dark) + non-regresie Desktop `1440×900`, fără `git push`.
+
 ### 2026-12-09 13:47 — Optimizare pagini Detaliu Factură pe Mobil & PWA: un singur card compact de rezumat + acțiuni și afișare imediată a PDF-ului pe primul ecran (zero modificări pe Desktop)
 - **Autor:** Antigravity
 - **Ce s-a făcut:**
