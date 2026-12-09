@@ -1,5 +1,18 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-09 16:00 — Marcare automată și instantanee ca citită (`isRead = 1`) la deschiderea oricărei facturi din tabel, PDF, Dashboard, Dosar Furnizor sau SPV + eliminare cache stale 60s la revenire (`← Înapoi`)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **Cauza rădăcină:**
+    1. Deschiderea PDF-ului unei facturi (`/uploads/invoices/...` sau `/api/pdf/archive/:id` din `Dashboard`, `Dosar Furnizor`, `Facturi Externe` sau butonul `Descarcă PDF` din `Facturi`) și citirea prin `invoiceArchive.getById` nu actualizau `isRead = 1` pe server.
+    2. În `AllInvoices.tsx`, `staleTime: 60s` global + demontarea imediată a paginii la `navigate('/facturi-primite/:id')` lăsa cache-ul `invoiceArchive.list` neinvalidat atunci când `markAsRead` termina înainte de `InvoiceDetail.getById` (`invoice.isRead` era deja `true`, deci `InvoiceDetail` nu mai invalida lista), afișând în continuare bulina albastră `🔵` la apăsarea `← Înapoi`.
+  - **Rezolvare completă (Backend + Frontend):**
+    - Marcat automat `isRead = true, viewedAt = NOW()` direct pe server în `invoiceArchive.getById` (`server/routers.ts`), în `GET /api/pdf/archive/:id` (`server/pdfRoute.ts`, cu excepția exporturilor ZIP bulk `&bulk=1` și a sesiunilor `accountant`) și în `requireUploadAccess("invoices")` (`server/fileAuth.ts`).
+    - Adăugat update optimist `0ms` pe cache-ul React Query (`trpcUtils.invoiceArchive.list.setData`), `refetchOnMount: "always"`, click pe întregul rând `<tr>` + marcare citită la descărcare PDF în `client/src/pages/AllInvoices.tsx`, precum și invalidare garantată a listei la deschiderea `client/src/pages/InvoiceDetail.tsx`.
+- **Fișiere:** `server/{routers.ts,pdfRoute.ts,fileAuth.ts}`, `client/src/pages/{AllInvoices.tsx,InvoiceDetail.tsx,ExternalInvoices.tsx}`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npx vitest run` (`34/34` passed), `npm run build` (`0` erori) și verificare Playwright pe `/facturi` (`CC-WM2601481857` `isRead=1`, `hasDot=false`, `0` `pageerror`), fără `git push`.
+
 ### 2026-12-09 15:49 — Implementare completă funcționalități SmartBill-parity + peste (Proforme & Avize cu auto-conversie PSD2, Storno UBL `BillingReference`, Chitanțe & Registru de Casă, Facturi Recurente automate BNR, Încasări/Plăți Parțiale + QR/Stripe + Somații + Plăți Grupate Furnizori `pain.001`, Bonuri Fiscale PWA + SAGA, RO e-Transport UIT, Multi-Gestiune & Conectori WooCommerce/Shopify)
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

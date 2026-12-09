@@ -363,7 +363,7 @@ export default function ExternalInvoices() {
         const authToken = localStorage.getItem("authToken");
 
         for (const item of items) {
-          const res = await fetch(`/api/pdf/archive/${item.id}?download=1`, {
+          const res = await fetch(`/api/pdf/archive/${item.id}?download=1&bulk=1`, {
             credentials: "include",
             headers: authToken ? { Authorization: `Bearer ${authToken}` } : undefined,
           });

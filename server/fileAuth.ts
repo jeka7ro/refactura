@@ -629,6 +629,21 @@ export function requireUploadAccess(
               cacheDirs: [distDir, clientDir],
             });
           }
+          if (
+            kind === "invoices" &&
+            req.query?.bulk !== "1" &&
+            (req as any).fileAuth?.role !== "accountant"
+          ) {
+            const dbForRead = await getDb();
+            if (dbForRead) {
+              const fileUrl = `/uploads/invoices/${rawName}`;
+              await (dbForRead as any)
+                .execute(
+                  sql`UPDATE invoiceArchive SET isRead = 1, viewedAt = COALESCE(viewedAt, NOW()) WHERE fileUrl = ${fileUrl} AND tenantId = ${resolvedTenantId} AND (isRead = 0 OR isRead IS NULL)`
+                )
+                .catch(() => {});
+            }
+          }
         }
       } catch {}
       return next();

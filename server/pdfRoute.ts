@@ -288,6 +288,24 @@ export function registerPdfRoute(app: any) {
         return;
       }
 
+      if (
+        !inv.isRead &&
+        inv.direction !== "out" &&
+        req.query.bulk !== "1" &&
+        (req as any).fileAuth?.role !== "accountant"
+      ) {
+        await db
+          .update(invoiceArchive)
+          .set({ isRead: true, viewedAt: new Date() })
+          .where(
+            andOp(
+              eq(invoiceArchive.id, inv.id),
+              eq(invoiceArchive.tenantId, inv.tenantId)
+            )
+          )
+          .catch(() => {});
+      }
+
       let xmlContent = inv.rawXml;
 
       // If rawXml missing, try to re-download from SPV

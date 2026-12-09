@@ -410,11 +410,15 @@ export default function AllInvoices() {
       r => r.type === "primit" && selectedIds.has(`${r.source}-${r.id}`)
     );
 
+  const trpcUtils = trpc.useUtils();
   const {
     data: archiveData,
     isLoading: l1,
     refetch: r1,
-  } = trpc.invoiceArchive.list.useQuery({ limit: 5000 });
+  } = trpc.invoiceArchive.list.useQuery(
+    { limit: 5000 },
+    { refetchOnMount: "always", refetchOnWindowFocus: true }
+  );
   const {
     data: reInvoices = [],
     isLoading: l2,
@@ -515,11 +519,35 @@ export default function AllInvoices() {
     },
     onError: e => toast.error("Eroare: " + e.message),
   });
+  const setOptimisticArchiveRead = (targetId: number, nextRead: boolean) => {
+    trpcUtils.invoiceArchive.list.setData({ limit: 5000 }, (old: any) => {
+      if (!old?.items || !Array.isArray(old.items)) return old;
+      return {
+        ...old,
+        items: old.items.map((it: any) =>
+          Number(it.id) === Number(targetId) ? { ...it, isRead: nextRead } : it
+        ),
+      };
+    });
+  };
+
   const markAsRead = trpc.invoiceArchive.markAsRead.useMutation({
-    onSuccess: () => r1(),
+    onMutate: vars => {
+      setOptimisticArchiveRead(vars.id, true);
+    },
+    onSettled: () => {
+      trpcUtils.invoiceArchive.list.invalidate();
+      trpcUtils.invoices.list.invalidate();
+    },
   });
   const markAsUnread = trpc.invoiceArchive.markAsUnread.useMutation({
-    onSuccess: () => r1(),
+    onMutate: vars => {
+      setOptimisticArchiveRead(vars.id, false);
+    },
+    onSettled: () => {
+      trpcUtils.invoiceArchive.list.invalidate();
+      trpcUtils.invoices.list.invalidate();
+    },
   });
 
   const confirmDelete = async () => {
@@ -1740,7 +1768,18 @@ export default function AllInvoices() {
                   return (
                     <tr
                       key={`${row.source}-${row.type}-${row.id}`}
-                      className={`group transition-colors hover:bg-[#f5f5f7]/80 dark:hover:bg-white/[0.035] ${
+                      onClick={(e) => {
+                        const target = e.target as HTMLElement | null;
+                        if (
+                          target?.closest(
+                            "button, a, input, label, [role='menuitem'], [data-radix-collection-item]"
+                          )
+                        ) {
+                          return;
+                        }
+                        openDetail();
+                      }}
+                      className={`group transition-colors cursor-pointer hover:bg-[#f5f5f7]/80 dark:hover:bg-white/[0.035] ${
                         selectedIds.has(`${row.source}-${row.id}`)
                           ? "bg-[#0071e3]/[0.05] dark:bg-[#0a84ff]/[0.12]"
                           : isUnread
@@ -1939,6 +1978,7 @@ export default function AllInvoices() {
                           <button
                             type="button"
                             onClick={() => {
+                              if (isUnread) markAsRead.mutate({ id: row.id });
                               if (row.source === "refactura") {
                                 handleDownloadReInvoicePDF(row);
                               } else if (
@@ -2121,6 +2161,7 @@ export default function AllInvoices() {
                               ) : (
                                 <DropdownMenuItem
                                   onClick={() => {
+                                    if (isUnread) markAsRead.mutate({ id: row.id });
                                     if (row.type === "emis" && row.source === "manual") {
                                       downloadFile(
                                         `/api/pdf/emitted/${row.id}?download=1`,
@@ -2351,6 +2392,7 @@ export default function AllInvoices() {
                           ) : (
                             <DropdownMenuItem
                               onClick={() => {
+                                if (isUnread) markAsRead.mutate({ id: row.id });
                                 if (row.type === "emis" && row.source === "manual") {
                                   downloadFile(
                                     `/api/pdf/emitted/${row.id}?download=1`,

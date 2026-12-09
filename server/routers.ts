@@ -3169,8 +3169,24 @@ export const appRouter = router({
     getById: protectedProcedure
       .input(z.object({ id: z.number() }))
       .query(async ({ input, ctx }) => {
-        
-        return getInvoiceArchiveById(input.id, (tenantOf(ctx)));
+        const tenantId = tenantOf(ctx);
+        const inv = await getInvoiceArchiveById(input.id, tenantId);
+        if (inv && inv.direction !== "out" && !inv.isRead) {
+          const db = await getDb();
+          if (db) {
+            await db
+              .update(invoiceArchive)
+              .set({ isRead: true, viewedAt: new Date() })
+              .where(
+                and(
+                  eq(invoiceArchive.id, input.id),
+                  eq(invoiceArchive.tenantId, tenantId)
+                )
+              );
+          }
+          return { ...inv, isRead: true };
+        }
+        return inv;
       }),
 
     getByIds: protectedProcedure

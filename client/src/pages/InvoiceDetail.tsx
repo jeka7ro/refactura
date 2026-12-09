@@ -60,15 +60,20 @@ export default function InvoiceDetail() {
   const utils = trpc.useUtils();
 
   useEffect(() => {
-    if (invoice && !(invoice as any).isRead) {
+    if (!invoice) return;
+    if (!(invoice as any).isRead) {
       markAsRead.mutate(
         { id: invoiceId },
         {
-          onSuccess: () => {
+          onSettled: () => {
             utils.invoiceArchive.list.invalidate();
+            utils.invoices.list.invalidate();
           },
         }
       );
+    } else {
+      utils.invoiceArchive.list.invalidate();
+      utils.invoices.list.invalidate();
     }
   }, [invoice?.id, (invoice as any)?.isRead]);
 
