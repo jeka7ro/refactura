@@ -37,6 +37,7 @@ import SpvDeadlineBadge, { isSpvTransmitted } from "@/components/SpvDeadlineBadg
 import BankAutoPaidBadge from "@/components/BankAutoPaidBadge";
 import { isTransmittedInDeadline } from "@/lib/spvDeadline";
 import { EditDevizModal } from "@/components/EditDevizModal";
+import { InvoicePartialPaymentsModal } from "@/components/InvoicePartialPaymentsModal";
 import { useIsMobile } from "@/hooks/useMobile";
 import { MobileInlinePdfPreview } from "@/components/MobilePdfCanvasViewer";
 
@@ -89,6 +90,7 @@ export default function EmittedInvoiceDetail() {
 
   // Deviz legat de aceasta factura (daca exista)
   const [isEditDevizOpen, setIsEditDevizOpen] = useState(false);
+  const [isPaymentsModalOpen, setIsPaymentsModalOpen] = useState(false);
   const [mobileDetailsOpen, setMobileDetailsOpen] = useState(false);
   const [devizTimestamp, setDevizTimestamp] = useState(Date.now());
   const { data: linkedDeviz, refetch: refetchDeviz } = trpc.devize.getByInvoiceId.useQuery(
@@ -298,6 +300,18 @@ export default function EmittedInvoiceDetail() {
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            {!isStorno && (
+              <button
+                type="button"
+                onClick={() => setIsPaymentsModalOpen(true)}
+                title="Încasări parțiale, QR bancar & Link plată card"
+                aria-label="Încasări parțiale, QR bancar și Link plată card"
+                className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer touch-manipulation"
+              >
+                <Coins className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() =>
@@ -620,6 +634,18 @@ export default function EmittedInvoiceDetail() {
         </div>
 
         <div className="flex items-center gap-1.5 flex-wrap">
+          {!isStorno && (
+            <button
+              type="button"
+              onClick={() => setIsPaymentsModalOpen(true)}
+              title="Încasări parțiale, QR bancar & Link plată card"
+              aria-label="Încasări parțiale, QR bancar și Link plată card"
+              className="apple-btn-glass w-9 h-9 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer"
+            >
+              <Coins className="w-4 h-4" aria-hidden="true" />
+            </button>
+          )}
+
           {isSpvValidated ? (
             <>
               <div
@@ -1680,6 +1706,23 @@ export default function EmittedInvoiceDetail() {
             </div>
           </div>
         </div>
+      )}
+
+      {!isStorno && (
+        <InvoicePartialPaymentsModal
+          isOpen={isPaymentsModalOpen}
+          onClose={() => setIsPaymentsModalOpen(false)}
+          targetType="emitted"
+          targetId={invoice.id}
+          invoiceNumber={formatInvoiceNumber(invoice.series, invoice.number)}
+          partnerName={invoice.clientName || ""}
+          total={totalVal}
+          currency={invoice.currency || "RON"}
+          onUpdated={() => {
+            utils.emittedInvoice.getById.invalidate({ id: invoiceId });
+            utils.emittedInvoice.list.invalidate();
+          }}
+        />
       )}
     </div>
   );

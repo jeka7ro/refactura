@@ -25,6 +25,7 @@ import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { Link } from "wouter";
 import { parseEfacturaXML } from "@/lib/efactura";
+import { EcommerceConnectorsCard } from "@/components/EcommerceConnectorsCard";
 import JSZip from "jszip";
 import {
   AlertDialog,
@@ -1431,6 +1432,9 @@ export default function Integrations() {
           </table>
         </div>
       </div>
+
+      {/* e-Commerce WooCommerce & Shopify Auto-Invoicing Connectors */}
+      <EcommerceConnectorsCard />
 
       {/* Disconnect Confirmation Dialog */}
       <AlertDialog

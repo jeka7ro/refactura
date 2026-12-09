@@ -31,8 +31,18 @@ async function startServer() {
     res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
     next();
   });
-  // Configure body parser with larger size limit for file uploads
-  app.use(express.json({ limit: "50mb" }));
+  // Configure body parser with larger size limit for file uploads + preserve raw UTF-8 payload for Stripe/WooCommerce/Shopify HMAC verification
+  app.use(
+    express.json({
+      limit: "50mb",
+      verify: (req: any, _res, buf) => {
+        if (buf && buf.length > 0) {
+          req.rawBodyBuffer = buf;
+          req.rawBody = buf.toString("utf8");
+        }
+      },
+    })
+  );
   app.use(express.urlencoded({ limit: "50mb", extended: true }));
   registerStorageProxy(app);
   registerOAuthRoutes(app);
@@ -55,6 +65,22 @@ async function startServer() {
   attachSagaInvoicesImportRoute(app);
   registerAnafProxy(app);
   registerViesProxy(app);
+
+  // Register Commercial Docs, Fiscal Receipts, Multi-Gestiune & e-Commerce PDF/Export/Webhook routes BEFORE catch-all /api/pdf router
+  const { registerCommercialDocsPdfRoutes } = await import("../commercialDocsRouter");
+  registerCommercialDocsPdfRoutes(app);
+
+  const { registerFiscalTransportAndEcommerceRoutes } = await import(
+    "../fiscalReceiptsAndETransportRouter"
+  );
+  registerFiscalTransportAndEcommerceRoutes(app);
+
+  const { registerBillingWebhookRoutes } = await import("../billingAutomationRouter");
+  registerBillingWebhookRoutes(app);
+
+  const { startBillingAutomationCron } = await import("../billingAutomationService");
+  startBillingAutomationCron();
+
   registerPdfRoute(app);
   registerPublicApi(app);
   registerSagaSyncRoute(app);
@@ -110,7 +136,12 @@ async function startServer() {
   });
 
   const serveProtectedSubdir = (
-    sub: "invoices" | "contracts" | "spv_documents" | "bank_statements"
+    sub:
+      | "invoices"
+      | "contracts"
+      | "spv_documents"
+      | "bank_statements"
+      | "fiscal-receipts"
   ) => {
     const primaryRoot = path.resolve(uploadsDir, sub);
     const fallbackRoot = path.resolve(clientUploadsDir, sub);
@@ -132,6 +163,7 @@ async function startServer() {
   serveProtectedSubdir("contracts");
   serveProtectedSubdir("spv_documents");
   serveProtectedSubdir("bank_statements");
+  serveProtectedSubdir("fiscal-receipts");
 
   uploadsRouter.use(requireFileAuth, (req, res) => {
     if (req.method !== "GET" && req.method !== "HEAD") {

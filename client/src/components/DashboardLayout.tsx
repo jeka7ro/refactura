@@ -53,6 +53,7 @@ import {
   Key,
   Database,
   Coins,
+  Receipt,
   Landmark,
   Lock,
   User,
@@ -131,7 +132,10 @@ const navItems: NavItem[] = [
     subItems: [
       { href: "/facturi", label: "Evidență Facturi", icon: FileText },
       { href: "/facturi-emise-nou", label: "Facturi Emise", icon: FileOutput },
+      { href: "/proforme-avize", label: "Proforme & Avize", icon: FileSignature },
+      { href: "/automatizari-plati", label: "Recurente & Scadențar", icon: RefreshCcw },
       { href: "/facturi-externe", label: "Facturi Externe", icon: Globe },
+      { href: "/bonuri-deconturi", label: "Bonuri & Deconturi", icon: Receipt },
       { href: "/devize", label: "Devize de Lucrări", icon: FileText },
       { href: "/re-facturi", label: "Re-Facturi", icon: FileOutput },
       { href: "/arhiva-facturi", label: "Arhivă Facturi", icon: Archive },
@@ -147,6 +151,8 @@ const navItems: NavItem[] = [
     subItems: [
       { href: "/extrase-cont", label: "Extrase de Cont", icon: Landmark },
       { href: "/evidenta-banca", label: "Evidență Bancă", icon: Coins },
+      { href: "/casa-chitante", label: "Casă & Chitanțe", icon: Receipt },
+      { href: "/automatizari-plati?tab=suppliers", label: "Plăți Furnizori", icon: Coins },
     ],
   },
   {
@@ -172,6 +178,8 @@ const navItems: NavItem[] = [
     section: "gestiune",
     subItems: [
       { href: "/inventory", label: "Inventar (Stoc)", icon: Package },
+      { href: "/multi-gestiune", label: "Multi-Gestiune & Transfer", icon: Box },
+      { href: "/e-transport", label: "RO e-Transport (UIT)", icon: Truck },
       { href: "/nir", label: "NIR", icon: ClipboardCheck },
       { href: "/bonuri-consum", label: "Bonuri Consum", icon: PackageOpen },
       { href: "/devize?sec=gestiune", label: "Devize", icon: FileText },

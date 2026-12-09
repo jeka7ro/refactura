@@ -11,6 +11,9 @@ import { contractsRouter } from "./contractsRouter";
 import { accountantPortalRouter } from "./accountantPortalRouter";
 import { bankStatementsRouter } from "./bankStatementsRouter";
 import { openBankingRouter } from "./openBankingRouter";
+import { commercialDocsRouter } from "./commercialDocsRouter";
+import { billingAutomationRouter } from "./billingAutomationRouter";
+import { fiscalAndTransportRouter } from "./fiscalReceiptsAndETransportRouter";
 import { z } from "zod";
 import { generateReInvoicePDF } from "./pdf";
 import {
@@ -8710,6 +8713,9 @@ export const appRouter = router({
   accountantPortal: accountantPortalRouter,
   bankStatements: bankStatementsRouter,
   openBanking: openBankingRouter,
+  commercialDocs: commercialDocsRouter,
+  billingAutomation: billingAutomationRouter,
+  fiscalAndTransport: fiscalAndTransportRouter,
 
 });
 

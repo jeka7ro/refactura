@@ -30,6 +30,42 @@ _Avoid_: Factură improvizată, ciornă
 Document fiscal de vânzare emis de **Tenant** către un **Partener** direct din platformă, ce poate fi transmis ulterior în **SPV ANAF**.
 _Avoid_: Factură de intrare
 
+**Factură Proformă**:
+Document comercial premergător vânzării care nu produce efecte fiscale sau obligație de transmitere în **SPV ANAF** până la convertirea sa într-o **Factură Emisă**.
+_Avoid_: Factură ciornă, deviz
+
+**Factură Storno**:
+**Factură Emisă** cu cantități și valori negative care anulează total sau parțial o **Factură Emisă** anterioară, purtând referința fiscală obligatorie la documentul inițial în **SPV ANAF**.
+_Avoid_: Anulare simplă, retur nefacturat
+
+**Aviz de Însoțire**:
+Documentul comercial și logistic care însoțește marfa pe timpul transportului, cu sau fără prețuri afișate, și poate fi facturat ulterior individual sau cumulat într-o **Factură Emisă**.
+_Avoid_: NIR, proformă
+
+**Chitanță**:
+Documentul fiscal justificativ care atestă încasarea în numerar a contravalorii totale sau parțiale a unei **Facturi Emise** și se înregistrează automat în **Registrul de Casă**.
+_Avoid_: Extras de cont, ordin de plată
+
+**Registru de Casă**:
+Evidența cronologică zilnică și lunară a încasărilor și plăților în numerar ale unui **Tenant**, pe fiecare monedă, pornind de la soldul inițial până la soldul final.
+_Avoid_: Evidență bancă
+
+**Abonament Recurent**:
+Șablon activ de facturare periodică prin care un **Tenant** generează automat, la scadența stabilită, o **Factură Emisă** sau o **Factură Proformă** către un **Partener**, cu conversie opțională la **Echivalent RON BNR** al zilei.
+_Avoid_: Linie salvată
+
+**Încasare Parțială**:
+Tranșă bănească (prin bancă, numerar, card sau compensare) care stinge o parte dintr-o **Factură Emisă** sau o **Factură SPV** de furnizor, lăsând vizibil restul rămas de încasat ori de plată.
+_Avoid_: Reducere comercială
+
+**Bon Fiscal cu CUI**:
+Bon emis de casa de marcat la achiziții curente (combustibil, protocol, deplasări) pe care este înscris codul fiscal al **Tenantului** cumpărător, permițând deducerea TVA și preluarea în SAGA și în **Portalul Contabil**.
+_Avoid_: Factură SPV
+
+**Notificare RO e-Transport**:
+Declarația electronică transmisă de **Tenant** în sistemul național RO e-Transport pentru obținerea și confirmarea codului unic **UIT** aferent transportului rutier de bunuri.
+_Avoid_: Aviz simplu
+
 **Re-Factură**:
 Factură de vânzare generată pornind de la cheltuieli recepționate pe **Facturi SPV**, **Facturi Externe** sau **NIR**-uri, cu sau fără adaos comercial, către un **Partener** beneficiar.
 _Avoid_: Storno
@@ -39,6 +75,18 @@ Document bancar oficial (PDF, CSV, MT940, CAMT.053 XML sau XLSX) aferent unui co
 _Avoid_: Chitanță, ordin de plată
 
 ## Gestiune și Valută
+
+**Gestiune**:
+Locație fizică sau contabilă (depozit, punct de lucru, autoutilitară) aparținând unui **Tenant**, în care se urmăresc distinct stocurile cantitativ-valorice.
+_Avoid_: Centru de cost
+
+**Notă de Transfer**:
+Documentul intern de gestiune prin care stocurile sunt mutate dintr-o **Gestiune** sursă într-o **Gestiune** destinație ale aceluiași **Tenant**.
+_Avoid_: Bon de consum, NIR
+
+**Proces-Verbal de Inventar**:
+Documentul de regularizare a stocurilor unei **Gestiuni**, care compară stocul scriptic cu stocul faptic numărat și consemnează plusurile și minusurile de inventar.
+_Avoid_: Listă produse
 
 **NIR** *(Notă de Intrare Recepție)*:
 Documentul de gestiune care atestă recepția cantitativă și valorică în stoc a mărfurilor sau materialelor de pe o **Factură SPV** sau **Factură Externă** de achiziție.

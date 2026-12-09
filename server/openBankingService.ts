@@ -1768,13 +1768,21 @@ export async function syncOpenBankingConnection(
   const newTransactions = Math.max(0, psd2TxCountAfter - psd2TxCountBefore);
 
   const rec = await reconcileTenantBankTransactions(db, tenantId);
+  let convertedProformas = 0;
+  try {
+    const { autoConvertPaidProformasFromBank } = await import("./commercialDocsService");
+    const convRes = await autoConvertPaidProformasFromBank(db, tenantId);
+    convertedProformas = Number(convRes?.convertedCount || 0);
+  } catch (convErr: any) {
+    console.warn("[OpenBanking] Proforma auto-convert warning:", convErr?.message || convErr);
+  }
 
   return {
     syncedAccounts,
     importedTransactions,
     newTransactions,
     skippedManualDuplicates,
-    autoReconciledInvoices: rec.newlyMarkedCount,
+    autoReconciledInvoices: rec.newlyMarkedCount + convertedProformas,
   };
 }
 

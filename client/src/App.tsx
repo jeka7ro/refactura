@@ -75,6 +75,12 @@ import SagaSyncPage from "@/pages/SagaSyncPage";
 import BankStatements from "@/pages/BankStatements";
 import BankLedger from "@/pages/BankLedger";
 import ExternalInvoices from "@/pages/ExternalInvoices";
+import ProformeAvizePage from "@/pages/ProformeAvizePage";
+import CasaChitantePage from "@/pages/CasaChitantePage";
+import FacturiRecurentePlatiPage from "@/pages/FacturiRecurentePlatiPage";
+import BonuriDeconturiPage from "@/pages/BonuriDeconturiPage";
+import ETransportPage from "@/pages/ETransportPage";
+import MultiGestiunePage from "@/pages/MultiGestiunePage";
 
 import CookieBanner from "@/components/CookieBanner";
 import Terms from "@/pages/legal/Terms";
@@ -447,6 +453,36 @@ function Router() {
       <Route path="/horeca/kds">
         <DashboardLayout>
           <HorecaKitchenDisplay />
+        </DashboardLayout>
+      </Route>
+      <Route path="/proforme-avize">
+        <DashboardLayout>
+          <ProformeAvizePage />
+        </DashboardLayout>
+      </Route>
+      <Route path="/casa-chitante">
+        <DashboardLayout>
+          <CasaChitantePage />
+        </DashboardLayout>
+      </Route>
+      <Route path="/automatizari-plati">
+        <DashboardLayout>
+          <FacturiRecurentePlatiPage />
+        </DashboardLayout>
+      </Route>
+      <Route path="/bonuri-deconturi">
+        <DashboardLayout>
+          <BonuriDeconturiPage />
+        </DashboardLayout>
+      </Route>
+      <Route path="/e-transport">
+        <DashboardLayout>
+          <ETransportPage />
+        </DashboardLayout>
+      </Route>
+      <Route path="/multi-gestiune">
+        <DashboardLayout>
+          <MultiGestiunePage />
         </DashboardLayout>
       </Route>
       {/* ── KIOSK MODULE ──────────────────────────────────────── */}

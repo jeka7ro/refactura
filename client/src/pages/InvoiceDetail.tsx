@@ -1,5 +1,5 @@
 // InvoiceDetail — Apple HIG Inspector & Quick Look Document Stage (date reale din DB, zero mock-uri)
-import { useEffect } from "react";
+import { useState, useEffect } from "react";
 import { Link, useParams, useLocation } from "wouter";
 import {
   ArrowLeft,
@@ -26,11 +26,13 @@ import {
 import { trpc } from "@/lib/trpc";
 import { toast } from "sonner";
 import BankAutoPaidBadge from "@/components/BankAutoPaidBadge";
+import { InvoicePartialPaymentsModal } from "@/components/InvoicePartialPaymentsModal";
 import { useIsMobile } from "@/hooks/useMobile";
 import { MobileInlinePdfPreview } from "@/components/MobilePdfCanvasViewer";
 
 export default function InvoiceDetail() {
   const isMobile = useIsMobile();
+  const [isPaymentsModalOpen, setIsPaymentsModalOpen] = useState(false);
   const [, navigate] = useLocation();
   const { id } = useParams<{ id: string }>();
   const invoiceId = parseInt(id || "0");
@@ -208,6 +210,15 @@ export default function InvoiceDetail() {
               )
             ) : (
               <>
+                <button
+                  type="button"
+                  onClick={() => setIsPaymentsModalOpen(true)}
+                  title="Plăți parțiale & tranșe furnizor"
+                  aria-label="Plăți parțiale și tranșe furnizor"
+                  className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer touch-manipulation"
+                >
+                  <Coins className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
                 <Link href={`/re-facturare/${invoice.id}`}>
                   <button
                     type="button"
@@ -394,6 +405,15 @@ export default function InvoiceDetail() {
             </div>
           ) : (
             <>
+              <button
+                type="button"
+                onClick={() => setIsPaymentsModalOpen(true)}
+                title="Plăți parțiale & tranșe furnizor"
+                aria-label="Plăți parțiale și tranșe furnizor"
+                className="apple-btn-glass w-9 h-9 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer"
+              >
+                <Coins className="w-4 h-4" aria-hidden="true" />
+              </button>
               <Link href={`/re-facturare/${invoice.id}`}>
                 <button
                   type="button"
@@ -657,6 +677,24 @@ export default function InvoiceDetail() {
             Fișierul PDF nu este disponibil pentru această factură.
           </p>
         </div>
+      )}
+
+      {!isEmitted && (
+        <InvoicePartialPaymentsModal
+          isOpen={isPaymentsModalOpen}
+          onClose={() => setIsPaymentsModalOpen(false)}
+          targetType="received"
+          targetId={invoice.id}
+          invoiceNumber={invoice.invoiceNumber || `#${invoice.id}`}
+          partnerName={invoice.supplierName || ""}
+          total={Math.abs(total)}
+          currency={currency}
+          onUpdated={() => {
+            utils.invoiceArchive.getById.invalidate({ id: invoiceId });
+            utils.invoiceArchive.list.invalidate();
+            utils.invoices.list.invalidate();
+          }}
+        />
       )}
     </div>
   );

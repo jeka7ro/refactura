@@ -602,7 +602,12 @@ export async function requirePdfAccess(
  * Fișierele încă nereferite trebuie să poarte prefixul t${tenantId}- al unei firme accesibile utilizatorului.
  */
 export function requireUploadAccess(
-  kind: "invoices" | "contracts" | "spv_documents" | "bank_statements"
+  kind:
+    | "invoices"
+    | "contracts"
+    | "spv_documents"
+    | "bank_statements"
+    | "fiscal-receipts"
 ) {
   return async (req: Request, res: Response, next: NextFunction) => {
     const proceedWithHydration = async (resolvedTenantId: number) => {
@@ -661,6 +666,15 @@ export function requireUploadAccess(
           .select({ tenantId: schema.bankStatements.tenantId })
           .from(schema.bankStatements)
           .where(eq(schema.bankStatements.fileUrl, url));
+      } else if (kind === "fiscal-receipts") {
+        try {
+          const [recRows]: any = await (db as any).execute(
+            sql`SELECT tenantId FROM fiscalReceipts WHERE fileUrl = ${url}`
+          );
+          owners = (recRows || []).filter((r: any) => r?.tenantId);
+        } catch {
+          owners = [];
+        }
       } else {
         const table: any = kind === "invoices" ? schema.invoiceArchive : schema.contracts;
         owners = await db
