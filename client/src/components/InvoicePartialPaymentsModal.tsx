@@ -596,10 +596,11 @@ export function InvoicePartialPaymentsModal({
                       <button
                         type="button"
                         onClick={handleDownloadQr}
-                        className="apple-btn-glass h-8 px-3.5 rounded-full text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] inline-flex items-center justify-center gap-1.5 cursor-pointer touch-manipulation"
+                        title="Descarcă codul QR"
+                        aria-label="Descarcă codul QR"
+                        className="apple-btn-glass w-8 h-8 rounded-full text-[#1d1d1f] dark:text-[#f5f5f7] inline-flex items-center justify-center cursor-pointer touch-manipulation"
                       >
                         <Download className="w-3.5 h-3.5" />
-                        <span>Descarcă QR</span>
                       </button>
                     </div>
                   ) : (

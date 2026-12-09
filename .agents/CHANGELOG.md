@@ -1,5 +1,13 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-09 16:06 — Eliminare buton `✨` și texte / dublu `+` din butoanele de acțiune de pe anteturile tuturor paginilor noi (exclusiv butoane circulare icon-only `36×36px`, identic cu `Extrase de Cont`)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - Eliminat complet butonul inutil `✨` (`Sparkles`) din `ProformeAvizePage.tsx` și scos textele + dublul `+` (`+ + Proformă nouă`, `+ + Emite Chitanță` etc.) de pe toate butoanele de acțiune din antet și bare în `ProformeAvizePage.tsx`, `CasaChitantePage.tsx`, `FacturiRecurentePlatiPage.tsx`, `BonuriDeconturiPage.tsx`, `ETransportPage.tsx`, `MultiGestiunePage.tsx`, `EcommerceConnectorsCard.tsx` și `InvoicePartialPaymentsModal.tsx`, lăsând exclusiv butoane rotunde icon-only (`w-9 h-9 rounded-full` / `w-8 h-8 rounded-full` cu `title` și `aria-label`).
+- **Fișiere:** `client/src/pages/{ProformeAvizePage.tsx,CasaChitantePage.tsx,FacturiRecurentePlatiPage.tsx,BonuriDeconturiPage.tsx,ETransportPage.tsx,MultiGestiunePage.tsx}`, `client/src/components/{EcommerceConnectorsCard.tsx,InvoicePartialPaymentsModal.tsx}`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npm run build` (`0` erori) și verificare Playwright pe toate cele 6 pagini noi (`text: ""`, `w: 36, h: 36`, `0` `pageerror`), fără `git push`.
+
 ### 2026-12-09 16:00 — Marcare automată și instantanee ca citită (`isRead = 1`) la deschiderea oricărei facturi din tabel, PDF, Dashboard, Dosar Furnizor sau SPV + eliminare cache stale 60s la revenire (`← Înapoi`)
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

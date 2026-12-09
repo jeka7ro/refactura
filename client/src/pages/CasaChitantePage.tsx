@@ -840,14 +840,19 @@ export default function CasaChitantePage() {
                 ? openEmitReceiptModal()
                 : openRegisterEntryModal()
             }
-            className="apple-btn-prominent rounded-full h-9 px-4 text-[12.5px] font-semibold text-white inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer touch-manipulation"
+            title={
+              activeTab === "chitante"
+                ? "Emite chitanță"
+                : "Operațiune casă"
+            }
+            aria-label={
+              activeTab === "chitante"
+                ? "Emite chitanță"
+                : "Operațiune casă"
+            }
+            className="apple-btn-prominent w-9 h-9 rounded-full text-white inline-flex items-center justify-center shrink-0 cursor-pointer touch-manipulation"
           >
             <Plus className="w-4 h-4" aria-hidden="true" />
-            <span>
-              {activeTab === "chitante"
-                ? "+ Emite Chitanță"
-                : "+ Operațiune Casă"}
-            </span>
           </button>
         </div>
       </div>
@@ -1338,7 +1343,7 @@ export default function CasaChitantePage() {
                       className="py-12 text-center text-[#6e6e73] dark:text-[#98989d] text-[13px]"
                     >
                       {allReceipts.length === 0
-                        ? "Nicio chitanță emisă în perioada selectată. Apasă pe «+ Emite Chitanță»."
+                        ? "Nicio chitanță emisă în perioada selectată."
                         : "Nicio chitanță găsită pentru filtrele active."}
                     </td>
                   </tr>

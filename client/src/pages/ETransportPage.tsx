@@ -514,10 +514,11 @@ export default function ETransportPage() {
           <button
             type="button"
             onClick={openCreateModal}
-            className="apple-btn-prominent rounded-full h-9 px-4 text-[12.5px] font-semibold text-white inline-flex items-center justify-center gap-1.5 cursor-pointer touch-manipulation shrink-0"
+            title="Notificare UIT nouă"
+            aria-label="Notificare UIT nouă"
+            className="apple-btn-prominent w-9 h-9 rounded-full text-white inline-flex items-center justify-center cursor-pointer touch-manipulation shrink-0"
           >
             <Plus className="w-4 h-4" aria-hidden="true" />
-            <span>Notificare UIT nouă</span>
           </button>
         </div>
       </div>

@@ -103,10 +103,11 @@ export function EcommerceConnectorsCard() {
         <button
           type="button"
           onClick={() => setCreateOpen(true)}
-          className="apple-btn-prominent h-8 px-3.5 rounded-full text-white text-[12px] font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0 touch-manipulation"
+          title="Conectează magazin WooCommerce sau Shopify"
+          aria-label="Conectează magazin WooCommerce sau Shopify"
+          className="apple-btn-prominent w-8 h-8 rounded-full text-white inline-flex items-center justify-center cursor-pointer shrink-0 touch-manipulation"
         >
-          <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-          <span>Conectează Magazin</span>
+          <Plus className="w-4 h-4" aria-hidden="true" />
         </button>
       </div>
 

@@ -13,7 +13,6 @@ import {
   Plus,
   RefreshCw,
   Search,
-  Sparkles,
   Trash2,
   Truck,
   X,
@@ -387,24 +386,6 @@ export default function ProformeAvizePage() {
     },
     onError: (err: any) => {
       toast.error(err?.message || "Conversia în factură fiscală a eșuat.");
-    },
-  });
-
-  const psd2CheckMutation = commTrpc.autoConvertPaidProformas.useMutation({
-    onSuccess: async (res: { convertedCount: number }) => {
-      if (res.convertedCount > 0) {
-        toast.success(
-          `${res.convertedCount} ${res.convertedCount === 1 ? "proformă încasată transformată" : "proforme încasate transformate"} automat în factură fiscală.`
-        );
-        await invalidateAll();
-      } else {
-        toast.info(
-          "Nicio încasare bancară nouă identificată pentru proformele active."
-        );
-      }
-    },
-    onError: (err: any) => {
-      toast.error(err?.message || "Verificarea încasărilor PSD2 a eșuat.");
     },
   });
 
@@ -926,24 +907,7 @@ export default function ProformeAvizePage() {
           </div>
         </div>
 
-        <div className="flex items-center gap-2 flex-wrap shrink-0">
-          {activeTab === "proforma" && (
-            <button
-              type="button"
-              onClick={() => psd2CheckMutation.mutate()}
-              disabled={psd2CheckMutation.isPending}
-              title="Verifică încasările bancare PSD2 și facturează automat proformele achitate"
-              aria-label="Sincronizează încasări proforme PSD2"
-              className="w-8 h-8 rounded-full apple-btn-glass inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer touch-manipulation"
-            >
-              {psd2CheckMutation.isPending ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-              ) : (
-                <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-              )}
-            </button>
-          )}
-
+        <div className="flex items-center gap-1.5 flex-wrap shrink-0">
           {activeTab === "aviz" && selectedAvizeDocs.length >= 2 && (
             <button
               type="button"
@@ -952,22 +916,22 @@ export default function ProformeAvizePage() {
                 setConvertMarkPaid(false);
                 setConvertTargetIds(selectedAvizeDocs.map((d) => d.id));
               }}
-              className="apple-btn-glass h-9 px-3.5 rounded-full inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer touch-manipulation tabular-nums"
+              title={`Facturează avizele selectate (${selectedAvizeDocs.length})`}
+              aria-label={`Facturează avizele selectate (${selectedAvizeDocs.length})`}
+              className="apple-btn-glass w-9 h-9 rounded-full inline-flex items-center justify-center text-emerald-600 dark:text-emerald-400 cursor-pointer touch-manipulation"
             >
-              <FileCheck2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-              <span>Facturează avizele selectate ({selectedAvizeDocs.length})</span>
+              <FileCheck2 className="w-4 h-4" aria-hidden="true" />
             </button>
           )}
 
           <button
             type="button"
             onClick={() => openCreateModal(activeTab)}
-            className="apple-btn-prominent rounded-full h-9 px-4 text-[12.5px] font-semibold text-white inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer touch-manipulation"
+            title={activeTab === "proforma" ? "Proformă nouă" : "Aviz nou"}
+            aria-label={activeTab === "proforma" ? "Proformă nouă" : "Aviz nou"}
+            className="apple-btn-prominent w-9 h-9 rounded-full text-white inline-flex items-center justify-center shrink-0 cursor-pointer touch-manipulation"
           >
             <Plus className="w-4 h-4" aria-hidden="true" />
-            <span>
-              {activeTab === "proforma" ? "+ Proformă nouă" : "+ Aviz nou"}
-            </span>
           </button>
         </div>
       </div>
@@ -1492,8 +1456,8 @@ export default function ProformeAvizePage() {
                   >
                     {allDocs.length === 0
                       ? activeTab === "proforma"
-                        ? "Nicio factură proformă emisă încă. Apasă pe «+ Proformă nouă»."
-                        : "Niciun aviz de însoțire emis încă. Apasă pe «+ Aviz nou»."
+                        ? "Nicio factură proformă emisă încă."
+                        : "Niciun aviz de însoțire emis încă."
                       : "Niciun document găsit pentru filtrele selectate."}
                   </td>
                 </tr>
@@ -2053,10 +2017,11 @@ export default function ProformeAvizePage() {
                       makeEmptyLine(tenantDefaults.defaultVat),
                     ])
                   }
-                  className="apple-btn-glass h-8 px-3 rounded-full inline-flex items-center gap-1 text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer touch-manipulation"
+                  title="Adaugă linie"
+                  aria-label="Adaugă linie"
+                  className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer touch-manipulation"
                 >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Adaugă linie</span>
+                  <Plus className="w-4 h-4" />
                 </button>
               </div>
 

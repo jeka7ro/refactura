@@ -884,10 +884,11 @@ export default function FacturiRecurentePlatiPage() {
             <button
               type="button"
               onClick={openCreateRecurring}
-              className="apple-btn-prominent rounded-full h-9 px-4 text-[12.5px] font-semibold text-white inline-flex items-center justify-center gap-1.5 cursor-pointer touch-manipulation"
+              title="Abonament recurent nou"
+              aria-label="Abonament recurent nou"
+              className="apple-btn-prominent w-9 h-9 rounded-full text-white inline-flex items-center justify-center cursor-pointer touch-manipulation"
             >
               <Plus className="w-4 h-4" />
-              <span>Abonament recurent</span>
             </button>
           )}
 
@@ -896,14 +897,15 @@ export default function FacturiRecurentePlatiPage() {
               type="button"
               disabled={exportBatchMut.isPending}
               onClick={() => handleExportSupplierBatch("pain001")}
-              className="apple-btn-prominent rounded-full h-9 px-4 text-[12.5px] font-semibold text-white inline-flex items-center justify-center gap-1.5 cursor-pointer touch-manipulation disabled:opacity-60"
+              title="Exportă plățile selectate (XML pain.001)"
+              aria-label="Exportă plățile selectate"
+              className="apple-btn-prominent w-9 h-9 rounded-full text-white inline-flex items-center justify-center cursor-pointer touch-manipulation disabled:opacity-60"
             >
               {exportBatchMut.isPending ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
               ) : (
                 <Download className="w-4 h-4" />
               )}
-              <span>Exportă Plăți Selectate</span>
             </button>
           )}
         </div>
@@ -1065,7 +1067,7 @@ export default function FacturiRecurentePlatiPage() {
             ) : filteredRecurring.length === 0 ? (
               <div className="py-12 px-4 text-center text-[13px] text-[#6e6e73] dark:text-[#98989d]">
                 {recurringList.length === 0
-                  ? "Niciun abonament recurent configurat încă. Apasă pe «Abonament recurent» pentru a automatiza facturarea lunară."
+                  ? "Niciun abonament recurent configurat încă."
                   : "Niciun abonament găsit pentru filtrele selectate."}
               </div>
             ) : (
