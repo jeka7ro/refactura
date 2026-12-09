@@ -1136,14 +1136,21 @@ describe("Enable Banking PSD2 Open Banking Service", () => {
       })
     ).toBeNull();
 
-    // 2. Hourly check where balance and transactions did not change -> null
+    // 2. Hourly check or historical backfill where previous balance did NOT change -> null
     expect(
       buildBalanceChangeNotificationPayload({
         previousBalance: 1580.11,
         newBalance: 1580.11,
         hadPreviousSync: true,
         currency: "RON",
-        newlyAddedTxs: [],
+        newlyAddedTxs: [
+          {
+            direction: "debit",
+            amount: 49.0,
+            counterparty: "Comision istoric",
+            operationType: "comision",
+          },
+        ],
       })
     ).toBeNull();
 

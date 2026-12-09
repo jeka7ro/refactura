@@ -1,5 +1,13 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-09 11:39 — Declanșare notificări bancare în clopoțel strict când soldul anterior se modifică (`newBalance !== previousBalance`)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - Ajustat `buildBalanceChangeNotificationPayload` în `server/openBankingService.ts` astfel încât notificarea în clopoțel să fie emisă **strict atunci când soldul anterior se modifică în orice fel** (`|newBalance - previousBalance| >= 0.01`, creștere sau scădere), evitând alerte false `0,00` la rescanarea unor ferestre istorice fără schimbare de sold.
+- **Fișiere:** `server/{openBankingService.ts,externalAndStatements.test.ts}`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx vitest run server/externalAndStatements.test.ts` (`22/22` passed), `npx tsc --noEmit` (`0` erori), `npm run build` (`0` erori), fără `git push`.
+
 ### 2026-12-09 11:36 — Notificări în clopoțelul din bară la orice modificare de sold bancar / tranzacții noi PSD2
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

@@ -80,7 +80,7 @@ export function buildBalanceChangeNotificationPayload(params: {
   const next = Number(newBalance.toFixed(2));
   const delta = Number((next - prev).toFixed(2));
   const balanceChanged = Math.abs(delta) >= 0.01;
-  if (!balanceChanged && newlyAddedTxs.length === 0) {
+  if (!balanceChanged) {
     return null;
   }
 
