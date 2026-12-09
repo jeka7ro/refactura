@@ -57,6 +57,7 @@ import {
   Lock,
   User,
   Check,
+  CheckCheck,
   Maximize2,
   Minimize2,
   ChevronDown,
@@ -550,6 +551,21 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
     (i: any) => i.status === "pending"
   ).length;
 
+  const obNotifsQuery = trpc.openBanking.listNotifications.useQuery(undefined, {
+    enabled: !!user,
+    refetchOnWindowFocus: true,
+    refetchInterval: 60 * 1000,
+  });
+  const bankNotifs = obNotifsQuery.data?.items || [];
+  const unreadBankNotifCount = Number(obNotifsQuery.data?.unreadCount || 0);
+  const totalAlertCount = pendingCount + unreadBankNotifCount;
+
+  const markBankNotifReadMutation = trpc.openBanking.markNotificationsRead.useMutation({
+    onSuccess: () => {
+      obNotifsQuery.refetch();
+    },
+  });
+
   // Redirect direct la login dacă nu e autentificat
   useEffect(() => {
     if (!loading && !user) {
@@ -933,42 +949,170 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
               className="relative w-9 h-9 shrink-0 rounded-full apple-btn-glass flex items-center justify-center transition-all cursor-pointer"
             >
               <Bell className="w-4 h-4 text-[#3a3a3c] dark:text-[#ebebf5]" />
-              {pendingCount > 0 && (
-                <span className="absolute top-2 right-2 w-2 h-2 rounded-full bg-blue-600 ring-2 ring-white dark:ring-[#1c1c1e]" />
+              {totalAlertCount > 0 && (
+                <span
+                  className={`absolute -top-0.5 -right-0.5 min-w-[16px] h-[16px] px-1 rounded-full text-[9.5px] font-bold leading-none tabular-nums flex items-center justify-center text-white ring-2 ring-white dark:ring-[#1c1c1e] ${
+                    unreadBankNotifCount > 0 ? "bg-emerald-600" : "bg-blue-600"
+                  }`}
+                >
+                  {totalAlertCount > 99 ? "99+" : totalAlertCount}
+                </span>
               )}
             </button>
           </PopoverTrigger>
           <PopoverContent
             align="end"
             sideOffset={8}
-            className="w-80 p-3.5 apple-glass rounded-[22px] border border-black/[0.08] dark:border-white/[0.12] shadow-xl z-50"
+            className="w-[344px] max-w-[calc(100vw-20px)] p-3.5 apple-glass rounded-[22px] border border-black/[0.08] dark:border-white/[0.12] shadow-xl z-50 overscroll-contain"
           >
-            <div className="flex items-center justify-between pb-2.5 mb-2.5 border-b border-black/[0.06] dark:border-white/[0.08]">
-              <span className="text-[13px] font-semibold text-[#1d1d1f] dark:text-white">
+            <div className="flex items-center justify-between gap-2 pb-2.5 mb-2.5 border-b border-black/[0.06] dark:border-white/[0.08]">
+              <span className="text-[13px] font-semibold text-[#1d1d1f] dark:text-white truncate">
                 Notificări & Alerte
               </span>
-              {pendingCount > 0 && (
-                <Badge className="rounded-full px-2 py-0.5 text-[10.5px] font-semibold bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/50 dark:text-blue-300 dark:border-blue-800 tabular-nums">
-                  {pendingCount} în așteptare
-                </Badge>
-              )}
+              <div className="flex items-center gap-1.5 shrink-0">
+                {totalAlertCount > 0 && (
+                  <Badge className="rounded-full px-2 py-0.5 text-[10.5px] font-semibold bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/50 dark:text-blue-300 dark:border-blue-800 tabular-nums">
+                    {totalAlertCount} {totalAlertCount === 1 ? "alertă" : "alerte"}
+                  </Badge>
+                )}
+                {unreadBankNotifCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => markBankNotifReadMutation.mutate()}
+                    disabled={markBankNotifReadMutation.isPending}
+                    title="Marchează modificările de sold ca citite"
+                    aria-label="Marchează modificările de sold ca citite"
+                    className="apple-btn-glass w-7 h-7 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer disabled:opacity-50"
+                  >
+                    <CheckCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
             </div>
 
             <div className="space-y-2">
-              <div className="px-3 py-2.5 rounded-2xl bg-black/[0.03] dark:bg-white/[0.05] border border-black/[0.05] dark:border-white/[0.07]">
-                {pendingCount > 0 ? (
-                  <p className="text-xs text-[#3a3a3c] dark:text-[#ebebf5] leading-relaxed tabular-nums">
-                    Aveți <strong className="font-semibold text-[#1d1d1f] dark:text-white">{pendingCount}</strong>{" "}
-                    {pendingCount === 1 ? "factură primită" : "facturi primite"} în așteptare de procesare.
-                  </p>
-                ) : (
-                  <p className="text-xs text-[#636366] dark:text-[#98989d] leading-relaxed">
-                    Nu există alerte noi. Toate documentele sunt la zi.
-                  </p>
-                )}
-              </div>
+              {bankNotifs.length > 0 && (
+                <div className="max-h-[250px] overflow-y-auto overscroll-contain space-y-1.5 pr-0.5">
+                  {bankNotifs.map((n: any) => {
+                    const fmtMoney = (v: number) =>
+                      Number(v || 0).toLocaleString("ro-RO", {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
+                      });
+                    const delta = Number(n.deltaAmount || 0);
+                    const isPositive = delta > 0;
+                    const deltaLabel = `${delta > 0 ? "+" : delta < 0 ? "-" : ""}${fmtMoney(
+                      Math.abs(delta)
+                    )}\u00A0${n.currency}`;
+                    const timeLabel = (() => {
+                      if (!n.createdAt) return "";
+                      const d = new Date(n.createdAt);
+                      if (Number.isNaN(d.getTime())) return "";
+                      return new Intl.DateTimeFormat("ro-RO", {
+                        day: "2-digit",
+                        month: "2-digit",
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      }).format(d);
+                    })();
+                    const targetHref = n.statementId
+                      ? `/extrase-cont?statementId=${n.statementId}`
+                      : "/evidenta-banca";
+
+                    return (
+                      <Link
+                        key={n.id}
+                        href={targetHref}
+                        onClick={() => {
+                          if (!n.isRead) {
+                            markBankNotifReadMutation.mutate({ id: n.id });
+                          }
+                          setNotifOpen(false);
+                        }}
+                      >
+                        <div
+                          className={`px-3 py-2.5 rounded-2xl border transition-colors cursor-pointer font-sans tabular-nums ${
+                            !n.isRead
+                              ? "bg-emerald-500/[0.06] dark:bg-emerald-400/[0.10] border-emerald-500/25 hover:bg-emerald-500/[0.10] dark:hover:bg-emerald-400/[0.15]"
+                              : "bg-black/[0.025] dark:bg-white/[0.04] border-black/[0.05] dark:border-white/[0.07] hover:bg-black/[0.05] dark:hover:bg-white/[0.07]"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2 min-w-0">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <Landmark
+                                className="w-3.5 h-3.5 text-[#3a3a3c] dark:text-[#ebebf5] shrink-0"
+                                aria-hidden="true"
+                              />
+                              <span className="text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] truncate">
+                                {n.bankName}
+                              </span>
+                              <span className="px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-black/[0.05] dark:bg-white/[0.09] text-[#3a3a3c] dark:text-[#ebebf5] shrink-0">
+                                {n.currency}
+                              </span>
+                              {!n.isRead && (
+                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+                              )}
+                            </div>
+                            {timeLabel && (
+                              <span className="text-[10.5px] text-[#6e6e73] dark:text-[#98989d] shrink-0">
+                                {timeLabel}
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="mt-1 flex items-baseline justify-between gap-2 flex-wrap">
+                            <span
+                              className={`text-[13px] font-bold leading-tight ${
+                                isPositive
+                                  ? "text-emerald-600 dark:text-emerald-400"
+                                  : "text-[#1d1d1f] dark:text-[#f5f5f7]"
+                              }`}
+                            >
+                              {deltaLabel}
+                            </span>
+                            <span className="text-[11px] text-[#636366] dark:text-[#98989d] truncate">
+                              Sold: {fmtMoney(n.previousBalance)} → {fmtMoney(n.newBalance)}{" "}
+                              {n.currency}
+                            </span>
+                          </div>
+
+                          {n.summary && (
+                            <div className="mt-0.5 text-[11px] text-[#3a3a3c] dark:text-[#d1d1d6] truncate">
+                              {n.summary}
+                            </div>
+                          )}
+                        </div>
+                      </Link>
+                    );
+                  })}
+                </div>
+              )}
+
+              {(pendingCount > 0 || bankNotifs.length === 0) && (
+                <div className="px-3 py-2.5 rounded-2xl bg-black/[0.03] dark:bg-white/[0.05] border border-black/[0.05] dark:border-white/[0.07]">
+                  {pendingCount > 0 ? (
+                    <p className="text-xs text-[#3a3a3c] dark:text-[#ebebf5] leading-relaxed tabular-nums">
+                      Aveți <strong className="font-semibold text-[#1d1d1f] dark:text-white">{pendingCount}</strong>{" "}
+                      {pendingCount === 1 ? "factură primită" : "facturi primite"} în așteptare de procesare.
+                    </p>
+                  ) : (
+                    <p className="text-xs text-[#636366] dark:text-[#98989d] leading-relaxed">
+                      Nu există alerte noi. Toate documentele și soldurile sunt la zi.
+                    </p>
+                  )}
+                </div>
+              )}
 
               <div className="flex flex-col gap-1.5 pt-1">
+                <Link href="/evidenta-banca" onClick={() => setNotifOpen(false)}>
+                  <div className="w-full flex items-center justify-between px-3 py-2 rounded-full apple-btn-glass text-xs font-semibold text-[#1d1d1f] dark:text-white hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors cursor-pointer">
+                    <span className="flex items-center gap-2">
+                      <Landmark className="w-3.5 h-3.5 text-[#1d1d1f] dark:text-[#f5f5f7]" />
+                      Solduri & Evidență Bancă
+                    </span>
+                    <ChevronRight className="w-3.5 h-3.5 text-[#636366] dark:text-[#98989d]" />
+                  </div>
+                </Link>
                 <Link href="/spv" onClick={() => setNotifOpen(false)}>
                   <div className="w-full flex items-center justify-between px-3 py-2 rounded-full apple-btn-glass text-xs font-semibold text-[#1d1d1f] dark:text-white hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors cursor-pointer">
                     <span className="flex items-center gap-2">

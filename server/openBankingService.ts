@@ -49,6 +49,78 @@ export interface MappedPsd2Transaction {
   rawDescription: string;
 }
 
+export interface BalanceChangeNotificationDraft {
+  previousBalance: number;
+  newBalance: number;
+  deltaAmount: number;
+  newTxCount: number;
+  summary: string | null;
+}
+
+export function buildBalanceChangeNotificationPayload(params: {
+  previousBalance: number | null;
+  newBalance: number | null;
+  hadPreviousSync: boolean;
+  currency: string;
+  newlyAddedTxs: Array<{
+    direction: "credit" | "debit";
+    amount: number;
+    counterparty: string | null;
+    operationType: string;
+  }>;
+}): BalanceChangeNotificationDraft | null {
+  const { previousBalance, newBalance, hadPreviousSync, currency, newlyAddedTxs } = params;
+  if (!hadPreviousSync || previousBalance === null || newBalance === null) {
+    return null;
+  }
+  if (!Number.isFinite(previousBalance) || !Number.isFinite(newBalance)) {
+    return null;
+  }
+  const prev = Number(previousBalance.toFixed(2));
+  const next = Number(newBalance.toFixed(2));
+  const delta = Number((next - prev).toFixed(2));
+  const balanceChanged = Math.abs(delta) >= 0.01;
+  if (!balanceChanged && newlyAddedTxs.length === 0) {
+    return null;
+  }
+
+  let summary: string | null = null;
+  if (newlyAddedTxs.length > 0) {
+    const fmtAmt = (val: number) =>
+      val.toLocaleString("ro-RO", {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      });
+    const parts = newlyAddedTxs
+      .slice(-2)
+      .reverse()
+      .map((tx) => {
+        const sign = tx.direction === "credit" ? "+" : "-";
+        const label =
+          tx.counterparty ||
+          (tx.operationType === "comision"
+            ? "Comision bancar"
+            : tx.operationType === "card"
+              ? "Plată Card POS"
+              : tx.direction === "credit"
+                ? "Încasare"
+                : "Plată");
+        return `${label} (${sign}${fmtAmt(tx.amount)} ${currency})`;
+      });
+    const extra =
+      newlyAddedTxs.length > 2 ? ` + încă ${newlyAddedTxs.length - 2}` : "";
+    summary = `${parts.join(" · ")}${extra}`.slice(0, 480);
+  }
+
+  return {
+    previousBalance: prev,
+    newBalance: next,
+    deltaAmount: delta,
+    newTxCount: newlyAddedTxs.length,
+    summary,
+  };
+}
+
 // ─── DER ASN.1 helpers for RFC-5280 Self-Signed X.509 v3 Certificate ──────────
 
 function derEncodeLength(len: number): Buffer {
@@ -432,6 +504,26 @@ export async function ensureOpenBankingTables(db: any): Promise<void> {
         updatedAt TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
         UNIQUE KEY uk_ob_acc_tenant_uid (tenantId, accountUid),
         INDEX idx_ob_acc_conn (tenantId, connectionId)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+
+    await db.execute(sql`
+      CREATE TABLE IF NOT EXISTS openBankingNotifications (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        tenantId INT NOT NULL,
+        accountId INT NULL,
+        statementId INT NULL,
+        bankName VARCHAR(160) NOT NULL,
+        iban VARCHAR(64) NULL,
+        currency VARCHAR(12) NOT NULL DEFAULT 'RON',
+        previousBalance DECIMAL(15, 2) NOT NULL,
+        newBalance DECIMAL(15, 2) NOT NULL,
+        deltaAmount DECIMAL(15, 2) NOT NULL,
+        newTxCount INT NOT NULL DEFAULT 0,
+        summary VARCHAR(500) NULL,
+        isRead TINYINT(1) NOT NULL DEFAULT 0,
+        createdAt TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        INDEX idx_ob_notif_tenant_read (tenantId, isRead, id)
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
     `);
 
@@ -1256,10 +1348,14 @@ export async function syncOpenBankingConnection(
         if (!uid) continue;
 
         // 1. Fetch latest account balance
-        let latestBalance: number | null =
-          acc.latestBalance !== null && acc.latestBalance !== undefined
+        const previousBalance: number | null =
+          acc.latestBalance !== null &&
+          acc.latestBalance !== undefined &&
+          Number.isFinite(Number(acc.latestBalance))
             ? Number(acc.latestBalance)
             : null;
+        const hadPreviousSync = Boolean(acc.lastSyncedAt);
+        let latestBalance: number | null = previousBalance;
         let balanceType: string | null = acc.balanceType || null;
 
         try {
@@ -1429,6 +1525,8 @@ export async function syncOpenBankingConnection(
 
         // Upsert 1 PSD2 statement per (accountUid, YYYY-MM-DD) + its transactions
         let accountImportedCount = 0;
+        const newlyAddedAccountTxs: MappedPsd2Transaction[] = [];
+        let latestChangedStatementId: number | null = null;
         for (const dayKey of sortedDays) {
           const dayTxs = filteredByDay.get(dayKey) || [];
           const monthKey = dayKey.slice(0, 7);
@@ -1455,6 +1553,19 @@ export async function syncOpenBankingConnection(
           let statementId: number;
           if (existingStmts?.[0]?.id) {
             statementId = Number(existingStmts[0].id);
+            const [existingDayTxRows]: any = await db.execute(
+              sql`SELECT operationRef FROM bankStatementTransactions WHERE tenantId = ${tenantId} AND statementId = ${statementId}`
+            );
+            const existingRefs = new Set(
+              (existingDayTxRows || []).map((r: any) => String(r.operationRef || ""))
+            );
+            const addedOnExistingDay = dayTxs.filter(
+              (t) => !existingRefs.has(String(t.operationRef || ""))
+            );
+            if (addedOnExistingDay.length > 0) {
+              newlyAddedAccountTxs.push(...addedOnExistingDay);
+              latestChangedStatementId = statementId;
+            }
             await db
               .update(bankStatements)
               .set({
@@ -1502,6 +1613,10 @@ export async function syncOpenBankingConnection(
               notes: "Sincronizat automat prin Open Banking PSD2",
             });
             statementId = Number((insStmt as any).insertId);
+            if (dayTxs.length > 0) {
+              newlyAddedAccountTxs.push(...dayTxs);
+              latestChangedStatementId = statementId;
+            }
           }
 
           await db.execute(
@@ -1568,6 +1683,30 @@ export async function syncOpenBankingConnection(
               syncedTxCount = ${accountImportedCount}
           WHERE id = ${acc.id} AND tenantId = ${tenantId}
         `);
+
+        const notifDraft = buildBalanceChangeNotificationPayload({
+          previousBalance,
+          newBalance: latestBalance,
+          hadPreviousSync,
+          currency: accCur,
+          newlyAddedTxs: newlyAddedAccountTxs,
+        });
+        if (notifDraft) {
+          await db.execute(sql`
+            INSERT INTO openBankingNotifications (
+              tenantId, accountId, statementId, bankName, iban, currency,
+              previousBalance, newBalance, deltaAmount, newTxCount, summary, isRead
+            ) VALUES (
+              ${tenantId}, ${acc.id}, ${latestChangedStatementId}, ${bankDisplayName}, ${cleanAccIban || null}, ${accCur},
+              ${notifDraft.previousBalance.toFixed(2)},
+              ${notifDraft.newBalance.toFixed(2)},
+              ${notifDraft.deltaAmount.toFixed(2)},
+              ${notifDraft.newTxCount},
+              ${notifDraft.summary},
+              0
+            )
+          `);
+        }
 
         syncedAccounts++;
         importedTransactions += accountImportedCount;

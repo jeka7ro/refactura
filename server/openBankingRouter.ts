@@ -458,6 +458,94 @@ export const openBankingRouter = router({
       });
       return { success: true };
     }),
+
+  listNotifications: protectedProcedure.query(async ({ ctx }) => {
+    const db = await getDb();
+    if (!db) {
+      return { items: [], unreadCount: 0 };
+    }
+    const tenantId = tenantOf(ctx);
+    await ensureOpenBankingTables(db);
+
+    const [unreadRows]: any = await db.execute(
+      sql`SELECT COUNT(*) AS cnt FROM openBankingNotifications WHERE tenantId = ${tenantId} AND isRead = 0`
+    );
+    const unreadCount = Number(unreadRows?.[0]?.cnt || 0);
+
+    const [rows]: any = await db.execute(sql`
+      SELECT
+        id,
+        accountId,
+        statementId,
+        bankName,
+        iban,
+        currency,
+        previousBalance,
+        newBalance,
+        deltaAmount,
+        newTxCount,
+        summary,
+        isRead,
+        createdAt,
+        UNIX_TIMESTAMP(createdAt) AS createdEpoch
+      FROM openBankingNotifications
+      WHERE tenantId = ${tenantId}
+      ORDER BY id DESC
+      LIMIT 25
+    `);
+
+    const items = (rows || []).map((r: any) => {
+      const sec = Number(r.createdEpoch);
+      const createdAtIso =
+        Number.isFinite(sec) && sec > 0
+          ? new Date(sec * 1000).toISOString()
+          : r.createdAt
+            ? String(r.createdAt)
+            : null;
+      return {
+        id: Number(r.id),
+        accountId: r.accountId ? Number(r.accountId) : null,
+        statementId: r.statementId ? Number(r.statementId) : null,
+        bankName: String(r.bankName || "Bancă"),
+        iban: r.iban ? String(r.iban) : null,
+        currency: String(r.currency || "RON"),
+        previousBalance: Number(r.previousBalance || 0),
+        newBalance: Number(r.newBalance || 0),
+        deltaAmount: Number(r.deltaAmount || 0),
+        newTxCount: Number(r.newTxCount || 0),
+        summary: r.summary ? String(r.summary) : null,
+        isRead: Number(r.isRead) === 1,
+        createdAt: createdAtIso,
+      };
+    });
+
+    return { items, unreadCount };
+  }),
+
+  markNotificationsRead: protectedProcedure
+    .input(
+      z
+        .object({
+          id: z.number().int().positive().optional(),
+        })
+        .optional()
+    )
+    .mutation(async ({ input, ctx }) => {
+      const db = await getDb();
+      if (!db) return { success: false };
+      const tenantId = tenantOf(ctx);
+      await ensureOpenBankingTables(db);
+      if (input?.id) {
+        await db.execute(
+          sql`UPDATE openBankingNotifications SET isRead = 1 WHERE tenantId = ${tenantId} AND id = ${input.id}`
+        );
+      } else {
+        await db.execute(
+          sql`UPDATE openBankingNotifications SET isRead = 1 WHERE tenantId = ${tenantId} AND isRead = 0`
+        );
+      }
+      return { success: true };
+    }),
 });
 
 export function registerOpenBankingRoutes(app: Express): void {

@@ -113,6 +113,7 @@ export function BankBalancesStrip({
         utils.bankStatements.list.invalidate(),
         utils.bankStatements.listTransactions.invalidate(),
         utils.openBanking.getStatus.invalidate(),
+        utils.openBanking.listNotifications.invalidate(),
         utils.emittedInvoice.list.invalidate(),
         utils.invoiceArchive.list.invalidate(),
       ]);

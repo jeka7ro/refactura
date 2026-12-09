@@ -1,5 +1,15 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-09 11:36 — Notificări în clopoțelul din bară la orice modificare de sold bancar / tranzacții noi PSD2
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - Adăugat tabela multi-tenant `openBankingNotifications` și detectorul `buildBalanceChangeNotificationPayload` în `server/openBankingService.ts`, care înregistrează automat o notificare la fiecare sincronizare PSD2 (orară `08:00–20:00` sau manuală) atunci când soldul unui cont bancar se modifică sau apar tranzacții noi (cu diferența `+/-`, tranziția `Sold vechi → Sold nou`, rezumatul tranzacției și legătura directă către extrasul zilei `statementId`).
+  - Adăugat procedurile `openBanking.listNotifications` și `openBanking.markNotificationsRead` (izolate strict pe `tenantId`) în `server/openBankingRouter.ts`.
+  - Integrat fluxul de notificări bancare în clopoțelul `Notificări & Alerte` din `client/src/components/DashboardLayout.tsx` (badge numeric verde la modificări necitite, listă interactivă cu click direct către extrasul/evidența bancară, buton circular icon-only `Marchează ca citite`, tipografie `font-sans tabular-nums`) și invalidare live după `syncNow`.
+- **Fișiere:** `server/{openBankingService.ts,openBankingRouter.ts,externalAndStatements.test.ts}`, `client/src/components/{DashboardLayout.tsx,BankBalancesStrip.tsx,OpenBankingModal.tsx}`, `client/src/pages/{BankStatements.tsx,BankLedger.tsx}`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npm run build` (`0` erori), `22/22` teste Vitest și verificare geometrică Playwright pe clopoțelul deschis (Desktop + Mobil `320–430px`, Light/Dark Mode, `0` overflow, `0` monospace), fără `git push`.
+
 ### 2026-12-09 11:30 — Actualizare instantanee (fără refresh de pagină) a orei de sincronizare PSD2 pe cardurile de conturi + verificare automată din oră în oră între 08:00 și 20:00
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

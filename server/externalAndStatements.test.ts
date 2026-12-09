@@ -1121,4 +1121,68 @@ describe("Enable Banking PSD2 Open Banking Service", () => {
       306.41,
     ]);
   });
+
+  it("builds balance change notifications only when post-onboarding balance or transactions actually change", async () => {
+    const { buildBalanceChangeNotificationPayload } = await import("./openBankingService");
+
+    // 1. Initial onboarding baseline -> no notification spam
+    expect(
+      buildBalanceChangeNotificationPayload({
+        previousBalance: null,
+        newBalance: 1580.11,
+        hadPreviousSync: false,
+        currency: "RON",
+        newlyAddedTxs: [],
+      })
+    ).toBeNull();
+
+    // 2. Hourly check where balance and transactions did not change -> null
+    expect(
+      buildBalanceChangeNotificationPayload({
+        previousBalance: 1580.11,
+        newBalance: 1580.11,
+        hadPreviousSync: true,
+        currency: "RON",
+        newlyAddedTxs: [],
+      })
+    ).toBeNull();
+
+    // 3. New collection increased balance
+    const inc = buildBalanceChangeNotificationPayload({
+      previousBalance: 1580.11,
+      newBalance: 3519.67,
+      hadPreviousSync: true,
+      currency: "RON",
+      newlyAddedTxs: [
+        {
+          direction: "credit",
+          amount: 1939.56,
+          counterparty: "INTERVALLE GROUP SRL",
+          operationType: "incasare",
+        },
+      ],
+    });
+    expect(inc).not.toBeNull();
+    expect(inc?.deltaAmount).toBe(1939.56);
+    expect(inc?.previousBalance).toBe(1580.11);
+    expect(inc?.newBalance).toBe(3519.67);
+    expect(inc?.newTxCount).toBe(1);
+    expect(inc?.summary).toContain("INTERVALLE GROUP SRL");
+
+    // 4. Intraday card hold changed balance before booked tx settled
+    const hold = buildBalanceChangeNotificationPayload({
+      previousBalance: 1580.11,
+      newBalance: 1380.14,
+      hadPreviousSync: true,
+      currency: "RON",
+      newlyAddedTxs: [],
+    });
+    expect(hold).toEqual({
+      previousBalance: 1580.11,
+      newBalance: 1380.14,
+      deltaAmount: -199.97,
+      newTxCount: 0,
+      summary: null,
+    });
+  });
 });

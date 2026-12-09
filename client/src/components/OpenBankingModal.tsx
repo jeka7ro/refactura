@@ -199,6 +199,7 @@ export default function OpenBankingModal({
     await Promise.all([
       statusQuery.refetch(),
       utils.openBanking.getStatus.invalidate(),
+      utils.openBanking.listNotifications.invalidate(),
       utils.bankStatements.accountBalances.invalidate(),
       utils.bankStatements.accountBalances.refetch(),
       utils.bankStatements.list.invalidate(),

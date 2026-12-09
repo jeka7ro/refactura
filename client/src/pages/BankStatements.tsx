@@ -206,6 +206,7 @@ export default function BankStatements() {
       utils.bankStatements.accountBalances.invalidate(),
       utils.bankStatements.accountBalances.refetch(),
       utils.openBanking.getStatus.invalidate(),
+      utils.openBanking.listNotifications.invalidate(),
       utils.emittedInvoice.list.invalidate(),
       utils.invoiceArchive.list.invalidate(),
       utils.invoiceArchive.stats.invalidate(),

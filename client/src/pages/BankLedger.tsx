@@ -133,6 +133,7 @@ export default function BankLedger() {
         utils.bankStatements.list.invalidate(),
         utils.bankStatements.accountBalances.invalidate(),
         utils.bankStatements.accountBalances.refetch(),
+        utils.openBanking.listNotifications.invalidate(),
         utils.emittedInvoice.list.invalidate(),
         utils.invoiceArchive.list.invalidate(),
         utils.reinvoice.list.invalidate(),
