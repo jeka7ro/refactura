@@ -1392,6 +1392,177 @@ a.border-green-200 {
   color: #ffffff !important;
 }
 
+/* Fluid Single-Row Banking Filter & Search Toolbar (Container-Query Elastic Scaling) */
+.banking-filter-toolbar {
+  container-type: inline-size;
+}
+
+.banking-filter-toolbar .banking-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+.banking-filter-toolbar .banking-filter-search {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+}
+
+.banking-filter-toolbar .banking-filter-search input {
+  font-size: 16px;
+  height: 38px;
+}
+
+.banking-filter-toolbar .banking-filter-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+.banking-filter-toolbar .banking-filter-icon-btn {
+  width: 36px;
+  height: 36px;
+}
+
+/* Laptop & desktop monitors (container >= 580px): strictly 1 single row, elastic search bar */
+@container (min-width: 580px) {
+  .banking-filter-toolbar {
+    padding-inline: 7px;
+  }
+
+  .banking-filter-toolbar .banking-filter-row {
+    flex-wrap: nowrap;
+    gap: 4px;
+  }
+
+  .banking-filter-toolbar .banking-filter-search {
+    width: auto;
+    flex: 1 1 0%;
+    min-width: 0;
+  }
+
+  .banking-filter-toolbar .banking-filter-actions {
+    margin-left: 0;
+    gap: 4px;
+  }
+
+  .banking-filter-toolbar .apple-segmented {
+    padding: 2px;
+    gap: 1px;
+  }
+
+  .banking-filter-toolbar .apple-segmented-item {
+    padding: 0 5.5px;
+    font-size: 11px;
+    height: 27px;
+  }
+
+  .banking-filter-toolbar [data-slot="select-trigger"] {
+    padding-inline: 7px;
+    font-size: 11px;
+    height: 32px !important;
+    gap: 3px;
+  }
+
+  .banking-filter-toolbar .banking-filter-search input {
+    height: 32px;
+    font-size: 12px;
+  }
+
+  .banking-filter-toolbar .banking-filter-icon-btn {
+    width: 32px;
+    height: 32px;
+  }
+}
+
+/* Standard 13"/14" laptop monitor (container >= 860px) */
+@container (min-width: 860px) {
+  .banking-filter-toolbar {
+    padding-inline: 10px;
+  }
+
+  .banking-filter-toolbar .banking-filter-row {
+    gap: 6px;
+  }
+
+  .banking-filter-toolbar .banking-filter-actions {
+    gap: 6px;
+  }
+
+  .banking-filter-toolbar .apple-segmented {
+    padding: 3px;
+    gap: 1.5px;
+  }
+
+  .banking-filter-toolbar .apple-segmented-item {
+    padding: 0 8.5px;
+    font-size: 11.5px;
+    height: 28px;
+  }
+
+  .banking-filter-toolbar [data-slot="select-trigger"] {
+    padding-inline: 10px;
+    font-size: 12px;
+    height: 36px !important;
+    gap: 6px;
+  }
+
+  .banking-filter-toolbar .banking-filter-search input {
+    height: 36px;
+    font-size: 13px;
+  }
+
+  .banking-filter-toolbar .banking-filter-icon-btn {
+    width: 36px;
+    height: 36px;
+  }
+}
+
+/* Large laptop & desktop monitor (container >= 1040px) */
+@container (min-width: 1040px) {
+  .banking-filter-toolbar {
+    padding-inline: 12px;
+  }
+
+  .banking-filter-toolbar .banking-filter-row {
+    gap: 8px;
+  }
+
+  .banking-filter-toolbar .apple-segmented {
+    padding: 3px;
+    gap: 2px;
+  }
+
+  .banking-filter-toolbar .apple-segmented-item {
+    padding: 0 11px;
+    font-size: 12px;
+    height: 30px;
+  }
+
+  .banking-filter-toolbar [data-slot="select-trigger"] {
+    padding-inline: 12px;
+    font-size: 12.5px;
+    height: 38px !important;
+    gap: 6px;
+  }
+
+  .banking-filter-toolbar .banking-filter-search input {
+    height: 38px;
+    font-size: 13.5px;
+  }
+
+  .banking-filter-toolbar .banking-filter-icon-btn {
+    width: 38px;
+    height: 38px;
+  }
+}
+
 /* Global Shadcn TabsTrigger active state -> always active tenant color */
 [data-slot="tabs-trigger"][data-state="active"] {
   background-color: var(--tenant-theme-color, var(--primary, #16a34a)) !important;

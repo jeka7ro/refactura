@@ -613,9 +613,9 @@ export default function BankLedger() {
         </div>
       </div>
 
-      {/* Filters Toolbar */}
-      <div className="apple-surface px-3 py-2.5">
-        <div className="flex flex-wrap items-center gap-2 w-full min-w-0">
+      {/* Single-Row Fluid Filters Toolbar (never wraps to 2 rows on laptop/desktop monitors; search shrinks/expands elastically) */}
+      <div className="apple-surface banking-filter-toolbar px-3 py-2">
+        <div className="banking-filter-row">
           <div className="apple-segmented max-w-full overflow-x-auto no-scrollbar shrink-0">
             {[
               { id: "all", label: "Toate" },
@@ -628,7 +628,7 @@ export default function BankLedger() {
                 type="button"
                 data-active={currencyFilter === c.id}
                 onClick={() => setCurrencyFilter(c.id)}
-                className="apple-segmented-item px-2.5 shrink-0"
+                className="apple-segmented-item shrink-0"
               >
                 {c.label}
               </button>
@@ -648,42 +648,42 @@ export default function BankLedger() {
                 type="button"
                 data-active={typeFilter === t.id}
                 onClick={() => setTypeFilter(t.id)}
-                className="apple-segmented-item px-2.5 shrink-0"
+                className="apple-segmented-item shrink-0"
               >
                 {t.label}
               </button>
             ))}
           </div>
 
-          {/* Search Bar — placed immediately after Comisioane tab and expanded */}
-          <div className="relative w-full sm:w-auto sm:min-w-[260px] flex-1 min-w-0">
-            <Search className="w-4 h-4 text-[#8e8e93] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          {/* Elastic Search Bar — immediately after Comisioane, stays on same row and scales with monitor width */}
+          <div className="banking-filter-search">
+            <Search className="w-3.5 h-3.5 text-[#8e8e93] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Caută partener, CUI, IBAN, factură, sumă, detalii..."
-              style={{ paddingLeft: 38, paddingRight: search ? 34 : 16 }}
-              className="apple-pill-control rounded-full w-full h-[40px] outline-none text-[16px] sm:text-[13.5px] text-[#1d1d1f] dark:text-white placeholder:text-[#8e8e93]"
+              placeholder="Caută partener, CUI, IBAN, factură, sumă..."
+              style={{ paddingLeft: 32, paddingRight: search ? 30 : 12 }}
+              className="apple-pill-control rounded-full w-full outline-none text-[#1d1d1f] dark:text-white placeholder:text-[#8e8e93] truncate"
             />
             {search && (
               <button
                 type="button"
                 onClick={() => setSearch("")}
                 aria-label="Șterge căutarea"
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full flex items-center justify-center hover:bg-black/[0.06] dark:hover:bg-white/[0.12] cursor-pointer"
+                className="absolute right-2 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full flex items-center justify-center hover:bg-black/[0.06] dark:hover:bg-white/[0.12] cursor-pointer"
               >
-                <X className="w-3.5 h-3.5 text-[#6e6e73] dark:text-[#98989d]" />
+                <X className="w-3 h-3 text-[#6e6e73] dark:text-[#98989d]" />
               </button>
             )}
           </div>
 
-          <div className="flex items-center gap-2 shrink-0 ml-auto">
+          <div className="banking-filter-actions">
             <Select value={monthFilter} onValueChange={setMonthFilter}>
               <SelectTrigger
                 data-filtered={monthFilter !== "all"}
-                className="apple-pill-control h-[40px] w-auto min-w-[136px] px-3 shrink-0"
+                className="apple-pill-control w-auto shrink-0 whitespace-nowrap"
               >
-                <Calendar className="w-3.5 h-3.5 text-[#6e6e73] dark:text-[#98989d] shrink-0 mr-1.5" />
+                <Calendar className="w-3.5 h-3.5 text-[#6e6e73] dark:text-[#98989d] shrink-0 mr-1" />
                 <SelectValue placeholder="Toate lunile" />
               </SelectTrigger>
               <SelectContent>
@@ -707,9 +707,9 @@ export default function BankLedger() {
                 }}
                 title="Resetează filtrele"
                 aria-label="Resetează filtrele"
-                className="apple-pill-control w-[38px] h-[38px] shrink-0 flex items-center justify-center text-[#6e6e73] hover:text-[#1d1d1f] dark:text-[#98989d] dark:hover:text-white cursor-pointer"
+                className="apple-pill-control banking-filter-icon-btn shrink-0 flex items-center justify-center text-[#6e6e73] hover:text-[#1d1d1f] dark:text-[#98989d] dark:hover:text-white cursor-pointer"
               >
-                <X className="w-4 h-4" />
+                <X className="w-3.5 h-3.5" />
               </button>
             )}
           </div>

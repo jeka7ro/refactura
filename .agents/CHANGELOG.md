@@ -1,5 +1,13 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-09 10:42 — Bară de filtre și căutare strict pe un singur rând elastic (`@container`) pe toate monitoarele de laptop/desktop în `Evidență Bancă` și `Extrase de Cont`
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - Adăugat sistemul fluid bazat pe CSS Container Queries (`.banking-filter-toolbar`) în `client/src/index.css` și aplicat pe barele de filtre din `client/src/pages/BankLedger.tsx` și `client/src/pages/BankStatements.tsx`, astfel încât pe orice monitor de laptop sau desktop (`980px`, `1024px`, `1120px`, `1200px`, `1280px`, `1440px`, `1920px+`) toate filtrele și bara de căutare rămân **strict pe un singur rând** imediat după tabul `Comisioane` — bara de căutare se lărgește pe monitoare mari și se micșorează proporțional pe monitoare mai mici fără a trece niciodată pe rândul 2.
+- **Fișiere:** `client/src/index.css`, `client/src/pages/{BankLedger.tsx,BankStatements.tsx}`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npm run build` (`0` erori) și verificare geometrică Playwright la `1920px`, `1440px`, `1280px`, `1200px`, `1120px`, `1024px`, `980px` (strict 1 singur rând cu și fără text căutat, `insideToolbar=True`, `0` overflow) + Mobil `320–430px` Light/Dark (`font-size: 16px`, `0` overflow), fără `git push`.
+
 ### 2026-12-09 10:24 — Mutare și mărire bară de căutare imediat după tabul `Comisioane` în `Evidență Bancă`
 - **Autor:** Antigravity
 - **Ce s-a făcut:**
