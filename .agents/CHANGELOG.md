@@ -1,5 +1,13 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-09 10:21 — Afișare pe rânduri separate a sumelor `RON` și `EUR` în cardurile KPI din `Extrase de Cont` și `Evidență Bancă`
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - Înlocuit concatenarea pe un singur rând (`RON · EUR`) din cardurile KPI (`Încasări`, `Plăți`, `Rulaj net / Balanță netă`) din `client/src/pages/BankStatements.tsx` și `client/src/pages/BankLedger.tsx` cu rânduri verticale separate per monedă (`RON` pe primul rând, `EUR` pe al doilea rând), aliniate curat `tabular-nums` fără trunchiere.
+- **Fișiere:** `client/src/pages/{BankStatements.tsx,BankLedger.tsx}`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npm run build` (`0` erori) și verificare Playwright Desktop + Mobil (`320–430px`), Light + Dark Mode (`0` erori, `0` overflow), fără `git push`.
+
 ### 2026-12-09 10:18 — Eliminare completă fonturi monospace (`font-mono` / `<code>`) de pe IBAN-uri și câmpurile Open Banking, înlocuite cu Apple `font-sans tabular-nums`
 - **Autor:** Antigravity
 - **Ce s-a făcut:**
