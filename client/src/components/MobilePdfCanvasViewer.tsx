@@ -440,7 +440,10 @@ export function MobilePdfQuickLookSheet({
       onClick={(e) => e.stopPropagation()}
       onMouseDown={(e) => e.stopPropagation()}
       onPointerDown={(e) => e.stopPropagation()}
-      className="fixed inset-0 z-[70] flex flex-col h-[100dvh] w-full bg-[#ebebf0] dark:bg-[#0d0d0f] overscroll-contain select-none"
+      style={{
+        bottom: "calc(0px - var(--ios-pwa-chin-fix, 0px))",
+      }}
+      className="fixed top-0 left-0 right-0 z-[70] flex flex-col app-shell-height w-full bg-[#ebebf0] dark:bg-[#0d0d0f] overscroll-contain select-none"
     >
       {/* iOS Quick Look Top Safe-Area Liquid Glass Navigation Bar */}
       <div
@@ -541,7 +544,8 @@ export function MobilePdfQuickLookSheet({
           <div
             className="pointer-events-none fixed left-0 right-0 flex justify-center z-30"
             style={{
-              bottom: "calc(env(safe-area-inset-bottom, 0px) + 14px)",
+              bottom:
+                "calc(max(12px, env(safe-area-inset-bottom, 0px) - 16px) - var(--ios-pwa-chin-fix, 0px))",
             }}
           >
             <div className="pointer-events-auto inline-flex items-center gap-1 px-2 py-1 rounded-full bg-white/85 dark:bg-[#1c1c1e]/88 backdrop-blur-2xl backdrop-saturate-150 border border-black/[0.08] dark:border-white/[0.14] shadow-[0_8px_24px_rgba(0,0,0,0.16)]">

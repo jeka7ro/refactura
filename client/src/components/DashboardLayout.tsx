@@ -279,6 +279,80 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
     }
   };
 
+  const pwaBottomProbeRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const isStandalone =
+      Boolean((window.navigator as any).standalone) ||
+      Boolean(window.matchMedia?.("(display-mode: standalone)").matches) ||
+      Boolean(window.matchMedia?.("(display-mode: fullscreen)").matches);
+
+    if (!isStandalone || window.innerWidth >= 768) {
+      document.documentElement.classList.remove("ios-standalone");
+      document.documentElement.style.setProperty("--ios-pwa-chin-fix", "0px");
+      return;
+    }
+
+    if ((window.navigator as any).standalone) {
+      document.documentElement.classList.add("ios-standalone");
+    }
+
+    const calibrateStandaloneBottom = () => {
+      if (window.innerWidth >= 768) {
+        document.documentElement.style.setProperty("--ios-pwa-chin-fix", "0px");
+        return;
+      }
+      const activeEl = document.activeElement;
+      const isEditableFocused =
+        activeEl instanceof HTMLInputElement ||
+        activeEl instanceof HTMLTextAreaElement ||
+        activeEl instanceof HTMLSelectElement ||
+        Boolean((activeEl as HTMLElement | null)?.isContentEditable);
+      if (isEditableFocused) return;
+
+      const isPortrait = window.innerHeight >= window.innerWidth;
+      const physScreenH = isPortrait
+        ? Math.max(window.screen.height, window.screen.width)
+        : Math.min(window.screen.height, window.screen.width);
+
+      const probeEl = pwaBottomProbeRef.current;
+      const fixedBottomY = probeEl
+        ? probeEl.getBoundingClientRect().bottom
+        : window.innerHeight;
+
+      const gap = Math.round(physScreenH - fixedBottomY);
+      if (gap >= 16 && gap <= 95) {
+        document.documentElement.style.setProperty("--ios-pwa-chin-fix", `${gap}px`);
+      } else if (gap >= -4 && gap < 16) {
+        document.documentElement.style.setProperty("--ios-pwa-chin-fix", "0px");
+      }
+    };
+
+    calibrateStandaloneBottom();
+    const t1 = window.setTimeout(calibrateStandaloneBottom, 80);
+    const t2 = window.setTimeout(calibrateStandaloneBottom, 300);
+
+    const onFocusOut = () => {
+      window.scrollTo(0, 0);
+      window.setTimeout(calibrateStandaloneBottom, 160);
+    };
+
+    window.addEventListener("resize", calibrateStandaloneBottom);
+    window.addEventListener("orientationchange", calibrateStandaloneBottom);
+    window.visualViewport?.addEventListener("resize", calibrateStandaloneBottom);
+    window.addEventListener("focusout", onFocusOut);
+
+    return () => {
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+      window.removeEventListener("resize", calibrateStandaloneBottom);
+      window.removeEventListener("orientationchange", calibrateStandaloneBottom);
+      window.visualViewport?.removeEventListener("resize", calibrateStandaloneBottom);
+      window.removeEventListener("focusout", onFocusOut);
+    };
+  }, []);
+
   const { data: currentTenant } = trpc.tenants.current.useQuery(undefined, {
     enabled: !!user,
   });
@@ -917,7 +991,21 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
   );
 
   return (
-    <div className="relative flex h-[100dvh] md:h-screen apple-canvas overflow-hidden">
+    <div className="relative flex app-shell-height apple-canvas overflow-hidden">
+      {/* Unadjusted fixed-bottom viewport probe for iOS Standalone PWA chin calibration */}
+      <div
+        ref={pwaBottomProbeRef}
+        aria-hidden="true"
+        style={{
+          position: "fixed",
+          bottom: 0,
+          left: 0,
+          width: 0,
+          height: 0,
+          pointerEvents: "none",
+        }}
+      />
+
       {/* Mobile PWA Top Safe-Area Scroll-Edge Blur Shield (keeps iOS Dynamic Island / status bar legible) */}
       <div
         aria-hidden="true"
@@ -1422,7 +1510,12 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
 
         {/* Mobile Sidebar Overlay (PWA Safe-Area Aware) */}
         {mobileOpen && (
-          <div className="fixed inset-0 z-50 md:hidden overscroll-contain">
+          <div
+            className="fixed top-0 left-0 right-0 z-50 md:hidden overscroll-contain"
+            style={{
+              bottom: "calc(0px - var(--ios-pwa-chin-fix, 0px))",
+            }}
+          >
             <div
               className="absolute inset-0 bg-black/45 dark:bg-black/65 backdrop-blur-sm"
               onClick={() => setMobileOpen(false)}
@@ -1467,12 +1560,13 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
       <nav
         aria-label="Navigare mobilă principală"
         style={{
-          bottom: "calc(env(safe-area-inset-bottom, 0px) + 12px)",
+          bottom:
+            "calc(max(10px, env(safe-area-inset-bottom, 0px) - 18px) - var(--ios-pwa-chin-fix, 0px))",
         }}
         className={cn(
           "md:hidden fixed left-3.5 right-3.5 max-w-[384px] mx-auto h-[62px] p-1.5 rounded-full apple-glass border border-white/70 dark:border-white/[0.14] shadow-[0_12px_34px_-6px_rgba(15,23,42,0.22),0_2px_10px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.82)] dark:shadow-[0_16px_40px_-6px_rgba(0,0,0,0.72),inset_0_0.5px_0_rgba(255,255,255,0.16)] z-40 transition-[transform,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
           mobileTabBarHidden && !mobileOpen
-            ? "translate-y-[calc(100%+36px+env(safe-area-inset-bottom,0px))] opacity-0 pointer-events-none"
+            ? "translate-y-[calc(100%+40px+env(safe-area-inset-bottom,0px))] opacity-0 pointer-events-none"
             : "translate-y-0 opacity-100"
         )}
       >

@@ -51,6 +51,7 @@
 
 :root {
   color-scheme: light;
+  --ios-pwa-chin-fix: 0px;
   /* Dynamic Tenant Primary Theme System */
   --tenant-theme-color: #16a34a;
   --primary: var(--tenant-theme-color, #16a34a);
@@ -190,6 +191,44 @@ summary,
   input.apple-pill-control {
     font-size: 16px !important;
   }
+}
+
+/* App Shell Height — eliminates the 59-62pt iOS Standalone PWA 100dvh bottom chin bug */
+.app-shell-height {
+  height: 100dvh;
+}
+
+@media (min-width: 768px) {
+  .app-shell-height {
+    height: 100vh;
+  }
+}
+
+@media (max-width: 767px) and (display-mode: standalone),
+       (max-width: 767px) and (display-mode: fullscreen) {
+  html,
+  body,
+  #root {
+    height: 100vh;
+    min-height: 100vh;
+    overflow: hidden;
+  }
+
+  .app-shell-height {
+    height: calc(100vh + var(--ios-pwa-chin-fix, 0px));
+  }
+}
+
+html.ios-standalone,
+html.ios-standalone body,
+html.ios-standalone #root {
+  height: 100vh;
+  min-height: 100vh;
+  overflow: hidden;
+}
+
+html.ios-standalone .app-shell-height {
+  height: calc(100vh + var(--ios-pwa-chin-fix, 0px));
 }
 
 /* Apple macOS Tahoe Window Ambient Canvas — Gives Liquid Glass subtle light & tint to refract */

@@ -16,7 +16,7 @@
     <link rel="manifest" href="/manifest.json?v=3" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="theme-color" content="#121a29" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=3" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -29,6 +29,9 @@
     <script>
       (function() {
         try {
+          if (window.navigator && window.navigator.standalone) {
+            document.documentElement.classList.add("ios-standalone");
+          }
           var color = localStorage.getItem("tenant-theme-color") || localStorage.getItem("app-theme-color");
           if (!color) {
             var theme = localStorage.getItem("app-theme");

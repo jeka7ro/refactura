@@ -1,5 +1,16 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-09 13:09 — Coborâre bară plutitoare jos în iOS PWA (iPhone 17 Pro Max) și eliminare bandă moartă de `62pt` (`100dvh` + `black-translucent` WebKit bug)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - Rezolvat bug-ul WebKit din iOS Standalone PWA (`iPhone 17 Pro Max` `440×956pt`), unde combinația `100dvh` + `black-translucent` scurta viewport-ul la `894pt` (`-62pt`) și adăuga încă `34+12=46pt` deasupra, ridicând bara de jos la `114pt` față de marginea fizică a ecranului:
+    - Înlocuit `100dvh` cu `.app-shell-height` (`100vh` în `@media (display-mode: standalone)` și `html.ios-standalone`) în `client/src/index.css` și actualizat `apple-mobile-web-app-status-bar-style` la `default` + detecție sincronă `navigator.standalone` în `client/index.html`.
+    - Adăugat sondă auto-calibrată de viewport (`pwaBottomProbeRef` → `--ios-pwa-chin-fix`) în `client/src/components/DashboardLayout.tsx`, astfel încât chiar și pe iconițele PWA deja salvate pe Home Screen cu `black-translucent` în cache-ul iOS, ecranul se întinde pe toți cei `956pt` și bara plutitoare coboară exact la **`16pt` deasupra marginii fizice de jos** (`max(10px, env(safe-area-inset-bottom, 0px) - 18px) - var(--ios-pwa-chin-fix, 0px)`), chiar deasupra liniei Home Indicator.
+    - Aliniat similar `MobilePdfQuickLookSheet` în `client/src/components/MobilePdfCanvasViewer.tsx`.
+- **Fișiere:** `client/index.html`, `client/src/index.css`, `client/src/components/{DashboardLayout.tsx,MobilePdfCanvasViewer.tsx}`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npm run build` (`0` erori) și verificare Playwright pentru toate cele 4 scenarii (`440×956` PWA complet, `440×894` PWA cu bug WebKit `62pt` pe ecran fizic `956pt` → `shellH=956, navBottom=940pt`, `390×844` Safari mobil → `navBottom=834pt`, `1440×900` Desktop neschimbat), fără `git push`.
+
 ### 2026-12-09 12:55 — Compactare card antet Dashboard: eliminare badge redundant „Live”, unificare CUI + „Conectat SPV / e-Factura” pe același rând și integrare buton circular Refresh fără rând suplimentar
 - **Autor:** Antigravity
 - **Ce s-a făcut:**
