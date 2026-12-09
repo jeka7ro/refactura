@@ -326,6 +326,99 @@ describe("External Non-SPV Invoice & Bank Statement Parsers", () => {
     expect(extracted.totalVAT).toBe("0.00");
   });
 
+  it("extracts Stripe receipts, non-EU TAX IDs / Singapore GST numbers, and ignores buyer RO postal codes", async () => {
+    const stripeReceiptStream = [
+      "%PDF-1.4",
+      "1 0 obj << >> stream",
+      "BT",
+      "(Receipt) Tj 0 -14 Td",
+      "(Invoice number EGSKQLIX-0003) Tj 0 -14 Td",
+      "(Receipt number 2621-8379) Tj 0 -14 Td",
+      "(Date paid November 9, 2026) Tj 0 -14 Td",
+      "(SWIFT TECH TRADING LLC) Tj 0 -14 Td",
+      "(info@ultramsg.com) Tj 0 -14 Td",
+      "(Bill to) Tj 0 -14 Td",
+      "(Eugeniu Cazmal) Tj 0 -14 Td",
+      "(Subtotal $39.00) Tj 0 -14 Td",
+      "(Total $39.00) Tj 0 -14 Td",
+      "(Amount paid $39.00) Tj",
+      "ET",
+      "endstream endobj",
+    ].join("\n");
+
+    const receiptExt = await extractExternalInvoiceMetadata(
+      Buffer.from(stripeReceiptStream, "latin1"),
+      "Receipt-2621-8379.pdf",
+      "RO42322117",
+      "TRADE INVEST NETWORK S.R.L."
+    );
+    expect(receiptExt.supplierName).toBe("SWIFT TECH TRADING LLC");
+    expect(receiptExt.invoiceNumber).toBe("EGSKQLIX-0003");
+    expect(receiptExt.issueDate).toBe("2026-11-09");
+    expect(receiptExt.currency).toBe("USD");
+    expect(receiptExt.total).toBe("39.00");
+    expect(receiptExt.totalVAT).toBe("0.00");
+
+    const supabaseStream = [
+      "%PDF-1.4",
+      "1 0 obj << >> stream",
+      "BT",
+      "(INVOICE) Tj 0 -14 Td",
+      "(Supabase Pte. Ltd.) Tj 0 -14 Td",
+      "(Bill to: Bucuresti, RO 011434 Romania) Tj 0 -14 Td",
+      "(RO VAT RO42322117) Tj 0 -14 Td",
+      "(Invoice number KALTWZ-00016) Tj 0 -14 Td",
+      "(Invoice date Nov 23, 2026) Tj 0 -14 Td",
+      "(Due date Nov 23, 2026) Tj 0 -14 Td",
+      "(Memo: For Singapore: GST is applied) Tj 0 -14 Td",
+      "(Singapore GST No: 202005760H) Tj 0 -14 Td",
+      "(Subtotal $55.00) Tj 0 -14 Td",
+      "(Amount due $65.00) Tj",
+      "ET",
+      "endstream endobj",
+    ].join("\n");
+
+    const sbExt = await extractExternalInvoiceMetadata(
+      Buffer.from(supabaseStream, "latin1"),
+      "Invoice-KALTWZ-00016.pdf",
+      "RO42322117",
+      "TRADE INVEST NETWORK S.R.L."
+    );
+    expect(sbExt.supplierName).toBe("Supabase Pte. Ltd.");
+    expect(sbExt.supplierCUI).toBe("202005760H");
+    expect(sbExt.invoiceNumber).toBe("KALTWZ-00016");
+    expect(sbExt.issueDate).toBe("2026-11-23");
+    expect(sbExt.dueDate).toBe("2026-11-23");
+    expect(sbExt.currency).toBe("USD");
+    expect(sbExt.total).toBe("65.00");
+
+    const uaeStream = [
+      "%PDF-1.4",
+      "1 0 obj << >> stream",
+      "BT",
+      "(Invoice number #199515) Tj 0 -14 Td",
+      "(Date: November 09,2026) Tj 0 -14 Td",
+      "(SWIFT TECH TRADING LLC) Tj 0 -14 Td",
+      "(TAX ID : 100509468300003) Tj 0 -14 Td",
+      "(Bill To : TRADE INVEST NETWORK RO42322117) Tj 0 -14 Td",
+      "(Total: $39.00) Tj",
+      "ET",
+      "endstream endobj",
+    ].join("\n");
+
+    const uaeExt = await extractExternalInvoiceMetadata(
+      Buffer.from(uaeStream, "latin1"),
+      "Invoice-EGSKQLIX-0003.pdf",
+      "RO42322117",
+      "TRADE INVEST NETWORK S.R.L."
+    );
+    expect(uaeExt.supplierName).toBe("SWIFT TECH TRADING LLC");
+    expect(uaeExt.supplierCUI).toBe("100509468300003");
+    expect(uaeExt.invoiceNumber).toBe("199515");
+    expect(uaeExt.issueDate).toBe("2026-11-09");
+    expect(uaeExt.total).toBe("39.00");
+  });
+
   it("blocks duplicate bank statements on import while allowing distinct dates and currencies", () => {
     const existing = [
       {

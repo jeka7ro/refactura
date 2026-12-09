@@ -1,5 +1,19 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-09 14:34 — Extragere completă `pdfjs-dist` pentru Facturi și Chitanțe Externe PDF (Stripe `Receipt-*`, Supabase, Railway, UltraMsg, Amazon) fără câmpuri goale la import
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - Înlocuit parserul primar de text din `extractExternalInvoiceMetadata` (`server/uploadRoute.ts`) cu `extractPdfTextWithPdfjs` bazat pe `pdfjs-dist/legacy/build/pdf.mjs`, care decodează complet fonturile CID / Object-Stream din chitanțele și facturile Stripe (`Receipt-2621-8379.pdf`, `Invoice-DRPBHWPU-0020.pdf`), TCPDF (`Invoice-EGSKQLIX-0003.pdf`), Supabase (`Invoice-KALTWZ-00016.pdf`) și Amazon Business, reconstituind inclusiv cratimele mapate pe glyph `\u0000` din fonturile subsetate Stripe (`EGSKQLIX-0003`, `2621-8379`, `DRPBHWPU-0020`).
+  - Corectat în `server/uploadRoute.ts`:
+    - Limite de cuvânt `\bBT\b[\s\S]*?\bET\b` în parserul fallback (evitând trunchierea textului la cuvântul `N[ET]WORK`) și `\bTotal\b` în `totalRegex` (evitând potrivirea parțială pe `Subtotal`).
+    - Parsarea datelor fără spațiu după virgulă (`November 09,2026` → `2026-11-09`) și etichetele `Date paid`, `Paid on`, `Date due`.
+    - Extragerea codurilor fiscale internaționale (`TAX ID : 100509468300003`, `Singapore GST No: 202005760H`) și excluderea codurilor poștale românești cu zero inițial (`Bucuresti, RO 011434`) sau a textelor descriptive (`GST is applied`).
+    - Extinderea sufixelor juridice (`Pte. Ltd.`, `Corporation`, `Corp.`, `LLC` etc.) și fallback structural pentru numele comerciantului de deasupra blocului `Bill to`.
+  - Adăugat teste automate de regresie în `server/externalAndStatements.test.ts`.
+- **Fișiere:** `server/{uploadRoute.ts,externalAndStatements.test.ts}`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx vitest run` (`24/24` passed), `npx tsc --noEmit` (`0` erori), `npm run build` (`0` erori) și verificare pe toate cele 6 PDF-uri externe reale din `client/public/uploads/invoices/`, fără `git push`.
+
 ### 2026-12-09 14:17 — Întoarcere exactă la pagina anterioară (Facturi / Facturi Emise / Dashboard) la apăsarea butonului `← Înapoi` din fișa furnizorului / partenerului
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

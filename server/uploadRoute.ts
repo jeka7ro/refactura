@@ -299,7 +299,7 @@ function extractContractTextAndHtml(buf: Buffer, originalName: string): { text: 
       let fullText = "";
       for (const s of contentStreams) {
         const cleaned = s.replace(/\/Lang\s*\([^)]*\)/g, "");
-        const btBlocks = cleaned.match(/BT[\s\S]*?ET/g) || [];
+        const btBlocks = cleaned.match(/\bBT\b[\s\S]*?\bET\b/g) || [];
         for (const block of btBlocks) {
           const linesInBlock = block.split(/\bT[dDm*]\b|\bT'\b/);
           for (const sub of linesInBlock) {
@@ -775,13 +775,13 @@ export function parseFlexibleDateToIso(raw?: string | null): string | null {
   const dmy = s.match(/\b(0?[1-9]|[12]\d|3[01])[./-](0?[1-9]|1[0-2])[./-](20\d{2})\b/);
   if (dmy) return `${dmy[3]}-${dmy[2].padStart(2, "0")}-${dmy[1].padStart(2, "0")}`;
 
-  const engMdy = s.match(/\b([A-Za-zĂÂÎȘȚăâîșț]{3,12})\.?\s+(0?[1-9]|[12]\d|3[01]),?\s+(20\d{2})\b/);
+  const engMdy = s.match(/\b([A-Za-zĂÂÎȘȚăâîșț]{3,12})\.?\s+(0?[1-9]|[12]\d|3[01])(?:\s*,\s*|\s+)(20\d{2})\b/);
   if (engMdy) {
     const mm = MONTH_NAME_MAP[engMdy[1].toLowerCase()];
     if (mm) return `${engMdy[3]}-${mm}-${engMdy[2].padStart(2, "0")}`;
   }
 
-  const engDmy = s.match(/\b(0?[1-9]|[12]\d|3[01])\s+([A-Za-zĂÂÎȘȚăâîșț]{3,12})\.?,?\s+(20\d{2})\b/);
+  const engDmy = s.match(/\b(0?[1-9]|[12]\d|3[01])\s+([A-Za-zĂÂÎȘȚăâîșț]{3,12})\.?(?:\s*,\s*|\s+)(20\d{2})\b/);
   if (engDmy) {
     const mm = MONTH_NAME_MAP[engDmy[2].toLowerCase()];
     if (mm) return `${engDmy[3]}-${mm}-${engDmy[1].padStart(2, "0")}`;
@@ -842,7 +842,144 @@ const KNOWN_GLOBAL_VENDORS: Array<{ pattern: RegExp; name: string; cui?: string 
   { pattern: /\bBolt\s+Operations\s+O[ÜU]\b/i, name: "Bolt Operations OÜ", cui: "EE102090374" },
   { pattern: /\bBooking\.com\s+B\.?V\.?\b/i, name: "Booking.com B.V.", cui: "NL805734958B01" },
   { pattern: /\bAirbnb\s+Ireland\s+UC\b/i, name: "Airbnb Ireland UC", cui: "IE9827384L" },
+  { pattern: /\bSupabase\s+Pte\.?\s+Ltd\.?/i, name: "Supabase Pte. Ltd." },
+  { pattern: /\bRailway\s+Corporation\b/i, name: "Railway Corporation" },
+  { pattern: /\bSWIFT\s+TECH\s+TRADING\s+LLC\b/i, name: "SWIFT TECH TRADING LLC" },
+  { pattern: /\bAnysphere,?\s*Inc\.?\b/i, name: "Anysphere, Inc." },
+  { pattern: /\bElevenLabs,?\s*Inc\.?\b/i, name: "ElevenLabs, Inc." },
 ];
+
+async function extractPdfTextWithPdfjs(buf: Buffer): Promise<string> {
+  try {
+    const pdfjs: any = await import("pdfjs-dist/legacy/build/pdf.mjs");
+    const loadingTask = pdfjs.getDocument({
+      data: new Uint8Array(buf),
+      disableFontFace: true,
+      isEvalSupported: false,
+      verbosity: 0,
+    });
+    const doc = await loadingTask.promise;
+    const pagesOut: string[] = [];
+    const maxPages = Math.min(doc.numPages || 0, 12);
+
+    for (let p = 1; p <= maxPages; p++) {
+      const page = await doc.getPage(p);
+      const tc = await page.getTextContent();
+      const rawItems: any[] = Array.isArray(tc?.items) ? tc.items : [];
+      const lines: string[] = [];
+      let curLine = "";
+      let prevY: number | null = null;
+      let prevEndX: number | null = null;
+
+      for (let idx = 0; idx < rawItems.length; idx++) {
+        const it = rawItems[idx];
+        if (!it || typeof it.str !== "string") continue;
+        const tr = Array.isArray(it.transform) ? it.transform : null;
+        const x = tr ? Number(tr[4]) : null;
+        const y = tr ? Number(tr[5]) : null;
+        const w = typeof it.width === "number" ? it.width : 0;
+
+        let tok: string = it.str;
+        if (tok.includes("\u0000")) {
+          // Stripe / WeasyPrint subsetted fonts often map hyphen '-' between words/digits to NUL glyph
+          const prevChar = curLine.slice(-1);
+          const nextItem = rawItems[idx + 1];
+          const nextStr = typeof nextItem?.str === "string" ? nextItem.str : "";
+          const nextY = Array.isArray(nextItem?.transform) ? Number(nextItem.transform[5]) : null;
+          const sameYAsNext = y !== null && nextY !== null && Math.abs(y - nextY) <= 2.5;
+          if (
+            tok === "\u0000" &&
+            /[A-Za-z0-9]$/.test(prevChar) &&
+            sameYAsNext &&
+            /^[A-Za-z0-9]/.test(nextStr)
+          ) {
+            tok = "-";
+          } else {
+            tok = tok.replace(/\u0000+/g, (m: string, off: number, full: string) => {
+              const before = full[off - 1] || prevChar;
+              const after = full[off + m.length] || (sameYAsNext ? nextStr[0] : "");
+              return /[A-Za-z0-9]/.test(before || "") && /[A-Za-z0-9]/.test(after || "")
+                ? "-"
+                : " ";
+            });
+          }
+        }
+
+        if (tok === "") {
+          if (it.hasEOL && curLine.trim()) {
+            lines.push(curLine.trim());
+            curLine = "";
+            prevY = y;
+            prevEndX = null;
+          }
+          continue;
+        }
+
+        const yChanged =
+          prevY !== null && y !== null && Math.abs(y - prevY) > 2.8;
+        const xWrappedBack =
+          !yChanged &&
+          prevEndX !== null &&
+          x !== null &&
+          x < prevEndX - 24;
+
+        if ((yChanged || xWrappedBack) && curLine.trim()) {
+          lines.push(curLine.trim());
+          curLine = "";
+          prevEndX = null;
+        }
+
+        if (!curLine) {
+          curLine = tok;
+        } else if (
+          curLine.endsWith(" ") ||
+          tok.startsWith(" ") ||
+          curLine.endsWith("-") ||
+          tok === "-" ||
+          tok.startsWith("/") ||
+          curLine.endsWith("/")
+        ) {
+          curLine += tok;
+        } else if (
+          prevEndX !== null &&
+          x !== null &&
+          x - prevEndX > 2.2
+        ) {
+          curLine += " " + tok;
+        } else {
+          curLine += tok;
+        }
+
+        if (y !== null) prevY = y;
+        if (x !== null) prevEndX = x + Math.max(0, w);
+
+        if (it.hasEOL && curLine.trim()) {
+          lines.push(curLine.trim());
+          curLine = "";
+          prevEndX = null;
+        }
+      }
+
+      if (curLine.trim()) {
+        lines.push(curLine.trim());
+      }
+      if (lines.length > 0) {
+        pagesOut.push(lines.join("\n"));
+      }
+    }
+
+    try {
+      await doc.destroy?.();
+    } catch {}
+
+    return pagesOut.join("\n").trim();
+  } catch (err: any) {
+    if (err?.name !== "InvalidPDFException") {
+      console.warn("[External Invoice Upload] pdfjs text extraction fallback:", err?.message || err);
+    }
+    return "";
+  }
+}
 
 export async function extractExternalInvoiceMetadata(
   buf: Buffer,
@@ -967,7 +1104,10 @@ export async function extractExternalInvoiceMetadata(
 
   let text = "";
   if (ext === ".pdf") {
-    text = extractContractTextAndHtml(buf, originalName).text;
+    text = await extractPdfTextWithPdfjs(buf);
+    if (!text || text.length < 20) {
+      text = extractContractTextAndHtml(buf, originalName).text;
+    }
     if (!text || text.length < 20) {
       // Fallback printable ASCII strings for PDFs with uncompressed text runs
       const rawPrintable = buf
@@ -1014,14 +1154,16 @@ export async function extractExternalInvoiceMetadata(
     }
   }
 
-  // Prefer explicit VAT ID printed on the invoice (e.g. Amazon USt-IDNr. CZ681208919), excluding WEEE numbers & buyer's own CUI
+  // Prefer explicit VAT / Tax ID printed on the invoice (e.g. Amazon USt-IDNr. CZ681208919, UAE TAX ID 100509468300003), excluding WEEE numbers, postal codes & buyer's own CUI
   if (text) {
     const textWithoutWeee = text.replace(/WEEE-Reg\.?-Nr\.?\s*[A-Z]{2}\s*\d+/gi, " ");
     const explicitVatRegex =
-      /(?:USt-IDNr\.?|USt-IdNr\.?|UID-Nr\.?|VAT\s*(?:ID|No\.?|Number|Reg(?:istration)?\.?\s*No\.?)|N[°o]?\s*(?:de\s+)?TVA(?:\s*intracommunautaire)?|BTW(?:-nummer|-id)?|Partita\s+IVA|Cod\s*(?:de\s*)?TVA)\s*[:#\-]?\s*([A-Z]{2}\s*[0-9A-Z]{6,12})\b/gi;
+      /(?:USt-IDNr\.?|USt-IdNr\.?|UID-Nr\.?|VAT\s*(?:ID|No\.?|Number|Reg(?:istration)?\.?\s*No\.?)|TAX\s*ID|Tax\s*Identification\s*Number|TRN|GST\s*(?:No\.?|Number|ID|Reg(?:istration)?\.?\s*No\.?)|N[°o]?\s*(?:de\s+)?TVA(?:\s*intracommunautaire)?|BTW(?:-nummer|-id)?|Partita\s+IVA|Cod\s*(?:de\s*)?TVA)\s*[:#\-]?\s*([A-Z]{2}\s*[0-9A-Z]{6,13}|[0-9]{8,15}[A-Z]?|\d{2}-\d{7})\b/gi;
     let evm: RegExpExecArray | null;
     while ((evm = explicitVatRegex.exec(textWithoutWeee)) !== null) {
       const cleaned = evm[1].replace(/\s+/g, "").toUpperCase();
+      if (!/\d{5,}/.test(cleaned)) continue; // Must contain real tax/VAT digits, never prose words
+      if (/^RO0\d+$/.test(cleaned)) continue; // Romanian postal code (e.g. RO 011434), never a CUI
       const bare = cleaned.replace(/^RO/, "");
       if (cleanTenantCui && bare === cleanTenantCui) continue;
       supplierCUI = cleaned;
@@ -1029,10 +1171,16 @@ export async function extractExternalInvoiceMetadata(
     }
 
     if (!supplierCUI) {
+      // Strip buyer's Bill To / Geschäftsadresse block so buyer postal codes/IDs aren't picked as supplier VAT
+      const textBeforeBuyer = textWithoutWeee.split(/\b(?:Bill\s+to|Billed\s+to|Gesch[äa]ftsadresse)\b/i)[0] || textWithoutWeee;
       const vatMatches =
+        textBeforeBuyer.match(
+          /\b(?:IE[0-9A-Z]{7,9}|DE\d{9}|LU\d{8}|NL[0-9A-Z]{12}|FR[0-9A-Z]{11}|BE0?\d{9,10}|AT\s*U\d{8}|ES[0-9A-Z]{9}|IT\d{11}|PL\d{10}|CZ\d{8,10}|BG\d{9,10}|CY[0-9A-Z]{9}|EE\d{9}|HU\d{8}|RO\s*[1-9]\d{5,9})\b/g
+        ) ||
         textWithoutWeee.match(
-          /\b(?:IE[0-9A-Z]{7,9}|DE\d{9}|LU\d{8}|NL[0-9A-Z]{12}|FR[0-9A-Z]{11}|BE0?\d{9,10}|AT\s*U\d{8}|ES[0-9A-Z]{9}|IT\d{11}|PL\d{10}|CZ\d{8,10}|BG\d{9,10}|CY[0-9A-Z]{9}|EE\d{9}|HU\d{8}|RO\s*\d{6,10})\b/g
-        ) || [];
+          /\b(?:IE[0-9A-Z]{7,9}|DE\d{9}|LU\d{8}|NL[0-9A-Z]{12}|FR[0-9A-Z]{11}|BE0?\d{9,10}|AT\s*U\d{8}|ES[0-9A-Z]{9}|IT\d{11}|PL\d{10}|CZ\d{8,10}|BG\d{9,10}|CY[0-9A-Z]{9}|EE\d{9}|HU\d{8}|RO\s*[1-9]\d{5,9})\b/g
+        ) ||
+        [];
       for (const candidate of vatMatches) {
         const cleaned = candidate.replace(/\s+/g, "").toUpperCase();
         const bare = cleaned.replace(/^RO/, "");
@@ -1048,7 +1196,7 @@ export async function extractExternalInvoiceMetadata(
 
   if (!supplierName && text) {
     const supLabelMatch = text.match(
-      /(?:Furnizor|Supplier|Issued\s+by|Sold\s+by|Verkauft\s+von|Vendu\s+par|Seller|Vendor|From)\s*[:\-]?\s*([A-Z0-9][A-Za-z0-9À-ÿ\s.,&()\-]{2,70}?)(?=\s+(?:USt-IDNr|CIF|CUI|VAT|Tax|Reg|Address|Adresa|Client|Customer|Bill\s+to|Invoice|\d{2}\s+[A-Za-z]+|\d{2}[./-]\d{2})|\r|\n)/i
+      /(?:Furnizor|Supplier|Issued\s+by|Sold\s+by|Verkauft\s+von|Vendu\s+par|Seller|Vendor|From)\s*[:\-]?\s*([A-Z0-9][A-Za-z0-9À-ÿ \t.,&()\-]{2,70}?)(?=\s+(?:USt-IDNr|CIF|CUI|VAT|Tax|Reg|Address|Adresa|Client|Customer|Bill\s+to|Invoice|\d{2}\s+[A-Za-z]+|\d{2}[./-]\d{2})|\r|\n)/i
     );
     if (supLabelMatch) {
       const cand = supLabelMatch[1].trim();
@@ -1059,15 +1207,33 @@ export async function extractExternalInvoiceMetadata(
   }
 
   if (!supplierName && text) {
-    const companyMatches =
-      text.match(
-        /\b([A-Z][A-Za-z0-9À-ÿ&.,\- ]{2,55}\s+(?:Limited|Ltd\.?|GmbH|S\.?[aà]\s*r\.?l\.?|S\.?A\.?R\.?L\.?|B\.?V\.?|Inc\.?|L\.?L\.?C\.?|PBC|O[ÜU]|S\.?R\.?L\.?|S\.?A\.?))\b/g
-      ) || [];
-    for (const cand of companyMatches) {
-      const trimmed = cand.trim();
+    const companyRegex =
+      /\b([A-Z][A-Za-z0-9À-ÿ&.,'()\- \t]{1,55}\s+(?:Pte\.?\s+Ltd\.?|Corporation|Corp\.?|Limited|Ltd\.?|GmbH(?:\s*&\s*Co\.?\s*KG)?|S\.?[aà]\.?\s*r\.?\s*l\.?|S\.?A\.?R\.?L\.?|S\.?A\.?S\.?|B\.?V\.?|N\.?V\.?|Inc\.?|L\.?L\.?C\.?|LLC|LLP|PLC|PBC|UC|O[ÜU]|A\/S|ApS|AB|AG|Oy|Sp\.\s*z\s*o\.?o\.?|s\.?r\.?o\.?|d\.?o\.?o\.?|S\.?R\.?L\.?|S\.?A\.?))(?=[.,;\s]|$)/g;
+    let cm: RegExpExecArray | null;
+    while ((cm = companyRegex.exec(text)) !== null) {
+      const trimmed = cm[1].replace(/\s+/g, " ").trim();
       if (cleanTenantName && trimmed.toLowerCase().includes(cleanTenantName)) continue;
+      if (/^(?:Invoice|Receipt|Bill\s+to|Page\s+\d)/i.test(trimmed)) continue;
       supplierName = trimmed;
       break;
+    }
+  }
+
+  // Stripe / SaaS structural fallback: merchant line sitting above "Bill to"
+  if (!supplierName && text && /\bBill\s+to\b/i.test(text)) {
+    const beforeBillTo = text.split(/\bBill\s+to\b/i)[0] || "";
+    const candidateLines = beforeBillTo
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => {
+        if (!l || l.length < 3 || l.length > 65) return false;
+        if (/^(?:Receipt|Invoice|Credit\s+note|Page\s+\d|Invoice\s+number|Receipt\s+number|Date(?:\s+paid|\s+of\s+issue|\s+due)?|Due\s+date|Contact)\b/i.test(l)) return false;
+        if (/@|https?:\/\/|^\$|^€|^£|^\d/.test(l)) return false;
+        if (cleanTenantName && l.toLowerCase().includes(cleanTenantName)) return false;
+        return /[A-Za-z]{2,}/.test(l);
+      });
+    if (candidateLines.length > 0) {
+      supplierName = candidateLines[0].replace(/\s+@\S+$/, "").trim();
     }
   }
 
@@ -1087,17 +1253,17 @@ export async function extractExternalInvoiceMetadata(
     if (fnMatch) invoiceNumber = fnMatch[1];
   }
 
-  // 4. Issue Date & Due Date (prioritize explicit invoice date over order date)
+  // 4. Issue Date & Due Date (prioritize explicit invoice / paid date over order date)
   let issueDate: string | null = null;
   let dueDate: string | null = null;
   if (text) {
     const issueLabelMatch = text.match(
-      /(?:Rechnungsdatum(?:\s*\/\s*Lieferdatum)?|Ausstellungsdatum|Invoice\s+date|Date\s+of\s+issue|Issue\s+date|Date\s+de\s+(?:la\s+)?facture|Date\s+d['’][ée]mission|Factuurdatum|Data\s+(?:della\s+)?fattura|Fecha\s+de\s+(?:la\s+)?factura|Data\s+emiterii|Data\s+facturii|Date)\s*[:\-]?\s*([A-Za-zÀ-ÿ0-9,./\-\s]{6,28})/i
+      /(?:Rechnungsdatum(?:\s*\/\s*Lieferdatum)?|Ausstellungsdatum|Invoice\s+date|Date\s+of\s+issue|Issue\s+date|Date\s+paid|Paid\s+on|Date\s+de\s+(?:la\s+)?facture|Date\s+d['’][ée]mission|Factuurdatum|Data\s+(?:della\s+)?fattura|Fecha\s+de\s+(?:la\s+)?factura|Data\s+emiterii|Data\s+facturii|\bDate)\s*[:\-]?\s*([A-Za-zÀ-ÿ0-9,./\-\s]{6,32})/i
     );
     if (issueLabelMatch) issueDate = parseFlexibleDateToIso(issueLabelMatch[1]);
 
     const dueLabelMatch = text.match(
-      /(?:F[äa]lligkeitsdatum|Zahlbar\s+bis|Due\s+date|Payment\s+due|Date\s+d['’][ée]ch[ée]ance|Vervaldatum|Data\s+scadenza|Fecha\s+de\s+vencimiento|Data\s+scaden[tț]ei|Scaden[tț][aă]|Termen\s+plat[aă])\s*[:\-]?\s*([A-Za-zÀ-ÿ0-9,./\-\s]{6,28})/i
+      /(?:F[äa]lligkeitsdatum|Zahlbar\s+bis|Due\s+date|Date\s+due|Payment\s+due|Date\s+d['’][ée]ch[ée]ance|Vervaldatum|Data\s+scadenza|Fecha\s+de\s+vencimiento|Data\s+scaden[tț]ei|Scaden[tț][aă]|Termen\s+plat[aă])\s*[:\-]?\s*([A-Za-zÀ-ÿ0-9,./\-\s]{6,32})/i
     );
     if (dueLabelMatch) dueDate = parseFlexibleDateToIso(dueLabelMatch[1]);
 
@@ -1109,14 +1275,14 @@ export async function extractExternalInvoiceMetadata(
     issueDate = parseFlexibleDateToIso(originalName);
   }
 
-  // 5. Total & VAT (supports leading OR trailing currency symbols/codes like "391,71 €", DE/FR/IT/ES/NL/EN/RO)
+  // 5. Total & VAT (supports leading OR trailing currency symbols/codes like "391,71 €", "$39.00", DE/FR/IT/ES/NL/EN/RO)
   let total: string | null = null;
   let totalVAT: string | null = null;
   if (text) {
     const amtPattern = `(-?[0-9]{1,3}(?:[.,\\s][0-9]{3})*[.,][0-9]{2}|-?[0-9]+[.,][0-9]{2})`;
     const curPattern = `(EUR|EURO|USD|US\\$|RON|LEI|GBP|CHF|€|\\$|£)`;
     const totalRegex = new RegExp(
-      `(?:Zahlbetrag|Gesamtpreis|Gesamtbetrag|Rechnungsbetrag|Endbetrag|Total\\s*(?:TTC|de\\s*plat[aă]|cu\\s*TVA|factur[aă]|general|amount|due|payable|charged|in\\s+[A-Z]{3})?|Invoice\\s*total|Amount\\s*(?:due|paid|charged|payable)|Grand\\s*total|Balance\\s*due|Montant\\s*(?:total|TTC|pay[ée]|[àa]\\s*payer)|Net\\s*[àa]\\s*payer|Totaalbedrag|Totaal\\s*(?:incl\\.?\\s*btw)?|Te\\s*betalen|Totale\\s*(?:fattura|documento|da\\s*pagare)|Importo\\s*totale|Importe\\s*total|Total\\s*a\\s*pagar)\\s*[:\\-]?\\s*(?:${curPattern}\\s*)?${amtPattern}(?:\\s*${curPattern})?`,
+      `\\b(?:Zahlbetrag|Gesamtpreis|Gesamtbetrag|Rechnungsbetrag|Endbetrag|Total(?:\\s+(?:TTC|de\\s*plat[aă]|cu\\s*TVA|factur[aă]|general|amount|due|payable|charged|in\\s+[A-Z]{3}))?|Invoice\\s*total|Amount\\s*(?:paid|due|charged|payable)|Grand\\s*total|Balance\\s*due|Montant\\s*(?:total|TTC|pay[ée]|[àa]\\s*payer)|Net\\s*[àa]\\s*payer|Totaalbedrag|Totaal(?:\\s+incl\\.?\\s*btw)?|Te\\s*betalen|Totale\\s*(?:fattura|documento|da\\s*pagare)|Importo\\s*totale|Importe\\s*total|Total\\s*a\\s*pagar)\\b\\s*[:\\-]?\\s*(?:${curPattern}\\s*)?${amtPattern}(?:\\s*${curPattern})?`,
       "gi"
     );
 
