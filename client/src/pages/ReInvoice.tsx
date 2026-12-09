@@ -770,14 +770,19 @@ export default function ReInvoice() {
       {/* HEADER SECTION */}
       <div className="flex items-center justify-between gap-4 flex-wrap">
         <div className="flex items-center gap-3 min-w-0">
-          <Link href={`/facturi-primite/${invoice.id}`}>
-            <button
-              type="button"
-              className="flex items-center justify-center w-8 h-8 rounded-full apple-btn-glass text-[#1d1d1f] dark:text-[#f5f5f7] transition-colors cursor-pointer shrink-0"
-            >
-              <ArrowLeft className="w-4 h-4" />
-            </button>
-          </Link>
+          <button
+            type="button"
+            aria-label="Înapoi"
+            title="Înapoi"
+            onClick={() =>
+              (window as any).__hasInAppHistory && window.history.length > 1
+                ? window.history.back()
+                : navigate(`/facturi-primite/${invoice.id}`)
+            }
+            className="flex items-center justify-center w-8 h-8 rounded-full apple-btn-glass text-[#1d1d1f] dark:text-[#f5f5f7] transition-colors cursor-pointer shrink-0 touch-manipulation"
+          >
+            <ArrowLeft className="w-4 h-4" />
+          </button>
           <div className="min-w-0">
             <h1 className="text-[22px] sm:text-[26px] font-bold tracking-[-0.026em] text-[#1d1d1f] dark:text-[#f5f5f7] leading-tight">
               Re-Facturare

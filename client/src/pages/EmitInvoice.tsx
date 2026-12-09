@@ -1705,8 +1705,14 @@ export default function EmitInvoice() {
         <div className="flex items-center gap-3 min-w-0">
           <button
             type="button"
-            onClick={() => navigate("/facturi-emise-nou")}
-            className="w-8 h-8 flex items-center justify-center rounded-full apple-btn-glass text-[#1d1d1f] dark:text-[#f5f5f7] transition-colors cursor-pointer shrink-0"
+            aria-label="Înapoi"
+            title="Înapoi"
+            onClick={() =>
+              (window as any).__hasInAppHistory && window.history.length > 1
+                ? window.history.back()
+                : navigate("/facturi-emise-nou")
+            }
+            className="w-8 h-8 flex items-center justify-center rounded-full apple-btn-glass text-[#1d1d1f] dark:text-[#f5f5f7] transition-colors cursor-pointer shrink-0 touch-manipulation"
           >
             <ArrowLeft className="w-4 h-4" />
           </button>

@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from "react";
-import { useParams, Link } from "wouter";
+import { useParams, Link, useLocation, useSearch } from "wouter";
 import { trpc } from "@/lib/trpc";
 import { toast } from "sonner";
 import {
@@ -80,6 +80,21 @@ const STATUS_COLORS: Record<string, string> = {
 export default function ClientDetails() {
   const params = useParams();
   const id = Number(params.id);
+  const [, navigate] = useLocation();
+  const searchString = useSearch();
+  const fromParam = useMemo(() => {
+    const raw = new URLSearchParams(searchString.replace(/^\?/, "")).get("from") || "";
+    return raw.startsWith("/") && !raw.startsWith("//") ? raw : "";
+  }, [searchString]);
+
+  const handleBack = () => {
+    if ((window as any).__hasInAppHistory && window.history.length > 1) {
+      window.history.back();
+      return;
+    }
+    navigate(fromParam || "/clienti");
+  };
+
   const utils = trpc.useUtils();
 
   // Period Filter State (aligned with Evidență Facturi)
@@ -396,12 +411,13 @@ export default function ClientDetails() {
             <p className="text-[13px] text-[#6e6e73] dark:text-[#98989d] mt-0.5">
               Nu s-au putut încărca datele pentru ID-ul solicitat. Asigură-te că linkul este corect.
             </p>
-            <Link
-              href="/clienti"
-              className="mt-3 inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] hover:underline"
+            <button
+              type="button"
+              onClick={handleBack}
+              className="mt-3 inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] hover:underline cursor-pointer"
             >
-              <ArrowLeft className="w-3.5 h-3.5" /> Înapoi la lista de parteneri
-            </Link>
+              <ArrowLeft className="w-3.5 h-3.5" /> Înapoi
+            </button>
           </div>
         </div>
       </div>
@@ -415,13 +431,15 @@ export default function ClientDetails() {
       {/* Top Navigation & Actions */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex items-start sm:items-center gap-3 min-w-0">
-          <Link
-            href="/clienti"
-            className="apple-btn-glass inline-flex items-center justify-center w-9 h-9 rounded-full text-[#1d1d1f] dark:text-[#f5f5f7] shrink-0"
-            title="Înapoi la parteneri"
+          <button
+            type="button"
+            onClick={handleBack}
+            className="apple-btn-glass inline-flex items-center justify-center w-9 h-9 rounded-full text-[#1d1d1f] dark:text-[#f5f5f7] shrink-0 cursor-pointer touch-manipulation"
+            title="Înapoi"
+            aria-label="Înapoi"
           >
             <ArrowLeft className="w-4 h-4" />
-          </Link>
+          </button>
           <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
               <h1 className="text-[22px] sm:text-[26px] font-bold tracking-[-0.026em] text-[#1d1d1f] dark:text-[#f5f5f7] leading-tight truncate">

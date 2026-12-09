@@ -1843,8 +1843,8 @@ export default function AllInvoices() {
                               <Link
                                 href={
                                   cId
-                                    ? `/client/${cId}`
-                                    : `/clienti?search=${encodeURIComponent(row.partnerName)}`
+                                    ? `/client/${cId}?from=%2Ffacturi`
+                                    : `/clienti?search=${encodeURIComponent(row.partnerName)}&from=%2Ffacturi`
                                 }
                                 className={`text-[13.5px] max-w-[240px] truncate hover:underline transition-colors cursor-pointer block ${
                                   isUnread

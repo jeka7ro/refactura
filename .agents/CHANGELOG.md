@@ -1,5 +1,14 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-09 14:17 — Întoarcere exactă la pagina anterioară (Facturi / Facturi Emise / Dashboard) la apăsarea butonului `← Înapoi` din fișa furnizorului / partenerului
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - Înlocuit legătura fixă `href="/clienti"` de pe butonul `←` din `client/src/pages/ClientDetails.tsx` cu navigare contextuală (`window.history.back()` când există istoric SPA intern urmărit în `DashboardLayout.tsx`, respectiv fallback la parametrul `?from=...` sau `/clienti` în tab nou), astfel încât dacă utilizatorul apasă din greșeală pe numele furnizorului/clientului în **Facturi** (`/facturi`), **Facturi Emise** (`/facturi-emise-nou`) sau **Dashboard** și apasă `← Înapoi`, revine direct în pagina de facturi unde era înainte (nu mai este trimis în lista de furnizori/parteneri `/clienti`).
+  - Adăugat buton circular `← Înapoi` și în `client/src/pages/Clients.tsx` atunci când se ajunge pe `/clienti?search=...&from=...` (pentru furnizorii SPV care nu au încă fișă individuală `/client/:id`), plus aceeași protecție de istoric SPA pe butonul `←` din `ReInvoice.tsx` și `EmitInvoice.tsx`.
+- **Fișiere:** `client/src/components/DashboardLayout.tsx`, `client/src/pages/{ClientDetails.tsx,Clients.tsx,AllInvoices.tsx,EmittedInvoices.tsx,Dashboard.tsx,ContractDetail.tsx,ReInvoice.tsx,EmitInvoice.tsx}`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npm run build` (`0` erori) și test end-to-end Playwright pe toate cele 4 fluxuri (`/facturi → /client/:id → Înapoi → /facturi`, `/facturi-emise-nou → /client/:id → Înapoi → /facturi-emise-nou`, tab nou `/clienti?search=...&from=%2Ffacturi → Înapoi → /facturi`, `/clienti → /client/:id → Înapoi → /clienti`, `0` `pageerror`), fără `git push`.
+
 ### 2026-12-09 14:09 — Eliminare blur de pe marginea superioară a antetului în iOS 26 PWA (iPhone 17 Pro Max) și integrare permanentă a skill-urilor GitHub `apple-web-app` + `mobile-native`
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

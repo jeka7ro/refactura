@@ -933,8 +933,8 @@ export default function EmittedInvoices() {
                           <Link
                             href={
                               cId
-                                ? `/client/${cId}`
-                                : `/clienti?search=${encodeURIComponent(row.clientName)}`
+                                ? `/client/${cId}?from=%2Ffacturi-emise-nou`
+                                : `/clienti?search=${encodeURIComponent(row.clientName)}&from=%2Ffacturi-emise-nou`
                             }
                             onClick={(e) => e.stopPropagation()}
                             className="mt-1 text-[13px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] truncate block hover:underline"
@@ -1206,8 +1206,8 @@ export default function EmittedInvoices() {
                             <Link
                               href={
                                 cId
-                                  ? `/client/${cId}`
-                                  : `/clienti?search=${encodeURIComponent(row.clientName)}`
+                                  ? `/client/${cId}?from=%2Ffacturi-emise-nou`
+                                  : `/clienti?search=${encodeURIComponent(row.clientName)}&from=%2Ffacturi-emise-nou`
                               }
                               onClick={e => e.stopPropagation()}
                               className="text-[13.5px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] max-w-[220px] truncate hover:underline transition-colors cursor-pointer block"

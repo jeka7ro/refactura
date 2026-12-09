@@ -1,6 +1,6 @@
 import { useState, useMemo } from "react";
 import { trpc } from "@/lib/trpc";
-import { Link, useSearch } from "wouter";
+import { Link, useSearch, useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
 import { DataTable, DataTableColumn } from "@/components/DataTable";
 import {
@@ -12,6 +12,7 @@ import {
 } from "@/components/ui/select";
 import {
   Building2,
+  ArrowLeft,
   Edit2,
   Trash2,
   Plus,
@@ -37,11 +38,24 @@ export default function Clients() {
   const [filterType, setFilterType] = useState<"all" | "client" | "supplier">("all");
   const [filterRegime, setFilterRegime] = useState<"all" | "intern" | "extern">("all");
   const [filterCountry, setFilterCountry] = useState<string>("all");
+  const [, navigate] = useLocation();
   const searchString = useSearch();
   const urlSearch = useMemo(
     () => new URLSearchParams(searchString.replace(/^\?/, "")).get("search") || "",
     [searchString]
   );
+  const fromParam = useMemo(() => {
+    const raw = new URLSearchParams(searchString.replace(/^\?/, "")).get("from") || "";
+    return raw.startsWith("/") && !raw.startsWith("//") ? raw : "";
+  }, [searchString]);
+
+  const handleBackFromClients = () => {
+    if ((window as any).__hasInAppHistory && window.history.length > 1) {
+      window.history.back();
+      return;
+    }
+    navigate(fromParam || "/facturi");
+  };
 
   // Active tenant and switcher
   const utils = trpc.useUtils();
@@ -407,6 +421,17 @@ export default function Clients() {
         <>
           <div className="flex items-center justify-between gap-3 flex-wrap px-0.5">
             <div className="flex items-center gap-3 flex-wrap">
+              {fromParam && (
+                <button
+                  type="button"
+                  onClick={handleBackFromClients}
+                  title="Înapoi"
+                  aria-label="Înapoi"
+                  className="apple-btn-glass inline-flex items-center justify-center w-9 h-9 rounded-full text-[#1d1d1f] dark:text-[#f5f5f7] shrink-0 cursor-pointer touch-manipulation"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                </button>
+              )}
               <div>
                 <h1 className="text-[22px] sm:text-[26px] font-bold tracking-[-0.026em] text-[#1d1d1f] dark:text-[#f5f5f7] leading-tight">
                   Parteneri

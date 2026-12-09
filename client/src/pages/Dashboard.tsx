@@ -1432,8 +1432,8 @@ export default function Dashboard() {
                         <Link
                           href={
                             findClientId(partner.name, partner.cui)
-                              ? `/client/${findClientId(partner.name, partner.cui)}`
-                              : `/clienti?search=${encodeURIComponent(partner.name)}`
+                              ? `/client/${findClientId(partner.name, partner.cui)}?from=%2Fdashboard`
+                              : `/clienti?search=${encodeURIComponent(partner.name)}&from=%2Fdashboard`
                           }
                           className="font-semibold text-[#1d1d1f] dark:text-white truncate hover:underline hover:text-primary transition-colors cursor-pointer"
                         >
@@ -1589,8 +1589,8 @@ export default function Dashboard() {
                       <Link
                         href={
                           inv.clientId || findClientId(inv.partnerName, inv.partnerCui)
-                            ? `/client/${inv.clientId || findClientId(inv.partnerName, inv.partnerCui)}`
-                            : `/clienti?search=${encodeURIComponent(inv.partnerName)}`
+                            ? `/client/${inv.clientId || findClientId(inv.partnerName, inv.partnerCui)}?from=%2Fdashboard`
+                            : `/clienti?search=${encodeURIComponent(inv.partnerName)}&from=%2Fdashboard`
                         }
                         className="hover:underline hover:text-primary transition-colors cursor-pointer"
                       >

@@ -254,7 +254,15 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
   useEffect(() => {
     setMobileTabBarHidden(false);
     lastScrollTopRef.current = 0;
-  }, [location]);
+    if (typeof window !== "undefined") {
+      const fullRoute = `${location}${searchString ? `?${searchString.replace(/^\?/, "")}` : ""}`;
+      const prevRoute = (window as any).__lastInAppRoute;
+      if (prevRoute && prevRoute !== fullRoute) {
+        (window as any).__hasInAppHistory = true;
+      }
+      (window as any).__lastInAppRoute = fullRoute;
+    }
+  }, [location, searchString]);
 
   useEffect(() => {
     if (mobileOpen) {

@@ -397,7 +397,7 @@ export default function ContractDetail() {
 
             {contract.partnerId && (
               <Link
-                href={`/clienti?search=${encodeURIComponent(contract.partnerCui || contract.partnerName || "")}`}
+                href={`/clienti?search=${encodeURIComponent(contract.partnerCui || contract.partnerName || "")}&from=${encodeURIComponent(`/contracte/${contract.id}`)}`}
                 className="apple-btn-glass w-full h-9 rounded-full flex items-center justify-center text-[12.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] mt-2"
               >
                 Deschide Fișa Partenerului
