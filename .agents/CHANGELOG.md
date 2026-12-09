@@ -1,5 +1,13 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-09 10:18 — Eliminare completă fonturi monospace (`font-mono` / `<code>`) de pe IBAN-uri și câmpurile Open Banking, înlocuite cu Apple `font-sans tabular-nums`
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - Înlocuit toate aparițiile `font-mono` și `<code>` din `client/src/components/BankBalancesStrip.tsx` (IBAN-urile conturilor în `Extrase de Cont`, `Evidență Bancă` și `Dashboard`) și `client/src/components/OpenBankingModal.tsx` (`Redirect URL`, `Application ID`, cheia privată) cu tipografia nativă Apple `font-sans tabular-nums`.
+- **Fișiere:** `client/src/components/{BankBalancesStrip.tsx,OpenBankingModal.tsx}`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npm run build` (`0` erori) și verificare Playwright `getComputedStyle().fontFamily` pe IBAN-uri (`0` monospace), fără `git push`.
+
 ### 2026-12-09 10:15 — Logo-uri originale colorate ale băncilor în lista PSD2 și băncile conectate (`OpenBankingModal`)
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

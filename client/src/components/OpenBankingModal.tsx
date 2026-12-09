@@ -483,9 +483,9 @@ export default function OpenBankingModal({
                         Pasul 2 · Redirect URL (lipește-l în aplicația din Enable Banking)
                       </div>
                       <div className="flex items-center gap-2">
-                        <code className="flex-1 min-w-0 px-3 py-1.5 rounded-[10px] bg-[#f5f5f7] dark:bg-[#2c2c2e] text-[12px] text-[#1d1d1f] dark:text-[#f5f5f7] font-mono truncate">
+                        <span className="flex-1 min-w-0 px-3 py-1.5 rounded-[10px] bg-[#f5f5f7] dark:bg-[#2c2c2e] text-[12px] text-[#1d1d1f] dark:text-[#f5f5f7] font-sans tabular-nums truncate">
                           {callbackUrl}
-                        </code>
+                        </span>
                         <button
                           type="button"
                           onClick={handleCopyCallback}
@@ -520,7 +520,7 @@ export default function OpenBankingModal({
                           value={appIdInput}
                           onChange={(e) => setAppIdInput(e.target.value)}
                           placeholder="ex: a1b2c3d4-e5f6-7890-abcd-ef1234567890…"
-                          className="w-full h-9 px-3 rounded-[10px] border border-black/[0.10] dark:border-white/[0.14] bg-[#fafafa] dark:bg-[#2c2c2e] text-[16px] sm:text-[13px] text-[#1d1d1f] dark:text-[#f5f5f7] font-mono focus:outline-none focus:ring-2 focus:ring-black/20 dark:focus:ring-white/25"
+                          className="w-full h-9 px-3 rounded-[10px] border border-black/[0.10] dark:border-white/[0.14] bg-[#fafafa] dark:bg-[#2c2c2e] text-[16px] sm:text-[13px] text-[#1d1d1f] dark:text-[#f5f5f7] font-sans tabular-nums focus:outline-none focus:ring-2 focus:ring-black/20 dark:focus:ring-white/25"
                         />
                       </div>
 
@@ -546,7 +546,7 @@ export default function OpenBankingModal({
                             value={customPrivateKey}
                             onChange={(e) => setCustomPrivateKey(e.target.value)}
                             placeholder="-----BEGIN PRIVATE KEY-----…"
-                            className="mt-2 w-full p-2.5 rounded-[10px] border border-black/[0.10] dark:border-white/[0.14] bg-[#fafafa] dark:bg-[#2c2c2e] text-[16px] sm:text-[12px] text-[#1d1d1f] dark:text-[#f5f5f7] font-mono focus:outline-none focus:ring-2 focus:ring-black/20 dark:focus:ring-white/25"
+                            className="mt-2 w-full p-2.5 rounded-[10px] border border-black/[0.10] dark:border-white/[0.14] bg-[#fafafa] dark:bg-[#2c2c2e] text-[16px] sm:text-[12px] text-[#1d1d1f] dark:text-[#f5f5f7] font-sans tabular-nums focus:outline-none focus:ring-2 focus:ring-black/20 dark:focus:ring-white/25"
                           />
                         )}
                       </div>

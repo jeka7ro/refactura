@@ -281,7 +281,7 @@ export function BankBalancesStrip({
                   <div className="flex items-center justify-between gap-2 min-w-0 pt-0.5">
                     <span
                       translate="no"
-                      className="font-mono text-[11px] text-[#6e6e73] dark:text-[#98989d] truncate"
+                      className="font-sans tabular-nums text-[11.5px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate"
                       title={spacedIban}
                     >
                       {spacedIban}
@@ -357,7 +357,7 @@ export function BankBalancesStrip({
                 <div className="flex items-center justify-between gap-2 min-w-0 pt-0.5">
                   <span
                     translate="no"
-                    className="font-mono text-[11px] text-[#6e6e73] dark:text-[#98989d] truncate"
+                    className="font-sans tabular-nums text-[11.5px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate"
                     title={spacedIban}
                   >
                     {spacedIban}
@@ -475,7 +475,7 @@ export function BankBalancesStrip({
                 <div className="flex items-center justify-between gap-2 min-w-0">
                   <span
                     translate="no"
-                    className="font-mono text-[10.5px] text-[#6e6e73] dark:text-[#98989d] truncate"
+                    className="font-sans tabular-nums text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate"
                     title={spacedIban}
                   >
                     {spacedIban}
