@@ -1220,7 +1220,7 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
         }}
       />
 
-      {/* Mobile PWA Top Safe-Area Edge Strip (strictly bounded to env(safe-area-inset-top) so it never blurs <header>) */}
+      {/* Mobile PWA Top Safe-Area Edge Strip (stays active over Dynamic Island / status bar even when mobile header auto-hides) */}
       <div
         aria-hidden="true"
         className="md:hidden fixed top-0 left-0 right-0 pointer-events-none z-20 bg-[#eef2f7]/92 dark:bg-[#09090b]/92 backdrop-blur-md"
@@ -1229,6 +1229,17 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
           WebkitMaskImage: "linear-gradient(to bottom, #000 68%, transparent 100%)",
           maskImage: "linear-gradient(to bottom, #000 68%, transparent 100%)",
         }}
+      />
+
+      {/* Top Canvas Cap behind Floating Header — blocks scrolled cards/numbers from ever peeking out in the gap above <header> */}
+      <div
+        aria-hidden="true"
+        className={cn(
+          "fixed top-0 left-0 right-0 pointer-events-none z-[25] apple-header-top-shield max-md:transform-gpu max-md:transition-[transform,opacity] max-md:duration-300 max-md:ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
+          mobileTabBarHidden && !mobileOpen && !notifOpen && !userMenuOpen
+            ? "max-md:-translate-y-[calc(100%+28px+env(safe-area-inset-top,0px))] max-md:opacity-0"
+            : "max-md:translate-y-0 max-md:opacity-100"
+        )}
       />
 
       {/* Top Header — Floating Apple Liquid Glass Functional Bar (sits cleanly below iOS 26 status-bar blur on iPhone 17 Pro Max PWA; auto-hides on mobile scroll down & reappears on scroll up; 100% unchanged on Desktop) */}

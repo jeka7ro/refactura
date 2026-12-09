@@ -1,5 +1,14 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-09 21:41 — Eliminare conținut derulat vizibil deasupra headerului plutitor la scroll (Desktop & Mobil, Light & Dark Mode)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **Cauza rădăcină:** `<header>` plutește la `14px` de marginea superioară pe Desktop (`10px` pe mobil în browser), în timp ce `<main>` se întindea până la `y = 0px` fără niciun scut de canvas deasupra headerului pe Desktop (iar pe mobil scutul avea `height: env(safe-area-inset-top, 0px)` = `0px` în browser), astfel încât la scroll sumele și cardurile (`1.531,11 RON`, `306,41 EUR`) ieșeau tăiate în jumătate în fanta de deasupra headerului.
+  - **Rezoluție (`client/src/index.css`, `client/src/components/DashboardLayout.tsx`):** Adăugat scutul superior `.apple-header-top-shield` (`z-[25]`, plasat exact între `<main>` și `<header>` `z-30`, aliniat pixel-cu-pixel la fundalul `.apple-canvas` prin `background-size: 100vw 100vh; background-position: 0 0` atât în Light Mode, cât și în Dark Mode, cu fade lin sub marginea inferioară a headerului și sincronizat cu animația de auto-hide la scroll pe mobil, fără `mask-image`/`transform` pe `<main>` pentru a nu afecta modalele `fixed`).
+- **Fișiere:** `client/src/index.css`, `client/src/components/DashboardLayout.tsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npm run build` (`0` erori) și verificare vizuală Playwright la scroll pe Desktop (`1440×900` Light + Dark Mode) și Mobil (`440×956`).
+
 ### 2026-12-09 21:38 — Eliminare pop-up nativ Chrome de completare automată a metodelor de plată pe barele de căutare bancare
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

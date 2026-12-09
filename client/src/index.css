@@ -326,6 +326,49 @@ html.ios-standalone .app-shell-height {
   background-image: linear-gradient(180deg, #0c0c0e 0%, #09090b 100%);
 }
 
+/* Top Canvas Shield behind Floating Header — prevents scrolled page content from ever peeking out above <header> */
+.apple-header-top-shield {
+  height: calc(env(safe-area-inset-top, 0px) + 68px);
+  background-color: #eef1f6;
+  background-image:
+    radial-gradient(1100px 580px at 6% -6%, color-mix(in srgb, var(--tenant-theme-color, #2563eb) 13%, transparent), transparent 65%),
+    radial-gradient(900px 520px at 95% 4%, rgba(56, 189, 248, 0.11), transparent 60%),
+    radial-gradient(850px 560px at 50% 106%, color-mix(in srgb, var(--tenant-theme-color, #2563eb) 8%, transparent), transparent 65%),
+    linear-gradient(180deg, #eef2f7 0%, #f4f6fa 50%, #edf0f6 100%);
+  background-size: 100vw 100vh;
+  background-position: 0 0;
+  background-repeat: no-repeat;
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 84%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 0%, #000 84%, transparent 100%);
+}
+
+.dark .apple-header-top-shield {
+  background-color: #09090b;
+  background-image: linear-gradient(180deg, #0c0c0e 0%, #09090b 100%);
+  background-size: 100vw 100vh;
+  background-position: 0 0;
+  background-repeat: no-repeat;
+}
+
+@media (max-width: 767px) and (display-mode: standalone),
+       (max-width: 767px) and (display-mode: fullscreen) {
+  .apple-header-top-shield {
+    height: calc(env(safe-area-inset-top, 0px) + 74px);
+  }
+}
+
+@media (max-width: 767px) {
+  html.ios-standalone .apple-header-top-shield {
+    height: calc(env(safe-area-inset-top, 0px) + 74px);
+  }
+}
+
+@media (min-width: 768px) {
+  .apple-header-top-shield {
+    height: 82px;
+  }
+}
+
 /* Liquid Glass Utilities — Functional Layer Only (Apple HIG liquid-glass.md) */
 .glass,
 .apple-glass {
