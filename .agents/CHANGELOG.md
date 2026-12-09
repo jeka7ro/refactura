@@ -1,5 +1,17 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-09 13:47 — Optimizare pagini Detaliu Factură pe Mobil & PWA: un singur card compact de rezumat + acțiuni și afișare imediată a PDF-ului pe primul ecran (zero modificări pe Desktop)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - Înlocuit pe mobil (`md:hidden`, păstrând Desktop `hidden md:flex` / `hidden md:grid` 100% neschimbat) cele 4 carduri mari stivuite vertical (`~850px`) din `client/src/pages/EmittedInvoiceDetail.tsx`, `client/src/pages/InvoiceDetail.tsx` și `client/src/pages/ReInvoiceDetail.tsx` cu **un singur card compact** (`~140px`):
+    - Rândul 1: buton circular `Înapoi`, numărul facturii, status în română (`Trimisă` / `Încasată` / `Achitată` / `Ciornă` — eliminat textul englezesc `sent` prin completarea `invoiceStatusLabels` / `invoiceStatusColors` în `client/src/lib/store.ts`) și toate butoanele circulare icon-only de acțiune (`Descarcă PDF`, `Stornează` / `Editează`, `Email`, `SPV`, `NIR`).
+    - Rândul 2: Client/Furnizor + CUI copiabil + dată pe stânga și Total + Bază/TVA aliniate pe dreapta (`tabular-nums`).
+    - Rândul 3: linie compactă SPV (`Validată SPV` + `#Index` copiabil + `Email`) și acordeon opțional pentru detalii extinse.
+  - Eliminat padding-urile duble pe mobil în jurul scenei PDF (`p-0 md:p-5` + `MobilePdfCanvasViewer.tsx`), astfel încât **PDF-ul facturii apare imediat pe primul ecran (above the fold)** la lățime maximă.
+- **Fișiere:** `client/src/lib/store.ts`, `client/src/pages/{EmittedInvoiceDetail.tsx,InvoiceDetail.tsx,ReInvoiceDetail.tsx}`, `client/src/components/MobilePdfCanvasViewer.tsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npm run build` (`0` erori) și verificare geometrică Playwright pe `320px`, `390px`, `440×956` iPhone 17 Pro Max (Light/Dark) + non-regresie Desktop `1440×900`, fără `git push`.
+
 ### 2026-12-09 13:09 — Coborâre bară plutitoare jos în iOS PWA (iPhone 17 Pro Max) și eliminare bandă moartă de `62pt` (`100dvh` + `black-translucent` WebKit bug)
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

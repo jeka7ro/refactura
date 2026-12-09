@@ -178,7 +178,7 @@ function PdfCanvasStage({
     (async () => {
       try {
         const dpr = Math.min(typeof window !== "undefined" ? window.devicePixelRatio || 2 : 2, 3);
-        const horizontalPad = 16; // 8px left + 8px right
+        const horizontalPad = 10; // 5px left + 5px right
         const baseTargetWidth = Math.max(240, containerWidth - horizontalPad) * zoom;
 
         for (let pageNum = 1; pageNum <= pageCount; pageNum++) {
@@ -235,7 +235,7 @@ function PdfCanvasStage({
   return (
     <div
       ref={containerRef}
-      className={`relative w-full overflow-auto overscroll-contain bg-[#ebebf0] dark:bg-[#0d0d0f] px-2 py-3 ${
+      className={`relative w-full overflow-auto overscroll-contain bg-[#ebebf0] dark:bg-[#0d0d0f] px-1 py-2 ${
         maxHeightClass || "flex-1 h-full"
       }`}
       style={{ WebkitOverflowScrolling: "touch" }}

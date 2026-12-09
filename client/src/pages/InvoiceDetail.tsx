@@ -148,9 +148,180 @@ export default function InvoiceDetail() {
               : String(source);
 
   return (
-    <div className="p-3 sm:p-5 max-w-full space-y-4">
-      {/* Top Floating Apple Glass Action Bar (Functional Layer — 1 Prominent CTA, Monochrome Secondary Capsules) */}
-      <div className="apple-glass rounded-[22px] px-4 sm:px-5 py-3.5 flex items-center justify-between gap-4 flex-wrap">
+    <div className="p-0 md:p-5 max-w-full space-y-2.5 md:space-y-4">
+      {/* ── MOBILE COMPACT SINGLE-CARD SUMMARY + ACTIONS (strictly < 768px; puts PDF immediately above the fold) ── */}
+      <div className="md:hidden apple-surface p-3.5 space-y-2.5">
+        <div className="flex items-center justify-between gap-2 min-w-0">
+          <div className="flex items-center gap-2 min-w-0 flex-1">
+            <button
+              type="button"
+              aria-label="Înapoi"
+              onClick={() => window.history.back()}
+              className="apple-btn-glass flex items-center justify-center w-8 h-8 rounded-full text-[#1d1d1f] dark:text-[#f5f5f7] shrink-0 cursor-pointer touch-manipulation"
+            >
+              <ArrowLeft className="w-4 h-4" />
+            </button>
+            <div className="min-w-0 flex items-center gap-1.5 flex-wrap">
+              <h1 className="text-[16px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-[-0.02em] leading-tight tabular-nums truncate">
+                {invoice.invoiceNumber || `#${invoice.id}`}
+              </h1>
+              <span
+                className={`px-2 py-0.5 rounded-full text-[10.5px] font-semibold border leading-none shrink-0 ${
+                  (invoiceStatusColors as any)[status] ||
+                  "bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700"
+                }`}
+              >
+                {!isEmitted && status === "processed"
+                  ? "Achitată"
+                  : !isEmitted && status === "pending"
+                    ? "Neachitată"
+                    : (invoiceStatusLabels as any)[status] || status}
+              </span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            {pdfUrl && (
+              <a
+                href={`${pdfUrl}${pdfUrl.includes("?") ? "&" : "?"}download=1`}
+                download
+                target="_blank"
+                rel="noopener noreferrer"
+                title="Descarcă PDF"
+                aria-label="Descarcă PDF"
+                className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer touch-manipulation"
+              >
+                <Download className="w-3.5 h-3.5" aria-hidden="true" />
+              </a>
+            )}
+            {isEmitted ? (
+              spvIndex && (
+                <button
+                  type="button"
+                  onClick={() => copyToClipboard(String(spvIndex), "Index SPV")}
+                  className="apple-btn-glass w-8 h-8 inline-flex items-center justify-center rounded-full text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer touch-manipulation"
+                  title={`Copiază Indexul SPV (#${spvIndex})`}
+                  aria-label={`Copiază Indexul SPV (#${spvIndex})`}
+                >
+                  <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              )
+            ) : (
+              <>
+                <Link href={`/re-facturare/${invoice.id}`}>
+                  <button
+                    type="button"
+                    title="Re-facturează"
+                    aria-label="Re-facturează"
+                    className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer touch-manipulation"
+                  >
+                    <Send className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                </Link>
+                {existingNir ? (
+                  <Link href={`/nir/edit/${existingNir.id}`}>
+                    <button
+                      type="button"
+                      title={`Vezi NIR (${existingNir.nirNumber})`}
+                      aria-label={`Vezi NIR (${existingNir.nirNumber})`}
+                      className="apple-btn-prominent w-8 h-8 rounded-full inline-flex items-center justify-center text-white cursor-pointer touch-manipulation"
+                    >
+                      <ClipboardCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                  </Link>
+                ) : (
+                  <Link href={`/nir/nou/${invoice.id}`}>
+                    <button
+                      type="button"
+                      title="Creează NIR"
+                      aria-label="Creează NIR"
+                      className="apple-btn-prominent w-8 h-8 rounded-full inline-flex items-center justify-center text-white cursor-pointer touch-manipulation"
+                    >
+                      <ClipboardCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                  </Link>
+                )}
+              </>
+            )}
+          </div>
+        </div>
+
+        <div className="pt-2 border-t border-black/[0.05] dark:border-white/[0.07] flex items-start justify-between gap-2.5">
+          <div className="min-w-0 flex-1">
+            <div className="text-[13.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] truncate">
+              {invoice.supplierName || "—"}
+            </div>
+            <div className="mt-0.5 flex items-center gap-1.5 flex-wrap text-[11.5px] text-[#6e6e73] dark:text-[#98989d] tabular-nums">
+              {invoice.supplierCUI && (
+                <button
+                  type="button"
+                  onClick={() => copyToClipboard(String(invoice.supplierCUI), "CUI")}
+                  className="inline-flex items-center gap-1 font-medium text-[#3a3a3c] dark:text-[#ebebf5] cursor-pointer touch-manipulation"
+                  title="Copiază CUI"
+                >
+                  <span>{invoice.supplierCUI}</span>
+                  <Copy className="w-2.5 h-2.5 text-[#8e8e93]" />
+                </button>
+              )}
+              {invoice.supplierCUI && <span>·</span>}
+              <span>{formatDate(invoice.issueDate || "")}</span>
+              {invoice.dueDate && <span>· Scad. {formatDate(invoice.dueDate)}</span>}
+            </div>
+            {(status === "processed" || status === "paid" || status === "refactured") && (
+              <div className="mt-1">
+                <BankAutoPaidBadge bankPayment={(invoice as any).bankPayment} showDate />
+              </div>
+            )}
+          </div>
+
+          <div className="text-right tabular-nums shrink-0">
+            <div
+              className={`text-[17px] font-bold tracking-[-0.025em] leading-tight ${
+                isStorno
+                  ? "text-[#ff3b30] dark:text-[#ff453a]"
+                  : "text-[#1d1d1f] dark:text-[#f5f5f7]"
+              }`}
+            >
+              {formatCurrency(total, currency)}
+            </div>
+            <div className="mt-0.5 text-[10.5px] text-[#6e6e73] dark:text-[#98989d]">
+              Bază {formatCurrency(subtotal, currency)} · TVA {formatCurrency(totalVAT, currency)}
+            </div>
+          </div>
+        </div>
+
+        <div className="pt-2 border-t border-black/[0.05] dark:border-white/[0.07] flex items-center justify-between gap-2 text-[11px] tabular-nums">
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <span className="px-2 py-0.5 rounded-full font-medium bg-[#f2f2f7] dark:bg-[#2c2c2e] text-[#3a3a3c] dark:text-[#ebebf5]">
+              {isEmitted ? "Factură Emisă (SPV)" : sourceLabel}
+            </span>
+            {spvIndex && (
+              <button
+                type="button"
+                onClick={() => copyToClipboard(String(spvIndex), "Index SPV")}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#f2f2f7] dark:bg-[#2c2c2e] text-[#3a3a3c] dark:text-[#ebebf5] font-medium cursor-pointer touch-manipulation"
+                title="Copiază Index SPV"
+              >
+                <span>SPV #{spvIndex}</span>
+                <Copy className="w-2.5 h-2.5 text-[#8e8e93]" />
+              </button>
+            )}
+          </div>
+          {pdfUrl && (
+            <a
+              href={`mailto:?subject=Factura ${invoice.invoiceNumber}&body=Regăsiți atașată factura ${invoice.invoiceNumber}.`}
+              title="Trimite pe Email"
+              aria-label="Trimite pe Email"
+              className="apple-btn-glass w-7 h-7 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] shrink-0"
+            >
+              <Mail className="w-3.5 h-3.5" aria-hidden="true" />
+            </a>
+          )}
+        </div>
+      </div>
+
+      {/* Top Floating Apple Glass Action Bar — DESKTOP (100% unchanged) */}
+      <div className="hidden md:flex apple-glass rounded-[22px] px-4 sm:px-5 py-3.5 items-center justify-between gap-4 flex-wrap">
         <div className="flex items-center gap-3 min-w-0">
           <button
             type="button"
@@ -262,8 +433,8 @@ export default function InvoiceDetail() {
         </div>
       </div>
 
-      {/* Apple Inspector 3-Card Summary Strip (Opaque Content Layer) */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-3.5">
+      {/* Apple Inspector 3-Card Summary Strip — DESKTOP (100% unchanged) */}
+      <div className="hidden md:grid grid-cols-1 lg:grid-cols-3 gap-3.5">
         {/* Card 1: Hero Financial Summary (Apple Wallet Style) */}
         <div className="apple-surface p-5 flex flex-col justify-between tabular-nums">
           <div>
@@ -402,7 +573,7 @@ export default function InvoiceDetail() {
       {/* macOS Quick Look / Preview Document Stage */}
       {pdfUrl ? (
         <div className="apple-surface overflow-hidden flex flex-col">
-          <div className="flex items-center justify-between px-4 sm:px-5 py-3 border-b border-black/[0.05] dark:border-white/[0.07] bg-[#fafafa]/90 dark:bg-white/[0.025] flex-wrap gap-2">
+          <div className="hidden md:flex items-center justify-between px-4 sm:px-5 py-3 border-b border-black/[0.05] dark:border-white/[0.07] bg-[#fafafa]/90 dark:bg-white/[0.025] flex-wrap gap-2">
             <div className="flex items-center gap-2.5">
               <span className="w-7 h-7 rounded-lg bg-[#f2f2f7] dark:bg-[#2c2c2e] flex items-center justify-center shrink-0">
                 <FileText className="w-3.5 h-3.5 text-[#1d1d1f] dark:text-[#f5f5f7]" />
@@ -451,7 +622,7 @@ export default function InvoiceDetail() {
           </div>
 
           <div
-            className="apple-doc-stage p-2 sm:p-5 overflow-x-auto"
+            className="apple-doc-stage p-0 md:p-5 overflow-x-auto"
             style={{ WebkitOverflowScrolling: "touch" }}
           >
             <div className="apple-doc-paper overflow-hidden max-w-5xl mx-auto">

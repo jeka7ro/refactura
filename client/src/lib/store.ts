@@ -677,12 +677,19 @@ export function formatDateTime(
   }).format(d);
 }
 
-export const invoiceStatusLabels: Record<InvoiceStatus, string> = {
+export const invoiceStatusLabels: Record<string, string> = {
   imported: "Importată",
   "re-invoiced": "Re-facturată",
+  refactured: "Re-facturată",
+  processed: "Procesată",
   partial: "Parțial",
   pending: "În așteptare",
   storno: "Storno",
+  draft: "Ciornă",
+  sent: "Trimisă",
+  paid: "Încasată",
+  overdue: "Restantă",
+  cancelled: "Anulată",
 };
 
 export const reInvoiceStatusLabels: Record<ReInvoiceStatus, string> = {
@@ -692,12 +699,19 @@ export const reInvoiceStatusLabels: Record<ReInvoiceStatus, string> = {
   overdue: "Restantă",
 };
 
-export const invoiceStatusColors: Record<InvoiceStatus, string> = {
+export const invoiceStatusColors: Record<string, string> = {
   imported: "bg-blue-50 text-blue-600 border-blue-200 dark:bg-blue-500/15 dark:text-blue-300 dark:border-blue-500/30",
   "re-invoiced": "bg-emerald-50 text-emerald-600 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30",
+  refactured: "bg-emerald-50 text-emerald-600 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30",
+  processed: "bg-emerald-50 text-emerald-600 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30",
   partial: "bg-amber-50 text-amber-600 border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30",
   pending: "bg-slate-50 text-slate-600 border-slate-200 dark:bg-white/[0.08] dark:text-slate-300 dark:border-white/[0.12]",
   storno: "bg-rose-50 text-rose-600 border-rose-200 dark:bg-rose-500/15 dark:text-rose-300 dark:border-rose-500/30",
+  draft: "bg-slate-50 text-slate-600 border-slate-200 dark:bg-white/[0.08] dark:text-slate-300 dark:border-white/[0.12]",
+  sent: "bg-blue-50 text-blue-600 border-blue-200 dark:bg-blue-500/15 dark:text-blue-300 dark:border-blue-500/30",
+  paid: "bg-emerald-50 text-emerald-600 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30",
+  overdue: "bg-rose-50 text-rose-600 border-rose-200 dark:bg-rose-500/15 dark:text-rose-300 dark:border-rose-500/30",
+  cancelled: "bg-slate-100 text-slate-500 border-slate-200 dark:bg-white/[0.06] dark:text-slate-400 dark:border-white/[0.10]",
 };
 
 export const reInvoiceStatusColors: Record<ReInvoiceStatus, string> = {
