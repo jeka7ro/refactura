@@ -1350,6 +1350,27 @@ export default function EmitInvoice() {
       return;
     }
 
+    const catalogBaseCur = (p as any).baseForeignCurrency as
+      | "EUR"
+      | "USD"
+      | "GBP"
+      | null
+      | undefined;
+    const catalogBasePrice = Number((p as any).baseForeignPrice || 0);
+    const catalogDynamic =
+      catalogBaseCur && catalogBasePrice > 0
+        ? computeDynamicClientProductPrice({
+            candidate: {
+              lastUnitPrice: parseFloat(p.defaultPrice) || 0,
+              lastInvoiceCurrency: String((p as any).currency || "RON"),
+              baseForeignCurrency: catalogBaseCur,
+              baseForeignPrice: catalogBasePrice,
+            },
+            targetCurrency: currency,
+            ratesToRon: bnrRatesForIssueDate,
+          })
+        : null;
+
     setLines(prev =>
       prev.map(l => {
         if (l.id === lineId) {
@@ -1367,15 +1388,27 @@ export default function EmitInvoice() {
             ...l,
             description: adaptedName,
             unit: p.unit || "buc",
-            unitPrice: parseFloat(p.defaultPrice) || parseFloat(String(l.unitPrice)) || 0,
+            unitPrice: catalogDynamic
+              ? catalogDynamic.unitPrice
+              : parseFloat(p.defaultPrice) || parseFloat(String(l.unitPrice)) || 0,
             vatRate: chosenVat,
-            baseForeignCurrency: null,
-            baseForeignPrice: null,
+            baseForeignCurrency: catalogBaseCur && catalogBasePrice > 0 ? catalogBaseCur : null,
+            baseForeignPrice: catalogBaseCur && catalogBasePrice > 0 ? catalogBasePrice : null,
           };
         }
         return l;
       })
     );
+    if (
+      catalogDynamic?.recalculatedFromForeign &&
+      catalogDynamic.foreignCurrency &&
+      catalogDynamic.appliedRate
+    ) {
+      ensureBnrRateNoteInMentiuni(
+        catalogDynamic.foreignCurrency,
+        catalogDynamic.appliedRate
+      );
+    }
     setFocusedLineId(null);
   };
 
@@ -2513,6 +2546,19 @@ export default function EmitInvoice() {
                                 p.name || "",
                                 issueDate
                               ).updatedDescription;
+                              const catDyn =
+                                p.baseForeignCurrency && Number(p.baseForeignPrice) > 0
+                                  ? computeDynamicClientProductPrice({
+                                      candidate: {
+                                        lastUnitPrice: parseFloat(p.defaultPrice) || 0,
+                                        lastInvoiceCurrency: String(p.currency || "RON"),
+                                        baseForeignCurrency: p.baseForeignCurrency,
+                                        baseForeignPrice: Number(p.baseForeignPrice),
+                                      },
+                                      targetCurrency: currency,
+                                      ratesToRon: bnrRatesForIssueDate,
+                                    })
+                                  : null;
                               return (
                                 <button
                                   key={`prod-${p.id}`}
@@ -2531,9 +2577,30 @@ export default function EmitInvoice() {
                                       <span className="inline-flex items-center px-1.5 py-0.5 rounded-md text-[10.5px] font-medium bg-[#0071e3]/10 text-[#0071e3] dark:text-[#409cff] border border-[#0071e3]/20">
                                         U.M: {p.unit || "buc"}
                                       </span>
-                                      <span className="font-medium text-[#1d1d1f] dark:text-[#f5f5f7]">
-                                        Preț salvat: {p.defaultPrice} {currency}
-                                      </span>
+                                      {catDyn &&
+                                      catDyn.recalculatedFromForeign &&
+                                      catDyn.foreignUnitPrice &&
+                                      catDyn.foreignCurrency ? (
+                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20">
+                                          {catDyn.foreignUnitPrice.toLocaleString("ro-RO", {
+                                            minimumFractionDigits: 2,
+                                            maximumFractionDigits: 2,
+                                          })}{" "}
+                                          {catDyn.foreignCurrency}
+                                          {catDyn.appliedRate && catDyn.appliedRate !== 1
+                                            ? ` × ${catDyn.appliedRate.toFixed(4)} = `
+                                            : " → "}
+                                          {catDyn.unitPrice.toLocaleString("ro-RO", {
+                                            minimumFractionDigits: 2,
+                                            maximumFractionDigits: 2,
+                                          })}{" "}
+                                          {currency}
+                                        </span>
+                                      ) : (
+                                        <span className="font-medium text-[#1d1d1f] dark:text-[#f5f5f7]">
+                                          Preț salvat: {p.defaultPrice} {currency}
+                                        </span>
+                                      )}
                                       {p.defaultVatRate !== undefined && (
                                         <span>TVA: {p.defaultVatRate}%</span>
                                       )}

@@ -26,6 +26,11 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
+import {
+  adaptRecurringDescriptionMonth,
+  canonicalizeRecurringProductKey,
+  computeDynamicClientProductPrice,
+} from "@shared/clientRecurringProducts";
 import InvoicePartialPaymentsModal from "@/components/InvoicePartialPaymentsModal";
 import { Switch } from "@/components/ui/switch";
 import {
@@ -62,6 +67,8 @@ interface RecurringLineDraft {
   unit: string;
   unitPrice: string;
   vatRate: string;
+  baseForeignCurrency?: "EUR" | "USD" | "GBP" | null;
+  baseForeignPrice?: number | null;
 }
 
 interface RecurringFormState {
@@ -130,7 +137,20 @@ function makeEmptyLine(): RecurringLineDraft {
     unit: "buc",
     unitPrice: "",
     vatRate: "21",
+    baseForeignCurrency: null,
+    baseForeignPrice: null,
   };
+}
+
+function deriveSubscriptionTitleFromDescription(desc: string): string {
+  const cleaned = String(desc || "")
+    .trim()
+    .replace(
+      /\s*[-–—]\s*(?:abonament\s+|luna\s+)?(?:ianuarie|februarie|martie|aprilie|mai|iunie|iulie|august|septembrie|octombrie|noiembrie|decembrie|january|february|march|april|may|june|july|august|september|octom?ber|november|december)(?:\s+20\d{2})?\s*$/i,
+      ""
+    )
+    .trim();
+  return cleaned || String(desc || "").trim();
 }
 
 function makeDefaultRecurringForm(): RecurringFormState {
@@ -238,9 +258,36 @@ export default function FacturiRecurentePlatiPage() {
   const payableSuppliersQuery = billingApi.listPayableSupplierInvoices.useQuery();
   const paymentLinksQuery = billingApi.getPaymentLinksConfig.useQuery();
   const clientsQuery = trpc.clients.list.useQuery();
+  const productsQuery = trpc.products.list.useQuery();
   const bnrQuery = trpc.system.getBnrRates.useQuery(undefined, {
     staleTime: 5 * 60 * 1000,
   });
+
+  // Per-client recurring products & catalog dropdown state in Recurring Modal
+  const [focusedRecurringLineUid, setFocusedRecurringLineUid] = useState<
+    string | null
+  >(null);
+  const [recurringCatalogQuery, setRecurringCatalogQuery] = useState("");
+  const [showAllRecurringCatalog, setShowAllRecurringCatalog] = useState(false);
+  const [recurringCatalogPage, setRecurringCatalogPage] = useState(1);
+
+  const hasRecurringClientFilter = Boolean(
+    recurringForm.clientId ||
+      recurringForm.clientCUI.trim().replace(/^RO/i, "").length >= 3 ||
+      recurringForm.clientName.trim().length >= 3
+  );
+
+  const clientProductsQuery = trpc.emittedInvoice.clientProducts.useQuery(
+    {
+      clientId: recurringForm.clientId || undefined,
+      clientCUI: recurringForm.clientCUI.trim() || undefined,
+      clientName: recurringForm.clientName.trim() || undefined,
+    },
+    {
+      enabled: showRecurringModal && hasRecurringClientFilter,
+      staleTime: 30 * 1000,
+    }
+  );
 
   // Reminder Config Local Form
   const [remEnabled, setRemEnabled] = useState(false);
@@ -437,9 +484,337 @@ export default function FacturiRecurentePlatiPage() {
   const overdueList: any[] = overdueQuery.data || [];
   const supplierList: any[] = payableSuppliersQuery.data || [];
   const clientsList: any[] = (clientsQuery.data as any[]) || [];
+  const savedProductsList: any[] = (productsQuery.data as any[]) || [];
 
-  const eurRate = bnrQuery.data?.rates?.EUR || 4.977;
-  const usdRate = bnrQuery.data?.rates?.USD || 4.55;
+  const eurRate = bnrQuery.data?.rates?.EUR || 5.337;
+  const usdRate = bnrQuery.data?.rates?.USD || 4.7571;
+  const gbpRate = bnrQuery.data?.rates?.GBP || 6.3104;
+
+  const bnrRatesForNextRun = useMemo(() => {
+    const bnrData: any = bnrQuery.data;
+    const targetDate = recurringForm.nextRunDate;
+    const resolveCur = (cur: "EUR" | "USD" | "GBP", fallback: number) => {
+      if (!bnrData) return fallback;
+      let r = Number(bnrData.rates?.[cur]) || fallback;
+      if (
+        targetDate &&
+        Array.isArray(bnrData.history) &&
+        bnrData.history.length > 0
+      ) {
+        let matched = bnrData.history.find((h: any) => h.date === targetDate);
+        if (!matched) {
+          const sortedPrior = [...bnrData.history]
+            .filter((h: any) => h.date <= targetDate)
+            .sort((a: any, b: any) => b.date.localeCompare(a.date));
+          if (sortedPrior.length > 0) matched = sortedPrior[0];
+        }
+        if (matched && Number(matched[cur]) > 0) {
+          r = Number(matched[cur]);
+        }
+      }
+      return r;
+    };
+    return {
+      EUR: resolveCur("EUR", eurRate),
+      USD: resolveCur("USD", usdRate),
+      GBP: resolveCur("GBP", gbpRate),
+    } as Record<string, number | undefined>;
+  }, [
+    bnrQuery.data,
+    recurringForm.nextRunDate,
+    eurRate,
+    usdRate,
+    gbpRate,
+  ]);
+
+  useEffect(() => {
+    setShowAllRecurringCatalog(false);
+    setRecurringCatalogPage(1);
+  }, [
+    recurringForm.clientId,
+    recurringForm.clientCUI,
+    recurringForm.clientName,
+  ]);
+
+  useEffect(() => {
+    setRecurringCatalogPage(1);
+  }, [recurringCatalogQuery, focusedRecurringLineUid]);
+
+  // Keep recurring line months & EUR/USD/GBP base prices dynamically synced when nextRunDate, currency, or BNR rate changes
+  useEffect(() => {
+    if (!showRecurringModal) return;
+    setRecurringForm((prev) => {
+      let changed = false;
+      const nextLines = prev.lines.map((l) => {
+        let nextDesc = l.description;
+        let nextPrice = l.unitPrice;
+        if (l.description && l.description.trim()) {
+          const adapted = adaptRecurringDescriptionMonth(
+            l.description,
+            prev.nextRunDate
+          );
+          if (
+            adapted.hadMonthPattern &&
+            adapted.updatedDescription !== l.description
+          ) {
+            nextDesc = adapted.updatedDescription;
+            changed = true;
+          }
+        }
+        if (
+          l.baseForeignCurrency &&
+          l.baseForeignPrice &&
+          l.baseForeignPrice > 0
+        ) {
+          const dyn = computeDynamicClientProductPrice({
+            candidate: {
+              lastUnitPrice:
+                parseFloat(String(l.unitPrice).replace(",", ".")) || 0,
+              lastInvoiceCurrency: prev.currency,
+              baseForeignCurrency: l.baseForeignCurrency,
+              baseForeignPrice: l.baseForeignPrice,
+            },
+            targetCurrency: prev.currency,
+            ratesToRon: bnrRatesForNextRun,
+          });
+          const curNum = parseFloat(String(l.unitPrice).replace(",", ".")) || 0;
+          if (Math.abs(curNum - dyn.unitPrice) >= 0.005) {
+            nextPrice = String(dyn.unitPrice);
+            changed = true;
+          }
+        }
+        return nextDesc !== l.description || nextPrice !== l.unitPrice
+          ? { ...l, description: nextDesc, unitPrice: nextPrice }
+          : l;
+      });
+      return changed ? { ...prev, lines: nextLines } : prev;
+    });
+  }, [
+    showRecurringModal,
+    recurringForm.nextRunDate,
+    recurringForm.currency,
+    bnrRatesForNextRun,
+  ]);
+
+  const enrichedClientProducts = useMemo(() => {
+    const raw = clientProductsQuery.data?.products || [];
+    return raw.map((item: any) => {
+      const adapted = adaptRecurringDescriptionMonth(
+        item.rawDescription,
+        recurringForm.nextRunDate
+      );
+      const dynamicPrice = computeDynamicClientProductPrice({
+        candidate: item,
+        targetCurrency: recurringForm.currency,
+        ratesToRon: bnrRatesForNextRun,
+      });
+      return {
+        ...item,
+        adaptedDescription: adapted.updatedDescription,
+        hadMonthPattern: adapted.hadMonthPattern,
+        dynamicPrice,
+      };
+    });
+  }, [
+    clientProductsQuery.data?.products,
+    recurringForm.nextRunDate,
+    recurringForm.currency,
+    bnrRatesForNextRun,
+  ]);
+
+  const filteredClientProducts = useMemo(() => {
+    const q = (recurringCatalogQuery || "").trim().toLowerCase();
+    if (!q) return enrichedClientProducts;
+    return enrichedClientProducts.filter(
+      (item: any) =>
+        item.adaptedDescription.toLowerCase().includes(q) ||
+        item.rawDescription.toLowerCase().includes(q) ||
+        (item.unit && item.unit.toLowerCase().includes(q))
+    );
+  }, [enrichedClientProducts, recurringCatalogQuery]);
+
+  const filteredCatalogProducts = useMemo(() => {
+    const q = (recurringCatalogQuery || "").trim().toLowerCase();
+    if (!q) return savedProductsList;
+    return savedProductsList.filter(
+      (p: any) =>
+        (p.name && p.name.toLowerCase().includes(q)) ||
+        (p.unit && p.unit.toLowerCase().includes(q)) ||
+        (p.category && p.category.toLowerCase().includes(q))
+    );
+  }, [savedProductsList, recurringCatalogQuery]);
+
+  const RECURRING_CATALOG_PER_PAGE = 8;
+  const totalRecurringCatalogPages =
+    Math.ceil(filteredCatalogProducts.length / RECURRING_CATALOG_PER_PAGE) || 1;
+  const paginatedRecurringCatalog = useMemo(() => {
+    const start = (recurringCatalogPage - 1) * RECURRING_CATALOG_PER_PAGE;
+    return filteredCatalogProducts.slice(
+      start,
+      start + RECURRING_CATALOG_PER_PAGE
+    );
+  }, [filteredCatalogProducts, recurringCatalogPage]);
+
+  const handleSelectClientProductForRecurringLine = (
+    lineUid: string,
+    item: any
+  ) => {
+    const chosenVat =
+      item.vatRate !== undefined &&
+      item.vatRate !== null &&
+      !isNaN(Number(item.vatRate))
+        ? String(Math.round(Number(item.vatRate)))
+        : "21";
+
+    setRecurringForm((prev) => {
+      const autoTitle = prev.title.trim()
+        ? prev.title
+        : deriveSubscriptionTitleFromDescription(item.adaptedDescription);
+      return {
+        ...prev,
+        title: autoTitle,
+        lines: prev.lines.map((l) =>
+          l.uid === lineUid
+            ? {
+                ...l,
+                description: item.adaptedDescription,
+                quantity: String(item.defaultQuantity || 1),
+                unit: item.unit || "buc",
+                unitPrice: String(item.dynamicPrice.unitPrice),
+                vatRate: chosenVat,
+                baseForeignCurrency: item.baseForeignCurrency || null,
+                baseForeignPrice: item.baseForeignPrice || null,
+              }
+            : l
+        ),
+      };
+    });
+    setFocusedRecurringLineUid(null);
+    setRecurringCatalogQuery("");
+  };
+
+  const handleSelectCatalogProductForRecurringLine = (
+    lineUid: string,
+    p: any
+  ) => {
+    const matchedClientItem = enrichedClientProducts.find(
+      (ci: any) =>
+        canonicalizeRecurringProductKey(ci.rawDescription) ===
+        canonicalizeRecurringProductKey(p.name || "")
+    );
+    if (matchedClientItem) {
+      handleSelectClientProductForRecurringLine(lineUid, matchedClientItem);
+      return;
+    }
+
+    const adaptedName = adaptRecurringDescriptionMonth(
+      p.name || "",
+      recurringForm.nextRunDate
+    ).updatedDescription;
+    const baseCur = (p.baseForeignCurrency || null) as
+      | "EUR"
+      | "USD"
+      | "GBP"
+      | null;
+    const basePrice = Number(p.baseForeignPrice || 0);
+    const catDyn =
+      baseCur && basePrice > 0
+        ? computeDynamicClientProductPrice({
+            candidate: {
+              lastUnitPrice: parseFloat(p.defaultPrice) || 0,
+              lastInvoiceCurrency: String(p.currency || "RON"),
+              baseForeignCurrency: baseCur,
+              baseForeignPrice: basePrice,
+            },
+            targetCurrency: recurringForm.currency,
+            ratesToRon: bnrRatesForNextRun,
+          })
+        : null;
+
+    const chosenVat =
+      p.defaultVatRate !== undefined &&
+      p.defaultVatRate !== null &&
+      !isNaN(Number(p.defaultVatRate))
+        ? String(Math.round(Number(p.defaultVatRate)))
+        : "21";
+
+    setRecurringForm((prev) => {
+      const autoTitle = prev.title.trim()
+        ? prev.title
+        : deriveSubscriptionTitleFromDescription(adaptedName);
+      return {
+        ...prev,
+        title: autoTitle,
+        lines: prev.lines.map((l) =>
+          l.uid === lineUid
+            ? {
+                ...l,
+                description: adaptedName,
+                unit: p.unit || "buc",
+                unitPrice: String(
+                  catDyn ? catDyn.unitPrice : parseFloat(p.defaultPrice) || 0
+                ),
+                vatRate: chosenVat,
+                baseForeignCurrency: baseCur && basePrice > 0 ? baseCur : null,
+                baseForeignPrice: baseCur && basePrice > 0 ? basePrice : null,
+              }
+            : l
+        ),
+      };
+    });
+    setFocusedRecurringLineUid(null);
+    setRecurringCatalogQuery("");
+  };
+
+  const handleApplyAllLatestClientLinesToRecurring = () => {
+    const latest = clientProductsQuery.data?.latestInvoice;
+    if (!latest || !Array.isArray(latest.lines) || latest.lines.length === 0)
+      return;
+
+    setRecurringForm((prev) => {
+      const targetCur =
+        latest.currency &&
+        ["RON", "EUR", "USD", "GBP"].includes(latest.currency)
+          ? latest.currency
+          : prev.currency;
+      const builtLines: RecurringLineDraft[] = latest.lines.map(
+        (item: any, idx: number) => {
+          const adapted = adaptRecurringDescriptionMonth(
+            item.rawDescription,
+            prev.nextRunDate
+          );
+          const dyn = computeDynamicClientProductPrice({
+            candidate: item,
+            targetCurrency: targetCur,
+            ratesToRon: bnrRatesForNextRun,
+          });
+          return {
+            uid: `latest-${Date.now()}-${idx}`,
+            description: adapted.updatedDescription,
+            quantity: String(item.defaultQuantity || 1),
+            unit: item.unit || "buc",
+            unitPrice: String(dyn.unitPrice),
+            vatRate: String(
+              Number.isFinite(Number(item.vatRate))
+                ? Math.round(Number(item.vatRate))
+                : 21
+            ),
+            baseForeignCurrency: item.baseForeignCurrency || null,
+            baseForeignPrice: item.baseForeignPrice || null,
+          };
+        }
+      );
+      const firstDesc = builtLines[0]?.description || "";
+      return {
+        ...prev,
+        currency: targetCur,
+        title: prev.title.trim()
+          ? prev.title
+          : deriveSubscriptionTitleFromDescription(firstDesc),
+        lines: builtLines,
+      };
+    });
+  };
 
   const recurringStats = useMemo(() => {
     const active = recurringList.filter((r) => r.isActive);
@@ -653,6 +1028,16 @@ export default function FacturiRecurentePlatiPage() {
               unit: String(l.unit || "buc"),
               unitPrice: String(l.unitPrice ?? 0),
               vatRate: String(l.vatRate ?? 21),
+              baseForeignCurrency:
+                l.baseForeignCurrency === "EUR" ||
+                l.baseForeignCurrency === "USD" ||
+                l.baseForeignCurrency === "GBP"
+                  ? l.baseForeignCurrency
+                  : null,
+              baseForeignPrice:
+                Number(l.baseForeignPrice) > 0
+                  ? Number(l.baseForeignPrice)
+                  : null,
             }))
           : [makeEmptyLine()],
     });
@@ -720,6 +1105,14 @@ export default function FacturiRecurentePlatiPage() {
           l.vatRate.trim() === ""
             ? 21
             : parseFloat(String(l.vatRate).replace(",", ".")) || 0,
+        baseForeignCurrency:
+          l.baseForeignCurrency && l.baseForeignPrice && l.baseForeignPrice > 0
+            ? l.baseForeignCurrency
+            : null,
+        baseForeignPrice:
+          l.baseForeignCurrency && l.baseForeignPrice && l.baseForeignPrice > 0
+            ? Number(l.baseForeignPrice)
+            : null,
       }))
       .filter((l) => l.description.length > 0 && l.quantity > 0);
 
@@ -2675,12 +3068,110 @@ export default function FacturiRecurentePlatiPage() {
                       lines: [...p.lines, makeEmptyLine()],
                     }))
                   }
-                  className="apple-btn-glass h-8 px-3 rounded-full text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] inline-flex items-center gap-1 shrink-0 cursor-pointer touch-manipulation"
+                  title="Adaugă linie"
+                  aria-label="Adaugă linie"
+                  className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] shrink-0 cursor-pointer touch-manipulation"
                 >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Linie</span>
+                  <Plus className="w-4 h-4" />
                 </button>
               </div>
+
+              {hasRecurringClientFilter && enrichedClientProducts.length > 0 && (
+                <div className="rounded-xl bg-[#0071e3]/[0.06] dark:bg-[#0a84ff]/[0.12] border border-[#0071e3]/15 dark:border-[#0a84ff]/25 p-2.5 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="text-[11.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">
+                      Produse pentru {recurringForm.clientName || "client"} (
+                      {enrichedClientProducts.length})
+                    </span>
+                    {(clientProductsQuery.data?.latestInvoice?.lines?.length ??
+                      0) > 1 && (
+                      <button
+                        type="button"
+                        onClick={handleApplyAllLatestClientLinesToRecurring}
+                        className="text-[11px] font-semibold text-[#0071e3] dark:text-[#409cff] hover:underline cursor-pointer"
+                      >
+                        Preia toate din{" "}
+                        {clientProductsQuery.data?.latestInvoice?.invoiceNumber}
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {enrichedClientProducts.map((cp: any) => {
+                      const targetUid =
+                        focusedRecurringLineUid ||
+                        recurringForm.lines.find((l) => !l.description.trim())
+                          ?.uid ||
+                        recurringForm.lines[recurringForm.lines.length - 1]
+                          ?.uid;
+                      return (
+                        <button
+                          key={`quick-cp-${cp.key}`}
+                          type="button"
+                          onClick={() => {
+                            if (targetUid) {
+                              handleSelectClientProductForRecurringLine(
+                                targetUid,
+                                cp
+                              );
+                            }
+                          }}
+                          className="text-left px-2.5 py-1.5 rounded-xl bg-white dark:bg-[#1c1c1e] border border-black/[0.07] dark:border-white/[0.10] hover:border-[#0071e3] transition-colors cursor-pointer max-w-full min-w-0"
+                        >
+                          <div className="text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] break-words leading-snug">
+                            {cp.adaptedDescription}
+                          </div>
+                          <div className="flex items-center gap-1.5 mt-0.5 text-[11px] font-sans tabular-nums flex-wrap">
+                            <span className="text-[#0071e3] dark:text-[#409cff] font-medium">
+                              {cp.defaultQuantity} {cp.unit || "buc"}
+                            </span>
+                            <span className="text-[#8e8e93]">·</span>
+                            {cp.dynamicPrice.recalculatedFromForeign &&
+                            cp.dynamicPrice.foreignUnitPrice &&
+                            cp.dynamicPrice.foreignCurrency ? (
+                              <span className="font-semibold text-emerald-700 dark:text-emerald-300">
+                                {cp.dynamicPrice.foreignUnitPrice.toLocaleString(
+                                  "ro-RO",
+                                  {
+                                    minimumFractionDigits: 2,
+                                    maximumFractionDigits: 2,
+                                  }
+                                )}{" "}
+                                {cp.dynamicPrice.foreignCurrency}
+                                {cp.dynamicPrice.appliedRate &&
+                                cp.dynamicPrice.appliedRate !== 1
+                                  ? ` × ${cp.dynamicPrice.appliedRate.toFixed(4)} = `
+                                  : " → "}
+                                {cp.dynamicPrice.unitPrice.toLocaleString(
+                                  "ro-RO",
+                                  {
+                                    minimumFractionDigits: 2,
+                                    maximumFractionDigits: 2,
+                                  }
+                                )}{" "}
+                                {recurringForm.currency}
+                              </span>
+                            ) : (
+                              <span className="font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">
+                                {cp.dynamicPrice.unitPrice.toLocaleString(
+                                  "ro-RO",
+                                  {
+                                    minimumFractionDigits: 2,
+                                    maximumFractionDigits: 2,
+                                  }
+                                )}{" "}
+                                {recurringForm.currency}
+                              </span>
+                            )}
+                            <span className="text-[#8e8e93]">
+                              · TVA {cp.vatRate}%
+                            </span>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               <div className="space-y-2.5">
                 {recurringForm.lines.map((line, idx) => (
@@ -2688,21 +3179,33 @@ export default function FacturiRecurentePlatiPage() {
                     key={line.uid}
                     className="rounded-xl bg-[#f5f5f7] dark:bg-[#2c2c2e]/70 p-2.5 space-y-2"
                   >
-                    <div className="flex items-center gap-2 min-w-0">
+                    <div className="relative flex items-center gap-2 min-w-0">
                       <input
                         type="text"
                         required
                         value={line.description}
-                        onChange={(e) =>
+                        onFocus={() => {
+                          setFocusedRecurringLineUid(line.uid);
+                          setRecurringCatalogQuery("");
+                        }}
+                        onBlur={() =>
+                          setTimeout(() => {
+                            setFocusedRecurringLineUid((cur) =>
+                              cur === line.uid ? null : cur
+                            );
+                          }, 200)
+                        }
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setFocusedRecurringLineUid(line.uid);
+                          setRecurringCatalogQuery(val);
                           setRecurringForm((p) => ({
                             ...p,
                             lines: p.lines.map((item, i) =>
-                              i === idx
-                                ? { ...item, description: e.target.value }
-                                : item
+                              i === idx ? { ...item, description: val } : item
                             ),
-                          }))
-                        }
+                          }));
+                        }}
                         placeholder="Descriere serviciu / produs..."
                         className="apple-input bg-white dark:bg-[#1c1c1e] flex-1 min-w-0 h-9 px-3 text-[16px] md:text-[13px] touch-manipulation"
                       />
@@ -2722,6 +3225,310 @@ export default function FacturiRecurentePlatiPage() {
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       )}
+
+                      {focusedRecurringLineUid === line.uid &&
+                        ((hasRecurringClientFilter &&
+                          enrichedClientProducts.length > 0) ||
+                          filteredCatalogProducts.length > 0) && (
+                          <div
+                            onMouseDown={(e) => e.stopPropagation()}
+                            className="absolute top-10 left-0 right-0 z-50 bg-white dark:bg-[#1c1c1e] border border-black/[0.08] dark:border-white/[0.12] shadow-2xl rounded-2xl overflow-hidden flex flex-col"
+                          >
+                            {hasRecurringClientFilter &&
+                            enrichedClientProducts.length > 0 &&
+                            !showAllRecurringCatalog ? (
+                              <div className="flex flex-col">
+                                <div className="px-3.5 py-2 bg-[#f2f2f7] dark:bg-[#2c2c2e] text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] flex items-center justify-between gap-2 border-b border-black/[0.06] dark:border-white/[0.08] select-none flex-wrap">
+                                  <span className="font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] truncate">
+                                    Produse pentru{" "}
+                                    {recurringForm.clientName || "client"} (
+                                    {filteredClientProducts.length})
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onMouseDown={(e) => {
+                                      e.preventDefault();
+                                      setShowAllRecurringCatalog(true);
+                                      setRecurringCatalogPage(1);
+                                    }}
+                                    className="text-[11px] font-semibold text-[#0071e3] dark:text-[#409cff] hover:underline cursor-pointer shrink-0"
+                                  >
+                                    Vezi tot catalogul (
+                                    {filteredCatalogProducts.length})
+                                  </button>
+                                </div>
+
+                                {filteredClientProducts.length === 0 ? (
+                                  <div className="p-3.5 text-[12.5px] text-[#6e6e73] dark:text-[#98989d] flex items-center justify-between gap-2 flex-wrap">
+                                    <span>
+                                      Niciun produs al clientului nu corespunde
+                                      căutării.
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onMouseDown={(e) => {
+                                        e.preventDefault();
+                                        setShowAllRecurringCatalog(true);
+                                      }}
+                                      className="text-[#0071e3] dark:text-[#409cff] font-semibold hover:underline cursor-pointer shrink-0"
+                                    >
+                                      Caută în tot catalogul
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <div className="divide-y divide-black/[0.045] dark:divide-white/[0.06] max-h-64 overflow-y-auto overscroll-contain">
+                                    {filteredClientProducts.map((cp: any) => (
+                                      <button
+                                        key={`rec-cp-${cp.key}`}
+                                        type="button"
+                                        onMouseDown={(e) => {
+                                          e.preventDefault();
+                                          handleSelectClientProductForRecurringLine(
+                                            line.uid,
+                                            cp
+                                          );
+                                        }}
+                                        className="w-full text-left px-3.5 py-2.5 hover:bg-[#f2f2f7] dark:hover:bg-[#2c2c2e] transition-colors flex items-center justify-between gap-3 group cursor-pointer"
+                                      >
+                                        <div className="flex-1 min-w-0">
+                                          <div className="text-[13px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] whitespace-normal break-words leading-snug">
+                                            {cp.adaptedDescription}
+                                          </div>
+                                          <div className="flex items-center gap-2 mt-1 text-[11.5px] text-[#6e6e73] dark:text-[#98989d] flex-wrap font-sans tabular-nums">
+                                            <span className="inline-flex items-center px-1.5 py-0.5 rounded-md text-[10.5px] font-medium bg-[#0071e3]/10 text-[#0071e3] dark:text-[#409cff] border border-[#0071e3]/20">
+                                              Cant: {cp.defaultQuantity}{" "}
+                                              {cp.unit || "buc"}
+                                            </span>
+                                            {cp.dynamicPrice
+                                              .recalculatedFromForeign &&
+                                            cp.dynamicPrice.foreignUnitPrice &&
+                                            cp.dynamicPrice.foreignCurrency ? (
+                                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20">
+                                                {cp.dynamicPrice.foreignUnitPrice.toLocaleString(
+                                                  "ro-RO",
+                                                  {
+                                                    minimumFractionDigits: 2,
+                                                    maximumFractionDigits: 2,
+                                                  }
+                                                )}{" "}
+                                                {cp.dynamicPrice.foreignCurrency}
+                                                {cp.dynamicPrice.appliedRate &&
+                                                cp.dynamicPrice.appliedRate !== 1
+                                                  ? ` × ${cp.dynamicPrice.appliedRate.toFixed(4)} = `
+                                                  : " → "}
+                                                {cp.dynamicPrice.unitPrice.toLocaleString(
+                                                  "ro-RO",
+                                                  {
+                                                    minimumFractionDigits: 2,
+                                                    maximumFractionDigits: 2,
+                                                  }
+                                                )}{" "}
+                                                {recurringForm.currency}
+                                              </span>
+                                            ) : (
+                                              <span className="font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">
+                                                Preț:{" "}
+                                                {cp.dynamicPrice.unitPrice.toLocaleString(
+                                                  "ro-RO",
+                                                  {
+                                                    minimumFractionDigits: 2,
+                                                    maximumFractionDigits: 2,
+                                                  }
+                                                )}{" "}
+                                                {recurringForm.currency}
+                                              </span>
+                                            )}
+                                            <span>TVA: {cp.vatRate}%</span>
+                                            {cp.lastInvoiceNumber && (
+                                              <span className="text-[11px] text-[#8e8e93]">
+                                                din {cp.lastInvoiceNumber}
+                                              </span>
+                                            )}
+                                          </div>
+                                        </div>
+                                        <span className="text-[11.5px] text-[#0071e3] dark:text-[#409cff] font-semibold whitespace-nowrap px-2.5 py-1 rounded-full bg-[#0071e3]/10 border border-[#0071e3]/20 group-hover:bg-[#0071e3] group-hover:text-white transition-colors shrink-0">
+                                          Selectează &rarr;
+                                        </span>
+                                      </button>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            ) : (
+                              filteredCatalogProducts.length > 0 && (
+                                <div className="flex flex-col">
+                                  <div className="px-3.5 py-2 bg-[#f2f2f7] dark:bg-[#2c2c2e] text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] flex items-center justify-between gap-2 border-b border-black/[0.06] dark:border-white/[0.08] select-none flex-wrap">
+                                    <span className="flex items-center gap-1.5">
+                                      <span className="font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">
+                                        Toate produsele salvate (
+                                        {filteredCatalogProducts.length})
+                                      </span>
+                                      {totalRecurringCatalogPages > 1 && (
+                                        <span className="text-[#8e8e93] font-normal text-[11px] font-sans tabular-nums">
+                                          (pag. {recurringCatalogPage}/
+                                          {totalRecurringCatalogPages})
+                                        </span>
+                                      )}
+                                    </span>
+                                    {hasRecurringClientFilter &&
+                                      enrichedClientProducts.length > 0 && (
+                                        <button
+                                          type="button"
+                                          onMouseDown={(e) => {
+                                            e.preventDefault();
+                                            setShowAllRecurringCatalog(false);
+                                          }}
+                                          className="text-[11px] font-semibold text-[#0071e3] dark:text-[#409cff] hover:underline cursor-pointer shrink-0"
+                                        >
+                                          Doar produsele clientului (
+                                          {enrichedClientProducts.length})
+                                        </button>
+                                      )}
+                                  </div>
+
+                                  <div className="divide-y divide-black/[0.045] dark:divide-white/[0.06] max-h-64 overflow-y-auto overscroll-contain">
+                                    {paginatedRecurringCatalog.map((p: any) => {
+                                      const adaptedCatalogName =
+                                        adaptRecurringDescriptionMonth(
+                                          p.name || "",
+                                          recurringForm.nextRunDate
+                                        ).updatedDescription;
+                                      const catDyn =
+                                        p.baseForeignCurrency &&
+                                        Number(p.baseForeignPrice) > 0
+                                          ? computeDynamicClientProductPrice({
+                                              candidate: {
+                                                lastUnitPrice:
+                                                  parseFloat(p.defaultPrice) ||
+                                                  0,
+                                                lastInvoiceCurrency: String(
+                                                  p.currency || "RON"
+                                                ),
+                                                baseForeignCurrency:
+                                                  p.baseForeignCurrency,
+                                                baseForeignPrice: Number(
+                                                  p.baseForeignPrice
+                                                ),
+                                              },
+                                              targetCurrency:
+                                                recurringForm.currency,
+                                              ratesToRon: bnrRatesForNextRun,
+                                            })
+                                          : null;
+                                      return (
+                                        <button
+                                          key={`rec-cat-${p.id}`}
+                                          type="button"
+                                          onMouseDown={(e) => {
+                                            e.preventDefault();
+                                            handleSelectCatalogProductForRecurringLine(
+                                              line.uid,
+                                              p
+                                            );
+                                          }}
+                                          className="w-full text-left px-3.5 py-2.5 hover:bg-[#f2f2f7] dark:hover:bg-[#2c2c2e] transition-colors flex items-center justify-between gap-3 group cursor-pointer"
+                                        >
+                                          <div className="flex-1 min-w-0">
+                                            <div className="text-[13px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] whitespace-normal break-words leading-snug">
+                                              {adaptedCatalogName}
+                                            </div>
+                                            <div className="flex items-center gap-2 mt-1 text-[11.5px] text-[#6e6e73] dark:text-[#98989d] flex-wrap font-sans tabular-nums">
+                                              <span className="inline-flex items-center px-1.5 py-0.5 rounded-md text-[10.5px] font-medium bg-[#0071e3]/10 text-[#0071e3] dark:text-[#409cff] border border-[#0071e3]/20">
+                                                U.M: {p.unit || "buc"}
+                                              </span>
+                                              {catDyn &&
+                                              catDyn.recalculatedFromForeign &&
+                                              catDyn.foreignUnitPrice &&
+                                              catDyn.foreignCurrency ? (
+                                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20">
+                                                  {catDyn.foreignUnitPrice.toLocaleString(
+                                                    "ro-RO",
+                                                    {
+                                                      minimumFractionDigits: 2,
+                                                      maximumFractionDigits: 2,
+                                                    }
+                                                  )}{" "}
+                                                  {catDyn.foreignCurrency}
+                                                  {catDyn.appliedRate &&
+                                                  catDyn.appliedRate !== 1
+                                                    ? ` × ${catDyn.appliedRate.toFixed(4)} = `
+                                                    : " → "}
+                                                  {catDyn.unitPrice.toLocaleString(
+                                                    "ro-RO",
+                                                    {
+                                                      minimumFractionDigits: 2,
+                                                      maximumFractionDigits: 2,
+                                                    }
+                                                  )}{" "}
+                                                  {recurringForm.currency}
+                                                </span>
+                                              ) : (
+                                                <span className="font-medium text-[#1d1d1f] dark:text-[#f5f5f7]">
+                                                  Preț salvat: {p.defaultPrice}{" "}
+                                                  {recurringForm.currency}
+                                                </span>
+                                              )}
+                                              {p.defaultVatRate !==
+                                                undefined && (
+                                                <span>
+                                                  TVA: {p.defaultVatRate}%
+                                                </span>
+                                              )}
+                                            </div>
+                                          </div>
+                                          <span className="text-[11.5px] text-[#0071e3] dark:text-[#409cff] font-semibold whitespace-nowrap px-2.5 py-1 rounded-full bg-[#0071e3]/10 border border-[#0071e3]/20 group-hover:bg-[#0071e3] group-hover:text-white transition-colors shrink-0">
+                                            Selectează &rarr;
+                                          </span>
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+
+                                  {totalRecurringCatalogPages > 1 && (
+                                    <div className="px-3.5 py-2 bg-[#f2f2f7] dark:bg-[#2c2c2e] border-t border-black/[0.06] dark:border-white/[0.08] flex items-center justify-between text-[11.5px] font-sans tabular-nums">
+                                      <button
+                                        type="button"
+                                        disabled={recurringCatalogPage <= 1}
+                                        onMouseDown={(e) => {
+                                          e.preventDefault();
+                                          setRecurringCatalogPage((p) =>
+                                            Math.max(1, p - 1)
+                                          );
+                                        }}
+                                        className="font-semibold text-[#0071e3] dark:text-[#409cff] disabled:opacity-40 cursor-pointer"
+                                      >
+                                        &larr; Precedenta
+                                      </button>
+                                      <span className="text-[#6e6e73] dark:text-[#98989d]">
+                                        Pagina {recurringCatalogPage} din{" "}
+                                        {totalRecurringCatalogPages}
+                                      </span>
+                                      <button
+                                        type="button"
+                                        disabled={
+                                          recurringCatalogPage >=
+                                          totalRecurringCatalogPages
+                                        }
+                                        onMouseDown={(e) => {
+                                          e.preventDefault();
+                                          setRecurringCatalogPage((p) =>
+                                            Math.min(
+                                              totalRecurringCatalogPages,
+                                              p + 1
+                                            )
+                                          );
+                                        }}
+                                        className="font-semibold text-[#0071e3] dark:text-[#409cff] disabled:opacity-40 cursor-pointer"
+                                      >
+                                        Următoarea &rarr;
+                                      </button>
+                                    </div>
+                                  )}
+                                </div>
+                              )
+                            )}
+                          </div>
+                        )}
                     </div>
 
                     <div className="grid grid-cols-4 gap-2 min-w-0">
@@ -2784,7 +3591,12 @@ export default function FacturiRecurentePlatiPage() {
                               ...p,
                               lines: p.lines.map((item, i) =>
                                 i === idx
-                                  ? { ...item, unitPrice: e.target.value }
+                                  ? {
+                                      ...item,
+                                      unitPrice: e.target.value,
+                                      baseForeignCurrency: null,
+                                      baseForeignPrice: null,
+                                    }
                                   : item
                               ),
                             }))
@@ -2821,6 +3633,29 @@ export default function FacturiRecurentePlatiPage() {
                         </select>
                       </div>
                     </div>
+
+                    {line.baseForeignCurrency &&
+                      line.baseForeignPrice &&
+                      line.baseForeignPrice > 0 &&
+                      recurringForm.currency === "RON" && (
+                        <div className="flex items-center justify-between gap-2 px-2.5 py-1 rounded-lg bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20 text-[11px] font-medium font-sans tabular-nums">
+                          <span>
+                            Preț contractual:{" "}
+                            <strong>
+                              {Number(line.baseForeignPrice).toLocaleString(
+                                "ro-RO",
+                                {
+                                  minimumFractionDigits: 2,
+                                  maximumFractionDigits: 2,
+                                }
+                              )}{" "}
+                              {line.baseForeignCurrency}
+                            </strong>{" "}
+                            · se recalculează automat în RON la cursul BNR din
+                            ziua fiecărei emiteri
+                          </span>
+                        </div>
+                      )}
                   </div>
                 ))}
               </div>

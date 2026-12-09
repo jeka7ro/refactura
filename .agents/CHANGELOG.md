@@ -1,5 +1,20 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-09 16:26 — Produse per client + catalog general cu luna curentă de abonament și prețuri contractuale în EUR (conversie automată BNR) în Abonamente Recurente și Proforme & Avize + buton circular icon-only `+` la adăugare linie
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **Abonamente Recurente (`client/src/pages/FacturiRecurentePlatiPage.tsx`, `server/billingAutomationService.ts`, `server/billingAutomationRouter.ts`):**
+    - Integrat `trpc.emittedInvoice.clientProducts` + `trpc.products.list` în modalul **Abonament recurent** (atât ca panou de selecție rapidă `Produse pentru <Client>` imediat după alegerea clientului, cât și ca dropdown la click/căutare în `Descriere serviciu / produs...`, cu comutare `Vezi tot catalogul`), identic cu `EmitInvoice.tsx`.
+    - Adaptat automat luna și anul din denumirea produsului la luna din `Următoarea emitere` (`adaptRecurringDescriptionMonth`, ex. `Abonament lunar servicii Smart QR Pontaj - Decembrie 2026`), completat automat `Titlu abonament` (dacă este gol), `UM` (ex. `pers`), `TVA %` și prețul calculat din baza contractuală în EUR la cursul BNR al zilei (`200,00 EUR × 5,3494 = 1.069,88 RON`, sau `200` direct când `Monedă contract = EUR`).
+    - Salvat `baseForeignCurrency` și `baseForeignPrice` pe liniile șablonului recurent astfel încât `executeRecurringTemplateNow` să recalculeze automat în fiecare lună viitoare prețul în `RON` la cursul oficial BNR din ziua emiterii și să înscrie mențiunea de curs BNR pe factură.
+    - Înlocuit butonul cu text `+ Linie` din antetul secțiunii `Linii produse / servicii` cu buton rotund icon-only (`w-8 h-8 rounded-full`, zero text).
+  - **Proforme & Avize (`client/src/pages/ProformeAvizePage.tsx`) și Catalog General (`server/routers.ts`, `client/src/pages/EmitInvoice.tsx`):**
+    - Integrat același dropdown `Produse pentru <Client>` + `Vezi tot catalogul` cu luna curentă, unitatea `pers` și conversie dinamică EUR → RON la cursul BNR (+ notă automată de curs BNR în `Observații`) în editorul de **Proforme & Avize**.
+    - Îmbogățit `products.list` pe server cu prețurile de bază în EUR/USD/GBP extrase din facturile emise ale tenantului (29 produse cu bază EUR), disponibile acum și la navigarea în `Vezi tot catalogul`.
+- **Fișiere:** `client/src/pages/{FacturiRecurentePlatiPage.tsx,ProformeAvizePage.tsx,EmitInvoice.tsx}`, `server/{billingAutomationService.ts,billingAutomationRouter.ts,routers.ts,smartbillParityModules.test.ts}`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npx vitest run` (`35/35` passed), `npm run build` (`0` erori) și verificare Playwright live cu `CIS REAL EVOLUTION S.R.L. (RO23739712)` pe `/automatizari-plati` și `/proforme-avize` (Desktop `1440×900` + iPhone 17 Pro Max PWA `440×956`, Light & Dark Mode, `0` overflow, `0` `pageerror`), fără `git push`.
+
 ### 2026-12-09 16:06 — Eliminare buton `✨` și texte / dublu `+` din butoanele de acțiune de pe anteturile tuturor paginilor noi (exclusiv butoane circulare icon-only `36×36px`, identic cu `Extrase de Cont`)
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

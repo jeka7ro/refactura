@@ -19,6 +19,11 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
+import {
+  adaptRecurringDescriptionMonth,
+  canonicalizeRecurringProductKey,
+  computeDynamicClientProductPrice,
+} from "@shared/clientRecurringProducts";
 import { useIsMobile } from "@/hooks/useMobile";
 import {
   MobilePdfQuickLookSheet,
@@ -113,11 +118,25 @@ interface FormLineDraft {
   unit: string;
   unitPrice: string;
   vatRate: string;
+  baseForeignCurrency?: "EUR" | "USD" | "GBP" | null;
+  baseForeignPrice?: number | null;
 }
 
 const VAT_RATES = [21, 11, 19, 9, 5, 0];
 const CURRENCIES = ["RON", "EUR", "USD", "GBP"];
-const UNITS = ["buc", "serv", "ore", "kg", "l", "mp", "ml", "set", "lună", "zi"];
+const UNITS = [
+  "buc",
+  "pers",
+  "serv",
+  "ore",
+  "kg",
+  "l",
+  "mp",
+  "ml",
+  "set",
+  "lună",
+  "zi",
+];
 
 const STATUS_LABELS: Record<CommercialDocStatus, string> = {
   draft: "Ciornă",
@@ -178,6 +197,8 @@ function makeEmptyLine(defaultVat = "21"): FormLineDraft {
     unit: "buc",
     unitPrice: "",
     vatRate: defaultVat,
+    baseForeignCurrency: null,
+    baseForeignPrice: null,
   };
 }
 
@@ -280,10 +301,313 @@ export default function ProformeAvizePage() {
     { refetchOnWindowFocus: true }
   );
   const { data: clientsData = [] } = trpc.clients.list.useQuery();
+  const { data: productsData = [] } = trpc.products.list.useQuery();
   const { data: currentTenant } = trpc.tenants.current.useQuery();
   const { data: bnrData } = trpc.system.getBnrRates.useQuery(undefined, {
     staleTime: 5 * 60 * 1000,
   });
+
+  // Per-client products & catalog dropdown state inside Proformă / Aviz editor
+  const [focusedDocLineUid, setFocusedDocLineUid] = useState<string | null>(
+    null
+  );
+  const [docCatalogQuery, setDocCatalogQuery] = useState("");
+  const [showAllDocCatalog, setShowAllDocCatalog] = useState(false);
+  const [docCatalogPage, setDocCatalogPage] = useState(1);
+
+  const hasDocClientFilter = Boolean(
+    (formClientId && formClientId !== "manual") ||
+      formClientCui.trim().replace(/^RO/i, "").length >= 3 ||
+      formClientName.trim().length >= 3
+  );
+
+  const clientProductsQuery = trpc.emittedInvoice.clientProducts.useQuery(
+    {
+      clientId:
+        formClientId && formClientId !== "manual"
+          ? parseInt(formClientId, 10)
+          : undefined,
+      clientCUI: formClientCui.trim() || undefined,
+      clientName: formClientName.trim() || undefined,
+    },
+    {
+      enabled: editorOpen && hasDocClientFilter,
+      staleTime: 30 * 1000,
+    }
+  );
+
+  const bnrRatesForIssueDate = useMemo(() => {
+    const bnr: any = bnrData;
+    const resolveCur = (cur: "EUR" | "USD" | "GBP", fallback: number) => {
+      if (!bnr) return fallback;
+      let r = Number(bnr.rates?.[cur]) || fallback;
+      if (
+        formIssueDate &&
+        Array.isArray(bnr.history) &&
+        bnr.history.length > 0
+      ) {
+        let matched = bnr.history.find((h: any) => h.date === formIssueDate);
+        if (!matched) {
+          const sortedPrior = [...bnr.history]
+            .filter((h: any) => h.date <= formIssueDate)
+            .sort((a: any, b: any) => b.date.localeCompare(a.date));
+          if (sortedPrior.length > 0) matched = sortedPrior[0];
+        }
+        if (matched && Number(matched[cur]) > 0) {
+          r = Number(matched[cur]);
+        }
+      }
+      return r;
+    };
+    return {
+      EUR: resolveCur("EUR", 5.337),
+      USD: resolveCur("USD", 4.7571),
+      GBP: resolveCur("GBP", 6.3104),
+    } as Record<string, number | undefined>;
+  }, [bnrData, formIssueDate]);
+
+  useEffect(() => {
+    setShowAllDocCatalog(false);
+    setDocCatalogPage(1);
+  }, [formClientId, formClientCui, formClientName]);
+
+  useEffect(() => {
+    setDocCatalogPage(1);
+  }, [docCatalogQuery, focusedDocLineUid]);
+
+  // Keep month names & EUR/USD/GBP base prices dynamically synced when formIssueDate, formCurrency, or BNR rate changes
+  useEffect(() => {
+    if (!editorOpen) return;
+    setFormLines((prev) => {
+      let changed = false;
+      const next = prev.map((l) => {
+        let nextDesc = l.description;
+        let nextPrice = l.unitPrice;
+        if (l.description && l.description.trim()) {
+          const adapted = adaptRecurringDescriptionMonth(
+            l.description,
+            formIssueDate
+          );
+          if (
+            adapted.hadMonthPattern &&
+            adapted.updatedDescription !== l.description
+          ) {
+            nextDesc = adapted.updatedDescription;
+            changed = true;
+          }
+        }
+        if (
+          l.baseForeignCurrency &&
+          l.baseForeignPrice &&
+          l.baseForeignPrice > 0
+        ) {
+          const dyn = computeDynamicClientProductPrice({
+            candidate: {
+              lastUnitPrice:
+                parseFloat(String(l.unitPrice).replace(",", ".")) || 0,
+              lastInvoiceCurrency: formCurrency,
+              baseForeignCurrency: l.baseForeignCurrency,
+              baseForeignPrice: l.baseForeignPrice,
+            },
+            targetCurrency: formCurrency,
+            ratesToRon: bnrRatesForIssueDate,
+          });
+          const curNum = parseFloat(String(l.unitPrice).replace(",", ".")) || 0;
+          if (Math.abs(curNum - dyn.unitPrice) >= 0.005) {
+            nextPrice = String(dyn.unitPrice);
+            changed = true;
+          }
+        }
+        return nextDesc !== l.description || nextPrice !== l.unitPrice
+          ? { ...l, description: nextDesc, unitPrice: nextPrice }
+          : l;
+      });
+      return changed ? next : prev;
+    });
+  }, [editorOpen, formIssueDate, formCurrency, bnrRatesForIssueDate]);
+
+  const ensureBnrNoteInDocNotes = (fCur: string, appliedRate: number) => {
+    if (formCurrency !== "RON" || !appliedRate || appliedRate <= 0) return;
+    const parts = (formIssueDate || "").split("-");
+    const dateStr =
+      parts.length === 3 ? `${parts[2]}.${parts[1]}.${parts[0]}` : formIssueDate;
+    const label = formDocType === "aviz" ? "Aviz emis" : "Proformă emisă";
+    const bnrLine = `${label} la cursul BNR${dateStr ? ` la data de ${dateStr}` : ""}: 1 ${fCur} = ${appliedRate.toFixed(4)} RON.`;
+    const bnrLineRegex =
+      /^(?:Curs BNR|(?:Factură|Proformă|Aviz) (?:emisă|emis|calculată) la cursul BNR)[^\n]*\n?/m;
+    setFormNotes((prev) => {
+      const cur = prev || "";
+      if (bnrLineRegex.test(cur)) {
+        return cur.replace(bnrLineRegex, `${bnrLine}\n`).trimEnd();
+      }
+      return cur.trim() ? `${bnrLine}\n${cur.trim()}` : bnrLine;
+    });
+  };
+
+  const enrichedDocClientProducts = useMemo(() => {
+    const raw = clientProductsQuery.data?.products || [];
+    return raw.map((item: any) => {
+      const adapted = adaptRecurringDescriptionMonth(
+        item.rawDescription,
+        formIssueDate
+      );
+      const dynamicPrice = computeDynamicClientProductPrice({
+        candidate: item,
+        targetCurrency: formCurrency,
+        ratesToRon: bnrRatesForIssueDate,
+      });
+      return {
+        ...item,
+        adaptedDescription: adapted.updatedDescription,
+        hadMonthPattern: adapted.hadMonthPattern,
+        dynamicPrice,
+      };
+    });
+  }, [
+    clientProductsQuery.data?.products,
+    formIssueDate,
+    formCurrency,
+    bnrRatesForIssueDate,
+  ]);
+
+  const filteredDocClientProducts = useMemo(() => {
+    const q = (docCatalogQuery || "").trim().toLowerCase();
+    if (!q) return enrichedDocClientProducts;
+    return enrichedDocClientProducts.filter(
+      (item: any) =>
+        item.adaptedDescription.toLowerCase().includes(q) ||
+        item.rawDescription.toLowerCase().includes(q) ||
+        (item.unit && item.unit.toLowerCase().includes(q))
+    );
+  }, [enrichedDocClientProducts, docCatalogQuery]);
+
+  const filteredDocCatalogProducts = useMemo(() => {
+    const list = (productsData as any[]) || [];
+    const q = (docCatalogQuery || "").trim().toLowerCase();
+    if (!q) return list;
+    return list.filter(
+      (p: any) =>
+        (p.name && p.name.toLowerCase().includes(q)) ||
+        (p.unit && p.unit.toLowerCase().includes(q)) ||
+        (p.category && p.category.toLowerCase().includes(q))
+    );
+  }, [productsData, docCatalogQuery]);
+
+  const DOC_CATALOG_PER_PAGE = 8;
+  const totalDocCatalogPages =
+    Math.ceil(filteredDocCatalogProducts.length / DOC_CATALOG_PER_PAGE) || 1;
+  const paginatedDocCatalog = useMemo(() => {
+    const start = (docCatalogPage - 1) * DOC_CATALOG_PER_PAGE;
+    return filteredDocCatalogProducts.slice(start, start + DOC_CATALOG_PER_PAGE);
+  }, [filteredDocCatalogProducts, docCatalogPage]);
+
+  const handleSelectClientProductForDocLine = (lineUid: string, item: any) => {
+    const chosenVat =
+      item.vatRate !== undefined &&
+      item.vatRate !== null &&
+      !isNaN(Number(item.vatRate))
+        ? String(Math.round(Number(item.vatRate)))
+        : tenantDefaults.defaultVat;
+
+    setFormLines((prev) =>
+      prev.map((l) =>
+        l.uid === lineUid
+          ? {
+              ...l,
+              description: item.adaptedDescription,
+              quantity: String(item.defaultQuantity || 1),
+              unit: item.unit || "buc",
+              unitPrice: String(item.dynamicPrice.unitPrice),
+              vatRate: chosenVat,
+              baseForeignCurrency: item.baseForeignCurrency || null,
+              baseForeignPrice: item.baseForeignPrice || null,
+            }
+          : l
+      )
+    );
+    if (
+      item.dynamicPrice?.recalculatedFromForeign &&
+      item.dynamicPrice?.foreignCurrency &&
+      item.dynamicPrice?.appliedRate
+    ) {
+      ensureBnrNoteInDocNotes(
+        item.dynamicPrice.foreignCurrency,
+        item.dynamicPrice.appliedRate
+      );
+    }
+    setFocusedDocLineUid(null);
+    setDocCatalogQuery("");
+  };
+
+  const handleSelectCatalogProductForDocLine = (lineUid: string, p: any) => {
+    const matchedClientItem = enrichedDocClientProducts.find(
+      (ci: any) =>
+        canonicalizeRecurringProductKey(ci.rawDescription) ===
+        canonicalizeRecurringProductKey(p.name || "")
+    );
+    if (matchedClientItem) {
+      handleSelectClientProductForDocLine(lineUid, matchedClientItem);
+      return;
+    }
+
+    const adaptedName = adaptRecurringDescriptionMonth(
+      p.name || "",
+      formIssueDate
+    ).updatedDescription;
+    const baseCur = (p.baseForeignCurrency || null) as
+      | "EUR"
+      | "USD"
+      | "GBP"
+      | null;
+    const basePrice = Number(p.baseForeignPrice || 0);
+    const catDyn =
+      baseCur && basePrice > 0
+        ? computeDynamicClientProductPrice({
+            candidate: {
+              lastUnitPrice: parseFloat(p.defaultPrice) || 0,
+              lastInvoiceCurrency: String(p.currency || "RON"),
+              baseForeignCurrency: baseCur,
+              baseForeignPrice: basePrice,
+            },
+            targetCurrency: formCurrency,
+            ratesToRon: bnrRatesForIssueDate,
+          })
+        : null;
+
+    const chosenVat =
+      p.defaultVatRate !== undefined &&
+      p.defaultVatRate !== null &&
+      !isNaN(Number(p.defaultVatRate))
+        ? String(Math.round(Number(p.defaultVatRate)))
+        : tenantDefaults.defaultVat;
+
+    setFormLines((prev) =>
+      prev.map((l) =>
+        l.uid === lineUid
+          ? {
+              ...l,
+              description: adaptedName,
+              unit: p.unit || "buc",
+              unitPrice: String(
+                catDyn ? catDyn.unitPrice : parseFloat(p.defaultPrice) || 0
+              ),
+              vatRate: chosenVat,
+              baseForeignCurrency: baseCur && basePrice > 0 ? baseCur : null,
+              baseForeignPrice: baseCur && basePrice > 0 ? basePrice : null,
+            }
+          : l
+      )
+    );
+    if (
+      catDyn?.recalculatedFromForeign &&
+      catDyn.foreignCurrency &&
+      catDyn.appliedRate
+    ) {
+      ensureBnrNoteInDocNotes(catDyn.foreignCurrency, catDyn.appliedRate);
+    }
+    setFocusedDocLineUid(null);
+    setDocCatalogQuery("");
+  };
 
   const nextNumQuery = commTrpc.nextDocNumber.useQuery(
     { docType: formDocType, series: formSeries },
@@ -2025,6 +2349,88 @@ export default function ProformeAvizePage() {
                 </button>
               </div>
 
+              {hasDocClientFilter && enrichedDocClientProducts.length > 0 && (
+                <div className="rounded-xl bg-[#0071e3]/[0.06] dark:bg-[#0a84ff]/[0.12] border border-[#0071e3]/15 dark:border-[#0a84ff]/25 p-2.5 space-y-1.5">
+                  <div className="text-[11.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">
+                    Produse pentru {formClientName || "client"} (
+                    {enrichedDocClientProducts.length})
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {enrichedDocClientProducts.map((cp: any) => {
+                      const targetUid =
+                        focusedDocLineUid ||
+                        formLines.find((l) => !l.description.trim())?.uid ||
+                        formLines[formLines.length - 1]?.uid;
+                      return (
+                        <button
+                          key={`doc-quick-cp-${cp.key}`}
+                          type="button"
+                          onClick={() => {
+                            if (targetUid) {
+                              handleSelectClientProductForDocLine(
+                                targetUid,
+                                cp
+                              );
+                            }
+                          }}
+                          className="text-left px-2.5 py-1.5 rounded-xl bg-white dark:bg-[#1c1c1e] border border-black/[0.07] dark:border-white/[0.10] hover:border-[#0071e3] transition-colors cursor-pointer max-w-full min-w-0"
+                        >
+                          <div className="text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] break-words leading-snug">
+                            {cp.adaptedDescription}
+                          </div>
+                          <div className="flex items-center gap-1.5 mt-0.5 text-[11px] font-sans tabular-nums flex-wrap">
+                            <span className="text-[#0071e3] dark:text-[#409cff] font-medium">
+                              {cp.defaultQuantity} {cp.unit || "buc"}
+                            </span>
+                            <span className="text-[#8e8e93]">·</span>
+                            {cp.dynamicPrice.recalculatedFromForeign &&
+                            cp.dynamicPrice.foreignUnitPrice &&
+                            cp.dynamicPrice.foreignCurrency ? (
+                              <span className="font-semibold text-emerald-700 dark:text-emerald-300">
+                                {cp.dynamicPrice.foreignUnitPrice.toLocaleString(
+                                  "ro-RO",
+                                  {
+                                    minimumFractionDigits: 2,
+                                    maximumFractionDigits: 2,
+                                  }
+                                )}{" "}
+                                {cp.dynamicPrice.foreignCurrency}
+                                {cp.dynamicPrice.appliedRate &&
+                                cp.dynamicPrice.appliedRate !== 1
+                                  ? ` × ${cp.dynamicPrice.appliedRate.toFixed(4)} = `
+                                  : " → "}
+                                {cp.dynamicPrice.unitPrice.toLocaleString(
+                                  "ro-RO",
+                                  {
+                                    minimumFractionDigits: 2,
+                                    maximumFractionDigits: 2,
+                                  }
+                                )}{" "}
+                                {formCurrency}
+                              </span>
+                            ) : (
+                              <span className="font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">
+                                {cp.dynamicPrice.unitPrice.toLocaleString(
+                                  "ro-RO",
+                                  {
+                                    minimumFractionDigits: 2,
+                                    maximumFractionDigits: 2,
+                                  }
+                                )}{" "}
+                                {formCurrency}
+                              </span>
+                            )}
+                            <span className="text-[#8e8e93]">
+                              · TVA {cp.vatRate}%
+                            </span>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               <div className="space-y-2">
                 {formLines.map((line, index) => {
                   const qtyNum = parseFloat(line.quantity.replace(",", ".")) || 0;
@@ -2037,23 +2443,353 @@ export default function ProformeAvizePage() {
                       key={line.uid}
                       className="rounded-xl bg-[#f5f5f7]/70 dark:bg-[#2c2c2e]/50 p-2.5 border border-black/[0.05] dark:border-white/[0.07] grid grid-cols-2 sm:grid-cols-12 gap-2 items-center min-w-0 font-sans tabular-nums"
                     >
-                      <div className="col-span-2 sm:col-span-5 min-w-0">
+                      <div className="relative col-span-2 sm:col-span-5 min-w-0">
                         <input
                           type="text"
                           required
                           value={line.description}
-                          onChange={(e) =>
+                          onFocus={() => {
+                            setFocusedDocLineUid(line.uid);
+                            setDocCatalogQuery("");
+                          }}
+                          onBlur={() =>
+                            setTimeout(() => {
+                              setFocusedDocLineUid((cur) =>
+                                cur === line.uid ? null : cur
+                              );
+                            }, 200)
+                          }
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setFocusedDocLineUid(line.uid);
+                            setDocCatalogQuery(val);
                             setFormLines((prev) =>
                               prev.map((item, i) =>
                                 i === index
-                                  ? { ...item, description: e.target.value }
+                                  ? { ...item, description: val }
                                   : item
                               )
-                            )
-                          }
+                            );
+                          }}
                           placeholder={`Denumire produs / serviciu #${index + 1}`}
                           className="apple-input h-9 w-full min-w-0 px-3 text-[16px] md:text-[13px] touch-manipulation"
                         />
+
+                        {focusedDocLineUid === line.uid &&
+                          ((hasDocClientFilter &&
+                            enrichedDocClientProducts.length > 0) ||
+                            filteredDocCatalogProducts.length > 0) && (
+                            <div
+                              onMouseDown={(e) => e.stopPropagation()}
+                              className="absolute top-10 left-0 z-50 w-full sm:w-[540px] max-w-[calc(100vw-3rem)] bg-white dark:bg-[#1c1c1e] border border-black/[0.08] dark:border-white/[0.12] shadow-2xl rounded-2xl overflow-hidden flex flex-col"
+                            >
+                              {hasDocClientFilter &&
+                              enrichedDocClientProducts.length > 0 &&
+                              !showAllDocCatalog ? (
+                                <div className="flex flex-col">
+                                  <div className="px-3.5 py-2 bg-[#f2f2f7] dark:bg-[#2c2c2e] text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] flex items-center justify-between gap-2 border-b border-black/[0.06] dark:border-white/[0.08] select-none flex-wrap">
+                                    <span className="font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] truncate">
+                                      Produse pentru{" "}
+                                      {formClientName || "client"} (
+                                      {filteredDocClientProducts.length})
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onMouseDown={(e) => {
+                                        e.preventDefault();
+                                        setShowAllDocCatalog(true);
+                                        setDocCatalogPage(1);
+                                      }}
+                                      className="text-[11px] font-semibold text-[#0071e3] dark:text-[#409cff] hover:underline cursor-pointer shrink-0"
+                                    >
+                                      Vezi tot catalogul (
+                                      {filteredDocCatalogProducts.length})
+                                    </button>
+                                  </div>
+
+                                  {filteredDocClientProducts.length === 0 ? (
+                                    <div className="p-3.5 text-[12.5px] text-[#6e6e73] dark:text-[#98989d] flex items-center justify-between gap-2 flex-wrap">
+                                      <span>
+                                        Niciun produs al clientului nu
+                                        corespunde căutării.
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onMouseDown={(e) => {
+                                          e.preventDefault();
+                                          setShowAllDocCatalog(true);
+                                        }}
+                                        className="text-[#0071e3] dark:text-[#409cff] font-semibold hover:underline cursor-pointer shrink-0"
+                                      >
+                                        Caută în tot catalogul
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <div className="divide-y divide-black/[0.045] dark:divide-white/[0.06] max-h-64 overflow-y-auto overscroll-contain">
+                                      {filteredDocClientProducts.map(
+                                        (cp: any) => (
+                                          <button
+                                            key={`doc-cp-${cp.key}`}
+                                            type="button"
+                                            onMouseDown={(e) => {
+                                              e.preventDefault();
+                                              handleSelectClientProductForDocLine(
+                                                line.uid,
+                                                cp
+                                              );
+                                            }}
+                                            className="w-full text-left px-3.5 py-2.5 hover:bg-[#f2f2f7] dark:hover:bg-[#2c2c2e] transition-colors flex items-center justify-between gap-3 group cursor-pointer"
+                                          >
+                                            <div className="flex-1 min-w-0">
+                                              <div className="text-[13px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] whitespace-normal break-words leading-snug">
+                                                {cp.adaptedDescription}
+                                              </div>
+                                              <div className="flex items-center gap-2 mt-1 text-[11.5px] text-[#6e6e73] dark:text-[#98989d] flex-wrap font-sans tabular-nums">
+                                                <span className="inline-flex items-center px-1.5 py-0.5 rounded-md text-[10.5px] font-medium bg-[#0071e3]/10 text-[#0071e3] dark:text-[#409cff] border border-[#0071e3]/20">
+                                                  Cant: {cp.defaultQuantity}{" "}
+                                                  {cp.unit || "buc"}
+                                                </span>
+                                                {cp.dynamicPrice
+                                                  .recalculatedFromForeign &&
+                                                cp.dynamicPrice
+                                                  .foreignUnitPrice &&
+                                                cp.dynamicPrice
+                                                  .foreignCurrency ? (
+                                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20">
+                                                    {cp.dynamicPrice.foreignUnitPrice.toLocaleString(
+                                                      "ro-RO",
+                                                      {
+                                                        minimumFractionDigits: 2,
+                                                        maximumFractionDigits: 2,
+                                                      }
+                                                    )}{" "}
+                                                    {
+                                                      cp.dynamicPrice
+                                                        .foreignCurrency
+                                                    }
+                                                    {cp.dynamicPrice
+                                                      .appliedRate &&
+                                                    cp.dynamicPrice
+                                                      .appliedRate !== 1
+                                                      ? ` × ${cp.dynamicPrice.appliedRate.toFixed(4)} = `
+                                                      : " → "}
+                                                    {cp.dynamicPrice.unitPrice.toLocaleString(
+                                                      "ro-RO",
+                                                      {
+                                                        minimumFractionDigits: 2,
+                                                        maximumFractionDigits: 2,
+                                                      }
+                                                    )}{" "}
+                                                    {formCurrency}
+                                                  </span>
+                                                ) : (
+                                                  <span className="font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">
+                                                    Preț:{" "}
+                                                    {cp.dynamicPrice.unitPrice.toLocaleString(
+                                                      "ro-RO",
+                                                      {
+                                                        minimumFractionDigits: 2,
+                                                        maximumFractionDigits: 2,
+                                                      }
+                                                    )}{" "}
+                                                    {formCurrency}
+                                                  </span>
+                                                )}
+                                                <span>TVA: {cp.vatRate}%</span>
+                                                {cp.lastInvoiceNumber && (
+                                                  <span className="text-[11px] text-[#8e8e93]">
+                                                    din {cp.lastInvoiceNumber}
+                                                  </span>
+                                                )}
+                                              </div>
+                                            </div>
+                                            <span className="text-[11.5px] text-[#0071e3] dark:text-[#409cff] font-semibold whitespace-nowrap px-2.5 py-1 rounded-full bg-[#0071e3]/10 border border-[#0071e3]/20 group-hover:bg-[#0071e3] group-hover:text-white transition-colors shrink-0">
+                                              Selectează &rarr;
+                                            </span>
+                                          </button>
+                                        )
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
+                              ) : (
+                                filteredDocCatalogProducts.length > 0 && (
+                                  <div className="flex flex-col">
+                                    <div className="px-3.5 py-2 bg-[#f2f2f7] dark:bg-[#2c2c2e] text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] flex items-center justify-between gap-2 border-b border-black/[0.06] dark:border-white/[0.08] select-none flex-wrap">
+                                      <span className="flex items-center gap-1.5">
+                                        <span className="font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">
+                                          Toate produsele salvate (
+                                          {filteredDocCatalogProducts.length})
+                                        </span>
+                                        {totalDocCatalogPages > 1 && (
+                                          <span className="text-[#8e8e93] font-normal text-[11px] font-sans tabular-nums">
+                                            (pag. {docCatalogPage}/
+                                            {totalDocCatalogPages})
+                                          </span>
+                                        )}
+                                      </span>
+                                      {hasDocClientFilter &&
+                                        enrichedDocClientProducts.length >
+                                          0 && (
+                                          <button
+                                            type="button"
+                                            onMouseDown={(e) => {
+                                              e.preventDefault();
+                                              setShowAllDocCatalog(false);
+                                            }}
+                                            className="text-[11px] font-semibold text-[#0071e3] dark:text-[#409cff] hover:underline cursor-pointer shrink-0"
+                                          >
+                                            Doar produsele clientului (
+                                            {enrichedDocClientProducts.length})
+                                          </button>
+                                        )}
+                                    </div>
+
+                                    <div className="divide-y divide-black/[0.045] dark:divide-white/[0.06] max-h-64 overflow-y-auto overscroll-contain">
+                                      {paginatedDocCatalog.map((p: any) => {
+                                        const adaptedCatalogName =
+                                          adaptRecurringDescriptionMonth(
+                                            p.name || "",
+                                            formIssueDate
+                                          ).updatedDescription;
+                                        const catDyn =
+                                          p.baseForeignCurrency &&
+                                          Number(p.baseForeignPrice) > 0
+                                            ? computeDynamicClientProductPrice({
+                                                candidate: {
+                                                  lastUnitPrice:
+                                                    parseFloat(
+                                                      p.defaultPrice
+                                                    ) || 0,
+                                                  lastInvoiceCurrency: String(
+                                                    p.currency || "RON"
+                                                  ),
+                                                  baseForeignCurrency:
+                                                    p.baseForeignCurrency,
+                                                  baseForeignPrice: Number(
+                                                    p.baseForeignPrice
+                                                  ),
+                                                },
+                                                targetCurrency: formCurrency,
+                                                ratesToRon:
+                                                  bnrRatesForIssueDate,
+                                              })
+                                            : null;
+                                        return (
+                                          <button
+                                            key={`doc-cat-${p.id}`}
+                                            type="button"
+                                            onMouseDown={(e) => {
+                                              e.preventDefault();
+                                              handleSelectCatalogProductForDocLine(
+                                                line.uid,
+                                                p
+                                              );
+                                            }}
+                                            className="w-full text-left px-3.5 py-2.5 hover:bg-[#f2f2f7] dark:hover:bg-[#2c2c2e] transition-colors flex items-center justify-between gap-3 group cursor-pointer"
+                                          >
+                                            <div className="flex-1 min-w-0">
+                                              <div className="text-[13px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] whitespace-normal break-words leading-snug">
+                                                {adaptedCatalogName}
+                                              </div>
+                                              <div className="flex items-center gap-2 mt-1 text-[11.5px] text-[#6e6e73] dark:text-[#98989d] flex-wrap font-sans tabular-nums">
+                                                <span className="inline-flex items-center px-1.5 py-0.5 rounded-md text-[10.5px] font-medium bg-[#0071e3]/10 text-[#0071e3] dark:text-[#409cff] border border-[#0071e3]/20">
+                                                  U.M: {p.unit || "buc"}
+                                                </span>
+                                                {catDyn &&
+                                                catDyn.recalculatedFromForeign &&
+                                                catDyn.foreignUnitPrice &&
+                                                catDyn.foreignCurrency ? (
+                                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20">
+                                                    {catDyn.foreignUnitPrice.toLocaleString(
+                                                      "ro-RO",
+                                                      {
+                                                        minimumFractionDigits: 2,
+                                                        maximumFractionDigits: 2,
+                                                      }
+                                                    )}{" "}
+                                                    {catDyn.foreignCurrency}
+                                                    {catDyn.appliedRate &&
+                                                    catDyn.appliedRate !== 1
+                                                      ? ` × ${catDyn.appliedRate.toFixed(4)} = `
+                                                      : " → "}
+                                                    {catDyn.unitPrice.toLocaleString(
+                                                      "ro-RO",
+                                                      {
+                                                        minimumFractionDigits: 2,
+                                                        maximumFractionDigits: 2,
+                                                      }
+                                                    )}{" "}
+                                                    {formCurrency}
+                                                  </span>
+                                                ) : (
+                                                  <span className="font-medium text-[#1d1d1f] dark:text-[#f5f5f7]">
+                                                    Preț salvat:{" "}
+                                                    {p.defaultPrice}{" "}
+                                                    {formCurrency}
+                                                  </span>
+                                                )}
+                                                {p.defaultVatRate !==
+                                                  undefined && (
+                                                  <span>
+                                                    TVA: {p.defaultVatRate}%
+                                                  </span>
+                                                )}
+                                              </div>
+                                            </div>
+                                            <span className="text-[11.5px] text-[#0071e3] dark:text-[#409cff] font-semibold whitespace-nowrap px-2.5 py-1 rounded-full bg-[#0071e3]/10 border border-[#0071e3]/20 group-hover:bg-[#0071e3] group-hover:text-white transition-colors shrink-0">
+                                              Selectează &rarr;
+                                            </span>
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+
+                                    {totalDocCatalogPages > 1 && (
+                                      <div className="px-3.5 py-2 bg-[#f2f2f7] dark:bg-[#2c2c2e] border-t border-black/[0.06] dark:border-white/[0.08] flex items-center justify-between text-[11.5px] font-sans tabular-nums">
+                                        <button
+                                          type="button"
+                                          disabled={docCatalogPage <= 1}
+                                          onMouseDown={(e) => {
+                                            e.preventDefault();
+                                            setDocCatalogPage((p) =>
+                                              Math.max(1, p - 1)
+                                            );
+                                          }}
+                                          className="font-semibold text-[#0071e3] dark:text-[#409cff] disabled:opacity-40 cursor-pointer"
+                                        >
+                                          &larr; Precedenta
+                                        </button>
+                                        <span className="text-[#6e6e73] dark:text-[#98989d]">
+                                          Pagina {docCatalogPage} din{" "}
+                                          {totalDocCatalogPages}
+                                        </span>
+                                        <button
+                                          type="button"
+                                          disabled={
+                                            docCatalogPage >=
+                                            totalDocCatalogPages
+                                          }
+                                          onMouseDown={(e) => {
+                                            e.preventDefault();
+                                            setDocCatalogPage((p) =>
+                                              Math.min(
+                                                totalDocCatalogPages,
+                                                p + 1
+                                              )
+                                            );
+                                          }}
+                                          className="font-semibold text-[#0071e3] dark:text-[#409cff] disabled:opacity-40 cursor-pointer"
+                                        >
+                                          Următoarea &rarr;
+                                        </button>
+                                      </div>
+                                    )}
+                                  </div>
+                                )
+                              )}
+                            </div>
+                          )}
                       </div>
 
                       <div className="col-span-1 sm:col-span-1 min-w-0">
@@ -2071,6 +2807,9 @@ export default function ProformeAvizePage() {
                           aria-label="Unitate de măsură"
                           className="apple-input h-9 w-full min-w-0 px-2 text-[16px] md:text-[12.5px] touch-manipulation"
                         >
+                          {!UNITS.includes(line.unit) && line.unit && (
+                            <option value={line.unit}>{line.unit}</option>
+                          )}
                           {UNITS.map((u) => (
                             <option key={u} value={u}>
                               {u}
@@ -2112,7 +2851,12 @@ export default function ProformeAvizePage() {
                             setFormLines((prev) =>
                               prev.map((item, i) =>
                                 i === index
-                                  ? { ...item, unitPrice: e.target.value }
+                                  ? {
+                                      ...item,
+                                      unitPrice: e.target.value,
+                                      baseForeignCurrency: null,
+                                      baseForeignPrice: null,
+                                    }
                                   : item
                               )
                             )

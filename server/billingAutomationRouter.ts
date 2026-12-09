@@ -109,6 +109,8 @@ const recurringLineSchema = z.object({
   unitPrice: z.number().nonnegative(),
   unit: z.string().default("buc"),
   vatRate: z.number().min(0).max(100).default(21),
+  baseForeignCurrency: z.enum(["EUR", "USD", "GBP"]).nullable().optional(),
+  baseForeignPrice: z.number().positive().nullable().optional(),
 });
 
 const recurringInputSchema = z.object({

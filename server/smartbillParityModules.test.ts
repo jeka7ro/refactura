@@ -12,8 +12,13 @@ import {
   computeNextRecurringDate,
   extractSupplierIbanFromUblXml,
   generateIso20022Pain001Xml,
+  parseRecurringTemplateLines,
   verifyStripeWebhookSignature,
 } from "./billingAutomationService";
+import {
+  adaptRecurringDescriptionMonth,
+  computeDynamicClientProductPrice,
+} from "../shared/clientRecurringProducts";
 import {
   computeInventoryDifferences,
   extractReceiptMetadataFromText,
@@ -102,6 +107,46 @@ describe("SmartBill-Parity Fiscal, Automation, e-Transport & Multi-Tenant Module
     expect(computeNextRecurringDate("2026-01-15", "monthly", 15)).toBe("2026-02-15");
     expect(computeNextRecurringDate("2026-03-01", "quarterly", 1)).toBe("2026-06-01");
     expect(computeNextRecurringDate("2026-12-09", "yearly")).toBe("2027-12-09");
+  });
+
+  it("preserves EUR contractual base prices on recurring template lines and adapts subscription month dynamically", () => {
+    const rawJson = JSON.stringify([
+      {
+        description: "Abonament lunar servicii Smart QR Pontaj - Decembrie 2026",
+        quantity: 1,
+        unit: "pers",
+        unitPrice: 1069.88,
+        vatRate: 21,
+        baseForeignCurrency: "EUR",
+        baseForeignPrice: 200,
+      },
+    ]);
+    const parsed = parseRecurringTemplateLines(rawJson);
+    expect(parsed).toHaveLength(1);
+    expect(parsed[0].unit).toBe("pers");
+    expect(parsed[0].baseForeignCurrency).toBe("EUR");
+    expect(parsed[0].baseForeignPrice).toBe(200);
+
+    const janAdapted = adaptRecurringDescriptionMonth(
+      parsed[0].description,
+      "2027-01-09"
+    );
+    expect(janAdapted.updatedDescription).toBe(
+      "Abonament lunar servicii Smart QR Pontaj - Ianuarie 2027"
+    );
+
+    const dynRon = computeDynamicClientProductPrice({
+      candidate: {
+        lastUnitPrice: parsed[0].unitPrice,
+        lastInvoiceCurrency: "RON",
+        baseForeignCurrency: parsed[0].baseForeignCurrency,
+        baseForeignPrice: parsed[0].baseForeignPrice,
+      },
+      targetCurrency: "RON",
+      ratesToRon: { EUR: 5.3612 },
+    });
+    expect(dynRon.recalculatedFromForeign).toBe(true);
+    expect(dynRon.unitPrice).toBe(1072.24);
   });
 
   it("extracts supplier IBAN from SPV UBL XML and builds ISO 20022 pain.001.001.03 batch XML", () => {

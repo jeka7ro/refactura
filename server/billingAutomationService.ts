@@ -41,6 +41,8 @@ export interface RecurringTemplateLine {
   unitPrice: number;
   unit: string;
   vatRate: number;
+  baseForeignCurrency?: "EUR" | "USD" | "GBP" | null;
+  baseForeignPrice?: number | null;
 }
 
 export interface InvoicePaymentProgress {
@@ -1404,16 +1406,32 @@ export function parseRecurringTemplateLines(rawJson: unknown): RecurringTemplate
     const parsed = typeof rawJson === "string" ? JSON.parse(rawJson) : rawJson;
     if (!Array.isArray(parsed)) return [];
     return parsed
-      .map((item: any) => ({
-        description: String(item?.description || "").trim(),
-        quantity: Number(item?.quantity ?? 1) || 1,
-        unitPrice: Number(item?.unitPrice ?? 0) || 0,
-        unit: String(item?.unit || "buc").trim() || "buc",
-        vatRate:
-          item?.vatRate !== undefined && item?.vatRate !== null
-            ? Number(item.vatRate)
-            : 21,
-      }))
+      .map((item: any) => {
+        const rawCur = String(item?.baseForeignCurrency || "")
+          .trim()
+          .toUpperCase();
+        const baseForeignCurrency: "EUR" | "USD" | "GBP" | null =
+          rawCur === "EUR" || rawCur === "USD" || rawCur === "GBP"
+            ? rawCur
+            : null;
+        const rawBasePrice = Number(item?.baseForeignPrice ?? 0);
+        const baseForeignPrice =
+          baseForeignCurrency && Number.isFinite(rawBasePrice) && rawBasePrice > 0
+            ? rawBasePrice
+            : null;
+        return {
+          description: String(item?.description || "").trim(),
+          quantity: Number(item?.quantity ?? 1) || 1,
+          unitPrice: Number(item?.unitPrice ?? 0) || 0,
+          unit: String(item?.unit || "buc").trim() || "buc",
+          vatRate:
+            item?.vatRate !== undefined && item?.vatRate !== null
+              ? Number(item.vatRate)
+              : 21,
+          baseForeignCurrency,
+          baseForeignPrice,
+        };
+      })
       .filter((l) => l.description.length > 0);
   } catch {
     return [];
@@ -1623,18 +1641,61 @@ export async function executeRecurringTemplateNow(
     effectiveCurrency = "RON";
   }
 
+  // Pre-load live BNR rates for any RON recurring lines backed by a foreign contractual base price (e.g. 200 EUR)
+  const foreignLineRates = new Map<string, { rate: number; date: string }>();
+  if (effectiveCurrency === "RON") {
+    const distinctForeign = Array.from(
+      new Set(
+        baseLines
+          .map((l) =>
+            l.baseForeignCurrency && l.baseForeignPrice && l.baseForeignPrice > 0
+              ? l.baseForeignCurrency
+              : null
+          )
+          .filter(Boolean) as Array<"EUR" | "USD" | "GBP">
+      )
+    );
+    for (const fCur of distinctForeign) {
+      const info = await getBnrRateForDate(issueDate, fCur);
+      const r = Number(info.rate) > 0 ? Number(info.rate) : 0;
+      if (r > 0) {
+        foreignLineRates.set(fCur, { rate: r, date: info.date || issueDate });
+      }
+    }
+  }
+
   let subtotal = 0;
   let totalVAT = 0;
+  let appliedLineForeignNote: { cur: string; rate: number; date: string } | null =
+    null;
+
   const computedLines = baseLines.map((line, index) => {
     const { updatedDescription } = adaptRecurringDescriptionMonth(
       line.description,
       issueDate
     );
     const qty = Number(line.quantity) || 1;
-    const unitPrice =
-      billInRonAtBnr && tplCurrency !== "RON"
-        ? round2((Number(line.unitPrice) || 0) * bnrRate)
-        : round2(Number(line.unitPrice) || 0);
+    let unitPrice = round2(Number(line.unitPrice) || 0);
+    if (billInRonAtBnr && tplCurrency !== "RON") {
+      unitPrice = round2((Number(line.unitPrice) || 0) * bnrRate);
+    } else if (
+      effectiveCurrency === "RON" &&
+      line.baseForeignCurrency &&
+      line.baseForeignPrice &&
+      line.baseForeignPrice > 0
+    ) {
+      const fRateInfo = foreignLineRates.get(line.baseForeignCurrency);
+      if (fRateInfo && fRateInfo.rate > 0) {
+        unitPrice = round2(line.baseForeignPrice * fRateInfo.rate);
+        if (!appliedLineForeignNote) {
+          appliedLineForeignNote = {
+            cur: line.baseForeignCurrency,
+            rate: fRateInfo.rate,
+            date: fRateInfo.date,
+          };
+        }
+      }
+    }
     const lineNet = round2(qty * unitPrice);
     const vatRate = Number(line.vatRate ?? 21);
     const lineVat = round2(lineNet * (vatRate / 100));
@@ -1660,6 +1721,21 @@ export async function executeRecurringTemplateNow(
     noteParts.push(
       `Facturat în RON la cursul BNR din ${bnrRateDate}: 1 ${tplCurrency} = ${bnrRate.toFixed(4)} RON`
     );
+  } else if (appliedLineForeignNote) {
+    const fNote = appliedLineForeignNote as {
+      cur: string;
+      rate: number;
+      date: string;
+    };
+    const alreadyHasBnrNote = noteParts.some((p) => /curs(?:ul)?\s+bnr/i.test(p));
+    if (!alreadyHasBnrNote) {
+      const parts = fNote.date.split("-");
+      const roDate =
+        parts.length === 3 ? `${parts[2]}.${parts[1]}.${parts[0]}` : fNote.date;
+      noteParts.push(
+        `Factură emisă la cursul BNR la data de ${roDate}: 1 ${fNote.cur} = ${fNote.rate.toFixed(4)} RON.`
+      );
+    }
   }
 
   const { iban: companyIBAN, bank: companyBank, tenant } =

@@ -3772,11 +3772,127 @@ export const appRouter = router({
       if (!ctx.user?.tenantId) throw new Error("No tenant");
       const db = await getDb();
       if (!db) return [];
-      return await db
+      const tenantId = tenantOf(ctx);
+      const rawProducts = await db
         .select()
         .from(products)
-        .where(eq(products.tenantId, (tenantOf(ctx))))
+        .where(eq(products.tenantId, tenantId))
         .orderBy(desc(products.id));
+
+      if (rawProducts.length === 0) return rawProducts;
+
+      // Enrich catalog products with contractual EUR/USD/GBP base prices inferred from tenant's emitted invoices
+      try {
+        const { emittedInvoices, emittedInvoiceLines } = await import("../drizzle/schema");
+        const {
+          canonicalizeRecurringProductKey,
+          extractHistoricalBnrRateFromNotes,
+          inferCleanForeignBasePrice,
+        } = await import("../shared/clientRecurringProducts");
+        const { inArray } = await import("drizzle-orm");
+
+        const recentInvs = await db
+          .select({
+            id: emittedInvoices.id,
+            number: emittedInvoices.number,
+            currency: emittedInvoices.currency,
+            notes: emittedInvoices.notes,
+            status: emittedInvoices.status,
+            total: emittedInvoices.total,
+          })
+          .from(emittedInvoices)
+          .where(eq(emittedInvoices.tenantId, tenantId))
+          .orderBy(desc(emittedInvoices.issueDate), desc(emittedInvoices.id))
+          .limit(200);
+
+        const validInvs = recentInvs.filter(
+          (inv: any) =>
+            inv.status !== "cancelled" &&
+            parseFloat(String(inv.total || "0")) >= 0
+        );
+
+        if (validInvs.length === 0) return rawProducts;
+
+        const invLines = await db
+          .select({
+            emittedInvoiceId: emittedInvoiceLines.emittedInvoiceId,
+            description: emittedInvoiceLines.description,
+            unitPrice: emittedInvoiceLines.unitPrice,
+          })
+          .from(emittedInvoiceLines)
+          .where(
+            inArray(
+              emittedInvoiceLines.emittedInvoiceId,
+              validInvs.map((i: any) => i.id)
+            )
+          );
+
+        const linesByInv = new Map<number, any[]>();
+        for (const l of invLines) {
+          const arr = linesByInv.get(l.emittedInvoiceId) || [];
+          arr.push(l);
+          linesByInv.set(l.emittedInvoiceId, arr);
+        }
+
+        const foreignByKey = new Map<
+          string,
+          {
+            baseForeignCurrency: "EUR" | "USD" | "GBP";
+            baseForeignPrice: number;
+            historicalRate: number | null;
+            lastInvoiceNumber: string;
+          }
+        >();
+
+        for (const inv of validInvs) {
+          const bnrInfo = extractHistoricalBnrRateFromNotes(inv.notes);
+          const invCur = String(inv.currency || "RON").toUpperCase();
+          for (const l of linesByInv.get(inv.id) || []) {
+            const key = canonicalizeRecurringProductKey(
+              String(l.description || "")
+            );
+            if (!key || foreignByKey.has(key)) continue;
+            const up = parseFloat(String(l.unitPrice || "0")) || 0;
+            if (up <= 0) continue;
+            if (invCur === "RON" && bnrInfo) {
+              const inferred = inferCleanForeignBasePrice(up, bnrInfo.rate);
+              if (inferred && inferred > 0) {
+                foreignByKey.set(key, {
+                  baseForeignCurrency: bnrInfo.foreignCurrency,
+                  baseForeignPrice: inferred,
+                  historicalRate: bnrInfo.rate,
+                  lastInvoiceNumber: inv.number || "",
+                });
+              }
+            } else if (
+              invCur === "EUR" ||
+              invCur === "USD" ||
+              invCur === "GBP"
+            ) {
+              foreignByKey.set(key, {
+                baseForeignCurrency: invCur,
+                baseForeignPrice: up,
+                historicalRate: bnrInfo?.rate ?? null,
+                lastInvoiceNumber: inv.number || "",
+              });
+            }
+          }
+        }
+
+        return rawProducts.map((p: any) => {
+          const key = canonicalizeRecurringProductKey(String(p.name || ""));
+          const fInfo = key ? foreignByKey.get(key) : undefined;
+          return {
+            ...p,
+            baseForeignCurrency: fInfo?.baseForeignCurrency ?? null,
+            baseForeignPrice: fInfo?.baseForeignPrice ?? null,
+            historicalRate: fInfo?.historicalRate ?? null,
+            lastInvoiceNumber: fInfo?.lastInvoiceNumber ?? null,
+          };
+        });
+      } catch {
+        return rawProducts;
+      }
     }),
     create: protectedProcedure
       .input(
