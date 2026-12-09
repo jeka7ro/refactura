@@ -1,5 +1,14 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-09 11:30 — Actualizare instantanee (fără refresh de pagină) a orei de sincronizare PSD2 pe cardurile de conturi + verificare automată din oră în oră între 08:00 și 20:00
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - Rezolvat cauza pentru care ora `Sold PSD2 · DD.MM, HH:MM` de pe cardurile bancare rămânea înghețată până la refresh complet (`F5`): adăugat invalidare + refetch imediat pe `utils.bankStatements.accountBalances` în `OpenBankingModal.tsx` (`invalidateAllFinancials`), `BankStatements.tsx`, `BankLedger.tsx` și `BankBalancesStrip.tsx`, reîmprospătare automată la focus și la 60s (pentru preluarea live în browser a sincronizărilor din fundal), plus conversie canonică `UNIX_TIMESTAMP` → ISO UTC în `server/bankStatementsRouter.ts` și `server/openBankingRouter.ts` și protejarea `latestBalance` la eventuale avertismente tranzitorii ale API-ului.
+  - Programat cron-ul PSD2 din `server/openBankingService.ts` (`startOpenBankingCron`) să ruleze **la fiecare oră fixă de la `08:00` până la `20:00` inclusiv** (`0 8-20 * * *`, `timezone: "Europe/Bucharest"`), cu tratare silențioasă a eventualelor limitări temporare de frecvență `429` în fundal.
+- **Fișiere:** `server/{openBankingService.ts,bankStatementsRouter.ts,openBankingRouter.ts}`, `client/src/components/{BankBalancesStrip.tsx,OpenBankingModal.tsx}`, `client/src/pages/{BankStatements.tsx,BankLedger.tsx}`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npm run build` (`0` erori), `21/21` teste Vitest și verificare reală Playwright fără refresh de pagină (`Sold PSD2 · DD.MM, HH:MM` se actualizează instant în DOM la schimbarea `lastSyncedAt`), fără `git push`.
+
 ### 2026-12-09 11:15 — Deschidere pe loc (în modal peste pagina de facturi, fără părăsirea paginii) a extrasului bancar doveditor la click pe „Din extras”
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

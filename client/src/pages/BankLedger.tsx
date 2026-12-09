@@ -88,8 +88,17 @@ export default function BankLedger() {
   });
 
   const utils = trpc.useUtils();
-  const { data, isLoading, refetch } = trpc.bankStatements.listTransactions.useQuery();
-  const obStatusQuery = trpc.openBanking.getStatus.useQuery();
+  const { data, isLoading, refetch } = trpc.bankStatements.listTransactions.useQuery(
+    undefined,
+    {
+      refetchOnWindowFocus: true,
+      refetchInterval: 60 * 1000,
+    }
+  );
+  const obStatusQuery = trpc.openBanking.getStatus.useQuery(undefined, {
+    refetchOnWindowFocus: true,
+    refetchInterval: 60 * 1000,
+  });
   const activeObConnections = useMemo(
     () =>
       (obStatusQuery.data?.connections || []).filter(
@@ -98,7 +107,7 @@ export default function BankLedger() {
     [obStatusQuery.data?.connections]
   );
   const obSyncMutation = trpc.openBanking.syncNow.useMutation({
-    onSuccess: (res: any) => {
+    onSuccess: async (res: any) => {
       const newTx =
         typeof res?.newTransactions === "number"
           ? res.newTransactions
@@ -118,13 +127,16 @@ export default function BankLedger() {
             }${recNote}.`
           : `Solduri și tranzacții verificate la zi cu banca (nicio mișcare nouă)${recNote}.`
       );
-      refetch();
-      obStatusQuery.refetch();
-      utils.bankStatements.list.invalidate();
-      utils.bankStatements.accountBalances.invalidate();
-      utils.emittedInvoice.list.invalidate();
-      utils.invoiceArchive.list.invalidate();
-      utils.reinvoice.list.invalidate();
+      await Promise.all([
+        refetch(),
+        obStatusQuery.refetch(),
+        utils.bankStatements.list.invalidate(),
+        utils.bankStatements.accountBalances.invalidate(),
+        utils.bankStatements.accountBalances.refetch(),
+        utils.emittedInvoice.list.invalidate(),
+        utils.invoiceArchive.list.invalidate(),
+        utils.reinvoice.list.invalidate(),
+      ]);
     },
     onError: (err) => toast.error(err.message),
   });
@@ -983,6 +995,8 @@ export default function BankLedger() {
         onSynced={() => {
           refetch();
           obStatusQuery.refetch();
+          utils.bankStatements.accountBalances.invalidate();
+          utils.bankStatements.accountBalances.refetch();
         }}
       />
 

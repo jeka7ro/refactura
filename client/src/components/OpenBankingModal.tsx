@@ -116,6 +116,24 @@ function formatDateRo(raw?: string | Date | null): string {
   return d.toLocaleDateString("ro-RO");
 }
 
+function formatDateTimeRo(raw?: string | Date | null): string {
+  if (!raw) return "—";
+  const str = raw instanceof Date ? raw.toISOString() : String(raw).trim();
+  const isoCandidate =
+    raw instanceof Date || str.includes("T")
+      ? str
+      : `${str.replace(" ", "T")}Z`;
+  const d = new Date(isoCandidate);
+  if (isNaN(d.getTime())) return String(raw);
+  return new Intl.DateTimeFormat("ro-RO", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(d);
+}
+
 function downloadPemFile(content: string, fileName: string) {
   const blob = new Blob([content], { type: "application/x-pem-file;charset=utf-8" });
   const url = URL.createObjectURL(blob);
@@ -177,15 +195,20 @@ export default function OpenBankingModal({
     { enabled: open && isConfigured }
   );
 
-  const invalidateAllFinancials = () => {
-    statusQuery.refetch();
-    utils.bankStatements.list.invalidate();
-    utils.bankStatements.listTransactions.invalidate();
-    utils.emittedInvoice.list.invalidate();
-    utils.invoiceArchive.list.invalidate();
-    utils.invoiceArchive.stats.invalidate();
-    utils.reinvoice.list.invalidate();
-    utils.accountantPortal.getData.invalidate();
+  const invalidateAllFinancials = async () => {
+    await Promise.all([
+      statusQuery.refetch(),
+      utils.openBanking.getStatus.invalidate(),
+      utils.bankStatements.accountBalances.invalidate(),
+      utils.bankStatements.accountBalances.refetch(),
+      utils.bankStatements.list.invalidate(),
+      utils.bankStatements.listTransactions.invalidate(),
+      utils.emittedInvoice.list.invalidate(),
+      utils.invoiceArchive.list.invalidate(),
+      utils.invoiceArchive.stats.invalidate(),
+      utils.reinvoice.list.invalidate(),
+      utils.accountantPortal.getData.invalidate(),
+    ]);
     onSynced?.();
   };
 
@@ -559,7 +582,7 @@ export default function OpenBankingModal({
                             onChange={(e) => setAutoSyncEnabled(e.target.checked)}
                             className="w-4 h-4 rounded border-black/20 dark:border-white/25 cursor-pointer"
                           />
-                          <span>Sincronizare automată zilnic la ora 08:00 + bifare automată facturi</span>
+                          <span>Sincronizare automată din oră în oră (08:00–20:00) + bifare automată facturi</span>
                         </label>
 
                         <button
@@ -641,10 +664,10 @@ export default function OpenBankingModal({
                                   ? `Acces PSD2 valabil până la ${formatDateRo(conn.validUntil)}`
                                   : "Acces PSD2 activ"}
                                 {conn.lastSyncedAt
-                                  ? ` · Ultima sincronizare: ${formatDateRo(conn.lastSyncedAt)}`
+                                  ? ` · Ultima sincronizare: ${formatDateTimeRo(conn.lastSyncedAt)}`
                                   : ""}
                                 {autoSyncEnabled && conn.status === "active"
-                                  ? " · Verificare automată zilnic la 08:00"
+                                  ? " · Verificare automată orară (08:00–20:00)"
                                   : ""}
                               </div>
                               {conn.lastError && (

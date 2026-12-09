@@ -198,17 +198,31 @@ export default function BankStatements() {
   });
 
   const utils = trpc.useUtils();
-  const invalidateBankAndInvoices = () => {
-    utils.accountantPortal.getData.invalidate();
-    utils.bankStatements.listTransactions.invalidate();
-    utils.bankStatements.accountBalances.invalidate();
-    utils.emittedInvoice.list.invalidate();
-    utils.invoiceArchive.list.invalidate();
-    utils.invoiceArchive.stats.invalidate();
-    utils.reinvoice.list.invalidate();
+  const invalidateBankAndInvoices = async () => {
+    await Promise.all([
+      utils.accountantPortal.getData.invalidate(),
+      utils.bankStatements.list.invalidate(),
+      utils.bankStatements.listTransactions.invalidate(),
+      utils.bankStatements.accountBalances.invalidate(),
+      utils.bankStatements.accountBalances.refetch(),
+      utils.openBanking.getStatus.invalidate(),
+      utils.emittedInvoice.list.invalidate(),
+      utils.invoiceArchive.list.invalidate(),
+      utils.invoiceArchive.stats.invalidate(),
+      utils.reinvoice.list.invalidate(),
+    ]);
   };
-  const { data, isLoading, refetch } = trpc.bankStatements.list.useQuery();
-  const obStatusQuery = trpc.openBanking.getStatus.useQuery();
+  const { data, isLoading, refetch } = trpc.bankStatements.list.useQuery(
+    undefined,
+    {
+      refetchOnWindowFocus: true,
+      refetchInterval: 60 * 1000,
+    }
+  );
+  const obStatusQuery = trpc.openBanking.getStatus.useQuery(undefined, {
+    refetchOnWindowFocus: true,
+    refetchInterval: 60 * 1000,
+  });
   const activeObConnections = useMemo(
     () =>
       (obStatusQuery.data?.connections || []).filter(
@@ -2663,6 +2677,7 @@ export default function BankStatements() {
         onSynced={() => {
           refetch();
           obStatusQuery.refetch();
+          invalidateBankAndInvoices();
         }}
       />
 

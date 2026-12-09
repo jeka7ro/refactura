@@ -1408,6 +1408,7 @@ export const bankStatementsRouter = router({
           a.aspspName,
           a.latestBalance,
           a.lastSyncedAt,
+          UNIX_TIMESTAMP(a.lastSyncedAt) AS lastSyncedEpoch,
           c.aspspName AS connBankName
         FROM openBankingAccounts a
         INNER JOIN openBankingConnections c
@@ -1435,6 +1436,14 @@ export const bankStatementsRouter = router({
           ? `${cleanIban}|${currency}`
           : `${bankName.toUpperCase()}|${currency}|ob-${a.id}`;
 
+        const epochSec = Number(a.lastSyncedEpoch);
+        const syncedIso =
+          Number.isFinite(epochSec) && epochSec > 0
+            ? new Date(epochSec * 1000).toISOString()
+            : a.lastSyncedAt
+              ? String(a.lastSyncedAt)
+              : null;
+
         accountsMap.set(key, {
           key,
           bankName,
@@ -1442,7 +1451,7 @@ export const bankStatementsRouter = router({
           currency,
           balance: Number(parsedBal.toFixed(2)),
           source: "psd2",
-          updatedAt: a.lastSyncedAt ? String(a.lastSyncedAt) : null,
+          updatedAt: syncedIso,
           accountName: a.accountName ? String(a.accountName).trim() : null,
         });
       }

@@ -109,7 +109,8 @@ export const openBankingRouter = router({
 
     const [connRows]: any = await db.execute(
       sql`
-      SELECT id, provider, aspspName, aspspCountry, psuType, status, validUntil, lastSyncedAt, lastError, createdAt
+      SELECT id, provider, aspspName, aspspCountry, psuType, status, validUntil, lastSyncedAt,
+             UNIX_TIMESTAMP(lastSyncedAt) AS lastSyncedEpoch, lastError, createdAt
       FROM openBankingConnections
       WHERE tenantId = ${tenantId}
         AND status IN ('active', 'expired', 'error')
@@ -119,12 +120,22 @@ export const openBankingRouter = router({
 
     const [accRows]: any = await db.execute(
       sql`
-      SELECT id, connectionId, accountUid, iban, currency, accountName, aspspName, latestBalance, balanceType, balanceUpdatedAt, lastSyncedAt, syncedTxCount
+      SELECT id, connectionId, accountUid, iban, currency, accountName, aspspName, latestBalance, balanceType,
+             balanceUpdatedAt, UNIX_TIMESTAMP(balanceUpdatedAt) AS balanceUpdatedEpoch,
+             lastSyncedAt, UNIX_TIMESTAMP(lastSyncedAt) AS lastSyncedEpoch, syncedTxCount
       FROM openBankingAccounts
       WHERE tenantId = ${tenantId}
       ORDER BY FIELD(currency, 'RON', 'EUR', 'USD'), iban ASC, id ASC
     `
     );
+
+    const toIsoOrNull = (epochVal: any, rawVal: any): string | null => {
+      const sec = Number(epochVal);
+      if (Number.isFinite(sec) && sec > 0) {
+        return new Date(sec * 1000).toISOString();
+      }
+      return rawVal ? String(rawVal) : null;
+    };
 
     const accountsByConn = new Map<number, any[]>();
     for (const a of accRows || []) {
@@ -142,8 +153,8 @@ export const openBankingRouter = router({
             ? Number(a.latestBalance)
             : null,
         balanceType: a.balanceType || null,
-        balanceUpdatedAt: a.balanceUpdatedAt || null,
-        lastSyncedAt: a.lastSyncedAt || null,
+        balanceUpdatedAt: toIsoOrNull(a.balanceUpdatedEpoch, a.balanceUpdatedAt),
+        lastSyncedAt: toIsoOrNull(a.lastSyncedEpoch, a.lastSyncedAt),
         syncedTxCount: Number(a.syncedTxCount || 0),
       });
       accountsByConn.set(cid, list);
@@ -175,7 +186,7 @@ export const openBankingRouter = router({
         psuType: String(c.psuType || "business") as "business" | "personal",
         status: String(c.status || "active") as "active" | "expired" | "error",
         validUntil: c.validUntil || null,
-        lastSyncedAt: c.lastSyncedAt || null,
+        lastSyncedAt: toIsoOrNull(c.lastSyncedEpoch, c.lastSyncedAt),
         lastError: c.lastError || null,
         createdAt: c.createdAt || null,
         accounts: accountsByConn.get(Number(c.id)) || [],

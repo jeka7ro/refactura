@@ -1561,8 +1561,8 @@ export async function syncOpenBankingConnection(
 
         await db.execute(sql`
           UPDATE openBankingAccounts
-          SET latestBalance = ${latestBalance !== null ? latestBalance.toFixed(2) : null},
-              balanceType = ${balanceType},
+          SET latestBalance = ${latestBalance !== null ? latestBalance.toFixed(2) : sql`latestBalance`},
+              balanceType = ${balanceType !== null ? balanceType : sql`balanceType`},
               balanceUpdatedAt = ${latestBalance !== null ? sql`NOW()` : sql`balanceUpdatedAt`},
               lastSyncedAt = NOW(),
               syncedTxCount = ${accountImportedCount}
@@ -1578,13 +1578,20 @@ export async function syncOpenBankingConnection(
       );
     } catch (connErr: any) {
       const msg = String(connErr?.message || "Eroare la sincronizarea PSD2").slice(0, 400);
-      const isExpired = /401|403|expired|revoked|consent/i.test(msg);
-      await db.execute(sql`
-        UPDATE openBankingConnections
-        SET status = ${isExpired ? "expired" : "active"},
-            lastError = ${msg}
-        WHERE id = ${conn.id} AND tenantId = ${tenantId}
-      `);
+      const isRateLimited = /429|too many|rate.?limit|quota|frequency/i.test(msg);
+      if (options?.isBackgroundCron && isRateLimited) {
+        console.info(
+          `[OpenBanking Cron] Connection ${conn.id} (${conn.aspspName}) temporarily throttled by bank PSD2 window; keeping active.`
+        );
+      } else {
+        const isExpired = /401|403|expired|revoked|consent/i.test(msg);
+        await db.execute(sql`
+          UPDATE openBankingConnections
+          SET status = ${isExpired ? "expired" : "active"},
+              lastError = ${msg}
+          WHERE id = ${conn.id} AND tenantId = ${tenantId}
+        `);
+      }
       if (connectionId || !options?.isBackgroundCron) throw connErr;
     }
   }
@@ -1670,7 +1677,7 @@ export async function disconnectOpenBankingConnection(
   );
 }
 
-// ─── PSD2 Daily Morning Auto-Sync (08:00 Europe/Bucharest) ───────────────────
+// ─── PSD2 Hourly Auto-Sync (08:00–20:00 Europe/Bucharest) ────────────────────
 
 let _obCronStarted = false;
 
@@ -1680,7 +1687,7 @@ export function startOpenBankingCron(): void {
 
   const runScheduledSync = async () => {
     try {
-      console.log("[OpenBanking Cron] Starting daily 08:00 bank & cash verification...");
+      console.log("[OpenBanking Cron] Starting hourly (08:00–20:00) bank & cash verification...");
       const db = await getDb();
       if (!db) return;
       await ensureOpenBankingTables(db);
@@ -1703,7 +1710,7 @@ export function startOpenBankingCron(): void {
         });
         if (res) {
           console.log(
-            `[OpenBanking Cron] Tenant ${tid} 08:00 sync done: accounts=${res.syncedAccounts}, newTx=${res.newTransactions}, autoReconciled=${res.autoReconciledInvoices}`
+            `[OpenBanking Cron] Tenant ${tid} hourly sync done: accounts=${res.syncedAccounts}, newTx=${res.newTransactions}, autoReconciled=${res.autoReconciledInvoices}`
           );
         }
       }
@@ -1712,8 +1719,8 @@ export function startOpenBankingCron(): void {
     }
   };
 
-  // Rulare zilnică la ora 08:00 dimineața (ora României — Europe/Bucharest)
-  cron.schedule("0 8 * * *", runScheduledSync, {
+  // Rulare din oră în oră între 08:00 și 20:00 inclusiv (ora României — Europe/Bucharest)
+  cron.schedule("0 8-20 * * *", runScheduledSync, {
     timezone: "Europe/Bucharest",
   });
 }

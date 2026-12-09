@@ -85,11 +85,15 @@ export function BankBalancesStrip({
 
   const { data, isLoading } = trpc.bankStatements.accountBalances.useQuery(
     undefined,
-    { staleTime: 60 * 1000 }
+    {
+      staleTime: 15 * 1000,
+      refetchOnWindowFocus: true,
+      refetchInterval: 60 * 1000,
+    }
   );
 
   const syncMutation = trpc.openBanking.syncNow.useMutation({
-    onSuccess: (res: any) => {
+    onSuccess: async (res: any) => {
       const newTx =
         typeof res?.newTransactions === "number"
           ? res.newTransactions
@@ -103,12 +107,15 @@ export function BankBalancesStrip({
           ? `Sincronizat cu banca: ${newTx} tranzacții noi${recPart}.`
           : `Solduri verificate la zi cu banca (nicio mișcare nouă)${recPart}.`
       );
-      utils.bankStatements.accountBalances.invalidate();
-      utils.bankStatements.list.invalidate();
-      utils.bankStatements.listTransactions.invalidate();
-      utils.openBanking.getStatus.invalidate();
-      utils.emittedInvoice.list.invalidate();
-      utils.invoiceArchive.list.invalidate();
+      await Promise.all([
+        utils.bankStatements.accountBalances.invalidate(),
+        utils.bankStatements.accountBalances.refetch(),
+        utils.bankStatements.list.invalidate(),
+        utils.bankStatements.listTransactions.invalidate(),
+        utils.openBanking.getStatus.invalidate(),
+        utils.emittedInvoice.list.invalidate(),
+        utils.invoiceArchive.list.invalidate(),
+      ]);
     },
     onError: (err) => toast.error(err.message),
   });
