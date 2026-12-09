@@ -51,6 +51,33 @@ export default function BankStatementDetailModal({
   );
 
   useEffect(() => {
+    if (!statementId) return;
+    let upperDialogOpenAtKeyStart = false;
+    const handleCapture = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") {
+        upperDialogOpenAtKeyStart = Boolean(
+          document.querySelector('[data-slot="dialog-content"][data-state="open"]')
+        );
+      }
+    };
+    const handleKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key !== "Escape") return;
+      if (ev.defaultPrevented || upperDialogOpenAtKeyStart) {
+        upperDialogOpenAtKeyStart = false;
+        return;
+      }
+      ev.stopPropagation();
+      onClose();
+    };
+    window.addEventListener("keydown", handleCapture, true);
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("keydown", handleCapture, true);
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [statementId, onClose]);
+
+  useEffect(() => {
     if (!statementId || !highlightTransactionId || !data?.transactions?.length) return;
     const raf = requestAnimationFrame(() => {
       const rowEl = modalBodyRef.current?.querySelector(

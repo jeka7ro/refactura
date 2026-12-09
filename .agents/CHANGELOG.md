@@ -1,5 +1,14 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-09 11:15 — Deschidere pe loc (în modal peste pagina de facturi, fără părăsirea paginii) a extrasului bancar doveditor la click pe „Din extras”
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - Actualizat `client/src/components/BankAutoPaidBadge.tsx` astfel încât apăsarea pe `Din extras` deschide direct pe loc fereastra modală `BankStatementDetailModal` (prin `createPortal` cu izolare completă a evenimentelor față de click-ul pe rândul tabelului și cu suport integrat `DocumentModalPreview` pentru previzualizare/printare/descărcare PDF), evidențiind tranzacția doveditoare fără a părăsi pagina curentă de facturi; la închiderea ferestrei (`×`, click exterior sau `Escape`), utilizatorul rămâne exact unde era în **Facturi Emise / Primite / Toate Facturile**.
+  - Adăugat închidere cu tasta `Escape` (respectând stiva de dialoguri deschise deasupra) în `client/src/components/BankStatementDetailModal.tsx`.
+- **Fișiere:** `client/src/components/{BankAutoPaidBadge.tsx,BankStatementDetailModal.tsx}`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npm run build` (`0` erori) și test end-to-end Playwright în `/facturi-emise-nou` (click `Din extras` → modal deschis pe loc + previzualizare PDF + închidere cu rămânere strict pe `/facturi-emise-nou`, Desktop + Mobil `320–430px`, Light/Dark Mode, `0` overflow), fără `git push`.
+
 ### 2026-12-09 11:08 — Deschidere directă a extrasului bancar doveditor și evidențierea tranzacției la click pe „Din extras” din Facturi Emise / Primite
 - **Autor:** Antigravity
 - **Ce s-a făcut:**
