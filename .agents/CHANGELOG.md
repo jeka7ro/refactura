@@ -1,5 +1,13 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-09 17:16 — Înlocuire carduri grupate cu tabel standard curat în `Tarife Abonamente` (identic cu `Facturi` / `Facturi Emise`)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - Eliminat complet cardurile stivuite `Pe client` și textele redundante „Pe factură azi...” din `client/src/pages/TarifeAbonamentePage.tsx`, înlocuindu-le cu un singur **tabel standard curat** (selecție multiplă cu checkbox, `Nr.`, coloane sortabile `Client`, `Serviciu / Abonament`, `Perioadă`, `Cant.`, `Tarif bază`, `Facturare & TVA`, `Stare`, butoane circulare icon-only `Acțiuni` și paginare în subsol).
+- **Fișiere:** `client/src/pages/TarifeAbonamentePage.tsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npm run build` (`0` erori) și verificare Playwright pe `/tarife-abonamente` (`1440×900` + `440×956`, `9` rânduri în tabel, `0` overflow, `0` `pageerror`), fără `git push`.
+
 ### 2026-12-09 16:56 — Pagină dedicată `Tarife Abonamente` (`/tarife-abonamente`) pre-populată automat din facturile reale active și conectată ca bază unică de calcul per client în `Emite Factură`, `Abonamente Recurente` și `Proforme & Avize`
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

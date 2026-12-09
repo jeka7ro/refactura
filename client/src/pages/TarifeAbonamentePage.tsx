@@ -1,6 +1,8 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useLocation } from "wouter";
 import {
+  ChevronLeft,
+  ChevronRight,
   FileOutput,
   Loader2,
   Pause,
@@ -11,9 +13,11 @@ import {
   Repeat,
   Search,
   Trash2,
+  X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
+import { useTableSort } from "@/hooks/useTableSort";
 import {
   adaptRecurringDescriptionPeriod,
   type RecurringBillingFrequency,
@@ -92,9 +96,9 @@ const FREQUENCY_LABELS: Record<RecurringBillingFrequency, string> = {
   biweekly: "La 2 săptămâni",
   monthly: "Lunar",
   bimonthly: "La 2 luni",
-  quarterly: "Trimestrial (3 luni)",
-  semiannual: "Semestrial (6 luni)",
-  yearly: "Anual (12 luni)",
+  quarterly: "Trimestrial",
+  semiannual: "Semestrial",
+  yearly: "Anual",
 };
 
 const FREQUENCY_PILLS: Array<{
@@ -149,16 +153,15 @@ function monthlyMultiplier(freq: RecurringBillingFrequency): number {
   }
 }
 
-function formatScheduleLabel(item: {
+function formatScheduleDay(item: {
   frequency: RecurringBillingFrequency;
   billingDay: number;
 }): string {
-  const f = FREQUENCY_LABELS[item.frequency] || "Lunar";
-  if (item.frequency === "daily") return f;
+  if (item.frequency === "daily") return "În fiecare zi";
   if (item.frequency === "weekly" || item.frequency === "biweekly") {
-    return `${f} · ${WEEKDAY_LABELS[item.billingDay] || "Luni"}`;
+    return WEEKDAY_LABELS[item.billingDay] || "Luni";
   }
-  return `${f} · Ziua ${item.billingDay}`;
+  return `Ziua ${item.billingDay}`;
 }
 
 function buildLocalPreviewDescription(form: TariffFormState): string {
@@ -238,10 +241,13 @@ export default function TarifeAbonamentePage() {
   const utils = trpc.useUtils();
   const tariffsApi = (trpc as any).subscriptionTariffs;
 
-  const [viewMode, setViewMode] = useState<"grouped" | "flat">("grouped");
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [clientFilter, setClientFilter] = useState<string>("all");
   const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const [rowsPerPage, setRowsPerPage] = useState(15);
+  const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
 
   const [editorOpen, setEditorOpen] = useState(false);
   const [form, setForm] = useState<TariffFormState>(() => makeDefaultForm());
@@ -355,7 +361,9 @@ export default function TarifeAbonamentePage() {
           `Au fost importate ${res.insertedCount} tarife noi din facturile emise.`
         );
       } else {
-        toast.info("Toate tarifele active din facturile emise sunt deja în listă.");
+        toast.info(
+          "Toate tarifele active din facturile emise sunt deja în tabel."
+        );
       }
       await invalidateAllTariffConsumers();
     },
@@ -368,8 +376,8 @@ export default function TarifeAbonamentePage() {
       onSuccess: async (res: { updated: boolean }) => {
         toast.success(
           res.updated
-            ? "Abonamentul recurent al clientului a fost sincronizat cu noile tarife."
-            : "Abonamentul recurent automat a fost creat din tarifele clientului."
+            ? "Abonamentul recurent al clientului a fost sincronizat."
+            : "Abonamentul recurent automat a fost creat."
         );
         await invalidateAllTariffConsumers();
       },
@@ -379,7 +387,21 @@ export default function TarifeAbonamentePage() {
         ),
     });
 
-  // Distinct service templates for quick 1-click reuse when adding a tariff for a new client
+  const handleBulkDelete = async () => {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0) return;
+    try {
+      for (const id of ids) {
+        await deleteMut.mutateAsync({ id });
+      }
+      setSelectedIds(new Set());
+      setBulkDeleteOpen(false);
+    } catch {
+      // individual toast already shown
+    }
+  };
+
+  // Distinct service templates for quick 1-click reuse in modal
   const distinctServicePresets = useMemo(() => {
     const map = new Map<
       string,
@@ -411,7 +433,6 @@ export default function TarifeAbonamentePage() {
     return Array.from(map.values());
   }, [tariffsList]);
 
-  // Distinct clients appearing in tariffs for filter dropdown
   const tariffClientOptions = useMemo(() => {
     const map = new Map<string, string>();
     for (const t of tariffsList) {
@@ -423,7 +444,6 @@ export default function TarifeAbonamentePage() {
     return Array.from(map.entries());
   }, [tariffsList]);
 
-  // KPI summary across active tariffs
   const kpiStats = useMemo(() => {
     const active = tariffsList.filter((t) => t.isActive);
     const clientKeys = new Set<string>();
@@ -433,9 +453,7 @@ export default function TarifeAbonamentePage() {
     let directForeignCount = 0;
 
     for (const t of active) {
-      clientKeys.add(
-        (t.clientCUI || t.clientName || "").trim().toUpperCase()
-      );
+      clientKeys.add((t.clientCUI || t.clientName || "").trim().toUpperCase());
       const mult = monthlyMultiplier(t.frequency);
       const lineBase = (Number(t.quantity) || 1) * (Number(t.unitPrice) || 0);
       const lineRon = lineBase * rateToRon(t.tariffCurrency) * mult;
@@ -459,10 +477,30 @@ export default function TarifeAbonamentePage() {
     };
   }, [tariffsList, eurRate, usdRate, gbpRate]);
 
-  // Filtered tariffs
-  const filteredTariffs = useMemo(() => {
+  // Enrich rows with computed sortable fields for useTableSort
+  const enrichedRows = useMemo(() => {
+    return tariffsList.map((t) => {
+      const lineBase =
+        Math.round((Number(t.quantity) || 1) * (Number(t.unitPrice) || 0) * 100) /
+        100;
+      const { billedUnit, net } = computeBilledNet(t);
+      const ronEquivalent =
+        t.billingCurrency === "RON"
+          ? net
+          : Math.round(net * rateToRon(t.billingCurrency) * 100) / 100;
+      return {
+        ...t,
+        lineBase,
+        billedUnit,
+        billedNet: net,
+        ronEquivalent,
+      };
+    });
+  }, [tariffsList, eurRate, usdRate, gbpRate]);
+
+  const filteredRows = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return tariffsList.filter((t) => {
+    return enrichedRows.filter((t) => {
       if (statusFilter === "active" && !t.isActive) return false;
       if (statusFilter === "paused" && t.isActive) return false;
       if (
@@ -483,72 +521,53 @@ export default function TarifeAbonamentePage() {
         t.clientName.toLowerCase().includes(q) ||
         String(t.clientCUI || "").toLowerCase().includes(q) ||
         t.serviceName.toLowerCase().includes(q) ||
-        t.previewDescription.toLowerCase().includes(q) ||
         String(t.contractRef || "").toLowerCase().includes(q)
       );
     });
-  }, [tariffsList, statusFilter, clientFilter, search]);
+  }, [enrichedRows, statusFilter, clientFilter, search]);
 
-  // Group filtered tariffs by client
-  const groupedByClient = useMemo(() => {
-    const groups = new Map<
-      string,
-      {
-        key: string;
-        clientId: number | null;
-        clientName: string;
-        clientCUI: string | null;
-        items: TariffItem[];
-      }
-    >();
+  useEffect(() => {
+    setPage(1);
+  }, [statusFilter, clientFilter, search, rowsPerPage]);
 
-    for (const item of filteredTariffs) {
-      const k =
-        (item.clientCUI || "")
-          .trim()
-          .toUpperCase()
-          .replace(/^RO/i, "") ||
-        item.clientName.trim().toUpperCase();
-      const existing = groups.get(k);
-      if (existing) {
-        existing.items.push(item);
-        if (!existing.clientId && item.clientId) {
-          existing.clientId = item.clientId;
-        }
+  const { sortedData, handleSort, getSortIcon } = useTableSort(
+    filteredRows,
+    "tarife_abonamente"
+  );
+
+  const totalPages = Math.max(1, Math.ceil(sortedData.length / rowsPerPage));
+  const safePage = Math.min(page, totalPages);
+  const paginatedRows = useMemo(() => {
+    const start = (safePage - 1) * rowsPerPage;
+    return sortedData.slice(start, start + rowsPerPage);
+  }, [sortedData, safePage, rowsPerPage]);
+
+  const toggleSelectRow = (id: number) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleSelectAllOnPage = () => {
+    const allSelected =
+      paginatedRows.length > 0 &&
+      paginatedRows.every((r) => selectedIds.has(r.id));
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (allSelected) {
+        for (const r of paginatedRows) next.delete(r.id);
       } else {
-        groups.set(k, {
-          key: k,
-          clientId: item.clientId,
-          clientName: item.clientName,
-          clientCUI: item.clientCUI,
-          items: [item],
-        });
+        for (const r of paginatedRows) next.add(r.id);
       }
-    }
-    return Array.from(groups.values());
-  }, [filteredTariffs]);
+      return next;
+    });
+  };
 
-  const openCreateModal = (prefillClient?: {
-    clientId: number | null;
-    clientName: string;
-    clientCUI: string | null;
-  }) => {
-    const base = makeDefaultForm();
-    if (prefillClient) {
-      base.clientId = prefillClient.clientId;
-      base.clientName = prefillClient.clientName;
-      base.clientCUI = prefillClient.clientCUI || "";
-      if (
-        prefillClient.clientCUI &&
-        /^[A-Z]{2}/i.test(prefillClient.clientCUI) &&
-        !/^RO/i.test(prefillClient.clientCUI)
-      ) {
-        base.billingCurrency = "EUR";
-        base.vatRate = "0";
-        base.periodLanguage = "en";
-      }
-    }
-    setForm(base);
+  const openCreateModal = () => {
+    setForm(makeDefaultForm());
     setEditorOpen(true);
   };
 
@@ -595,8 +614,7 @@ export default function TarifeAbonamentePage() {
       clientId: found.id,
       clientName: found.name || p.clientName,
       clientCUI: cui,
-      billingCurrency:
-        !p.id && isForeignEu ? "EUR" : p.billingCurrency,
+      billingCurrency: !p.id && isForeignEu ? "EUR" : p.billingCurrency,
       vatRate: !p.id && isForeignEu ? "0" : p.vatRate,
       periodLanguage: !p.id && isForeignEu ? "en" : p.periodLanguage,
     }));
@@ -651,18 +669,13 @@ export default function TarifeAbonamentePage() {
     }
   };
 
-  const handleEmitInvoiceFromTariff = (params: {
-    clientId: number | null;
-    clientName: string;
-    clientCUI: string | null;
-    tariffId?: number;
-  }) => {
+  const handleEmitInvoiceFromTariff = (item: TariffItem) => {
     const qs = new URLSearchParams();
-    if (params.clientId) qs.set("clientId", String(params.clientId));
-    if (params.clientName) qs.set("clientName", params.clientName);
-    if (params.clientCUI) qs.set("clientCUI", params.clientCUI);
+    if (item.clientId) qs.set("clientId", String(item.clientId));
+    if (item.clientName) qs.set("clientName", item.clientName);
+    if (item.clientCUI) qs.set("clientCUI", item.clientCUI);
     qs.set("prefillTariffs", "1");
-    if (params.tariffId) qs.set("tariffId", String(params.tariffId));
+    qs.set("tariffId", String(item.id));
     navigate(`/facturi-emise-nou/new?${qs.toString()}`);
   };
 
@@ -683,31 +696,11 @@ export default function TarifeAbonamentePage() {
 
   return (
     <div className="p-3 sm:p-5 max-w-[1440px] mx-auto space-y-3.5 font-sans min-w-0">
-      {/* Header — clean title + circular icon-only action buttons (zero count subtitle, zero button text) */}
+      {/* Header — clean title + circular icon-only action buttons */}
       <div className="flex items-center justify-between gap-2.5 flex-wrap">
-        <div className="flex items-center gap-3 flex-wrap min-w-0">
-          <h1 className="text-[20px] sm:text-[24px] font-bold tracking-[-0.02em] text-[#1d1d1f] dark:text-[#f5f5f7]">
-            Tarife Abonamente
-          </h1>
-          <div className="apple-segmented">
-            <button
-              type="button"
-              data-active={viewMode === "grouped"}
-              onClick={() => setViewMode("grouped")}
-              className="apple-segmented-item px-3"
-            >
-              Pe client
-            </button>
-            <button
-              type="button"
-              data-active={viewMode === "flat"}
-              onClick={() => setViewMode("flat")}
-              className="apple-segmented-item px-3"
-            >
-              Toate tarifele
-            </button>
-          </div>
-        </div>
+        <h1 className="text-[20px] sm:text-[24px] font-bold tracking-[-0.02em] text-[#1d1d1f] dark:text-[#f5f5f7]">
+          Tarife Abonamente
+        </h1>
 
         <div className="flex items-center gap-2 shrink-0">
           <button
@@ -725,7 +718,7 @@ export default function TarifeAbonamentePage() {
 
           <button
             type="button"
-            onClick={() => openCreateModal()}
+            onClick={openCreateModal}
             title="Tarif abonament nou"
             aria-label="Tarif abonament nou"
             style={{ backgroundColor: "var(--tenant-theme-color, #0071e3)" }}
@@ -746,7 +739,7 @@ export default function TarifeAbonamentePage() {
             {kpiStats.activeClients}
           </span>
           <span className="text-[11px] text-[#8e8e93] truncate">
-            {kpiStats.activeTariffs} servicii configurate
+            {kpiStats.activeTariffs} servicii active
           </span>
         </div>
 
@@ -806,7 +799,7 @@ export default function TarifeAbonamentePage() {
             value={clientFilter}
             onChange={(e) => setClientFilter(e.target.value)}
             aria-label="Filtrează după client"
-            className="apple-input h-9 px-3 text-[16px] md:text-[12.5px] min-w-0 sm:max-w-[220px] touch-manipulation"
+            className="apple-input h-9 px-3 text-[16px] md:text-[12.5px] min-w-0 sm:max-w-[230px] touch-manipulation"
           >
             <option value="all">Toți clienții</option>
             {tariffClientOptions.map(([key, label]) => (
@@ -831,326 +824,108 @@ export default function TarifeAbonamentePage() {
         </div>
       </div>
 
-      {/* Main Content */}
-      {tariffsQuery.isLoading ? (
-        <div className="apple-surface p-10 flex items-center justify-center">
-          <Loader2 className="w-6 h-6 animate-spin text-[#0071e3]" />
-        </div>
-      ) : filteredTariffs.length === 0 ? (
-        <div className="apple-surface p-8 text-center space-y-2">
-          <div className="text-[15px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">
-            Niciun tarif de abonament găsit
+      {/* Bulk Selection Bar */}
+      {selectedIds.size > 0 && (
+        <div className="apple-surface px-4 py-2.5 flex items-center justify-between gap-3">
+          <span className="text-[13px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] font-sans tabular-nums">
+            {selectedIds.size} selectate
+          </span>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setBulkDeleteOpen(true)}
+              title="Șterge selectate"
+              aria-label="Șterge selectate"
+              className="apple-btn-destructive-soft w-8 h-8 rounded-full inline-flex items-center justify-center cursor-pointer touch-manipulation"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setSelectedIds(new Set())}
+              title="Anulează selecția"
+              aria-label="Anulează selecția"
+              className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer touch-manipulation"
+            >
+              <X className="w-4 h-4" />
+            </button>
           </div>
-          <div className="text-[13px] text-[#6e6e73] dark:text-[#98989d]">
-            Adaugă un tarif per client folosind butonul + din dreapta sus sau
-            importă automat din facturile emise.
+        </div>
+      )}
+
+      {/* Clean Data Table Surface (matching Facturi / Facturi Emise) */}
+      <div className="apple-surface overflow-hidden min-w-0">
+        {tariffsQuery.isLoading ? (
+          <div className="py-12 flex items-center justify-center">
+            <Loader2 className="w-6 h-6 animate-spin text-[#0071e3]" />
           </div>
-        </div>
-      ) : viewMode === "grouped" ? (
-        <div className="space-y-3">
-          {groupedByClient.map((group) => {
-            const activeItems = group.items.filter((i) => i.isActive);
-            const allSameTariffCur =
-              activeItems.length > 0 &&
-              activeItems.every(
-                (i) => i.tariffCurrency === activeItems[0].tariffCurrency
-              )
-                ? activeItems[0].tariffCurrency
-                : null;
-            const sumTariffBase = activeItems.reduce(
-              (acc, i) =>
-                acc + (Number(i.quantity) || 1) * (Number(i.unitPrice) || 0),
-              0
-            );
-            const sumRonBilled = activeItems.reduce((acc, i) => {
-              const { net } = computeBilledNet(i);
-              return (
-                acc +
-                (i.billingCurrency === "RON"
-                  ? net
-                  : net * rateToRon(i.billingCurrency))
-              );
-            }, 0);
-
-            return (
-              <div
-                key={group.key}
-                className="apple-surface overflow-hidden min-w-0"
-              >
-                {/* Client Group Header */}
-                <div className="px-3.5 sm:px-4 py-3 bg-[#f5f5f7]/70 dark:bg-[#2c2c2e]/50 border-b border-black/[0.06] dark:border-white/[0.08] flex items-center justify-between gap-3 flex-wrap">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-[15px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] break-words">
-                        {group.clientName}
-                      </span>
-                      {group.clientCUI && (
-                        <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-black/[0.05] dark:bg-white/[0.08] text-[#6e6e73] dark:text-[#98989d] font-sans tabular-nums">
-                          {group.clientCUI}
-                        </span>
-                      )}
-                    </div>
-                    <div className="text-[12px] text-[#6e6e73] dark:text-[#98989d] font-sans tabular-nums mt-0.5 flex items-center gap-2 flex-wrap">
-                      {allSameTariffCur && (
-                        <span className="font-semibold text-[#1d1d1f] dark:text-[#e5e5ea]">
-                          Total bază:{" "}
-                          {formatMoneyRo(
-                            Math.round(sumTariffBase * 100) / 100,
-                            allSameTariffCur
-                          )}
-                        </span>
-                      )}
-                      {allSameTariffCur !== "RON" && sumRonBilled > 0 && (
-                        <span>
-                          · Echivalent azi:{" "}
-                          <strong className="text-emerald-700 dark:text-emerald-400">
-                            {formatMoneyRo(
-                              Math.round(sumRonBilled * 100) / 100,
-                              "RON"
-                            )}
-                          </strong>{" "}
-                          fără TVA
-                        </span>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Client Group Circular Icon-Only Actions */}
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        openCreateModal({
-                          clientId: group.clientId,
-                          clientName: group.clientName,
-                          clientCUI: group.clientCUI,
-                        })
-                      }
-                      title="Adaugă serviciu nou pentru acest client"
-                      aria-label="Adaugă serviciu nou pentru acest client"
-                      className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer touch-manipulation"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={syncToRecurringMut.isPending}
-                      onClick={() =>
-                        syncToRecurringMut.mutate({
-                          clientId: group.clientId,
-                          clientCUI: group.clientCUI,
-                          clientName: group.clientName,
-                        })
-                      }
-                      title="Activează sau sincronizează abonamentul recurent automat"
-                      aria-label="Activează sau sincronizează abonamentul recurent automat"
-                      className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#0071e3] dark:text-[#409cff] cursor-pointer touch-manipulation"
-                    >
-                      <Repeat className="w-3.5 h-3.5" />
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() =>
-                        handleEmitInvoiceFromTariff({
-                          clientId: group.clientId,
-                          clientName: group.clientName,
-                          clientCUI: group.clientCUI,
-                        })
-                      }
-                      title="Emite factură acum cu tarifele active ale clientului"
-                      aria-label="Emite factură acum cu tarifele active ale clientului"
-                      className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-emerald-700 dark:text-emerald-400 cursor-pointer touch-manipulation"
-                    >
-                      <FileOutput className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-
-                {/* Client Tariff Rows */}
-                <div className="divide-y divide-black/[0.05] dark:divide-white/[0.07]">
-                  {group.items.map((item) => {
-                    const lineBase =
-                      Math.round(item.quantity * item.unitPrice * 100) / 100;
-                    const { net } = computeBilledNet(item);
-                    const isRonAtBnr =
-                      item.billingCurrency === "RON" &&
-                      item.tariffCurrency !== "RON";
-
-                    return (
-                      <div
-                        key={item.id}
-                        className={`p-3.5 sm:px-4 flex flex-col md:flex-row md:items-center justify-between gap-3 min-w-0 ${
-                          !item.isActive ? "opacity-55" : ""
-                        }`}
-                      >
-                        <div className="min-w-0 flex-1 space-y-1">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className="text-[14px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] break-words">
-                              {item.serviceName}
-                            </span>
-                            <span className="px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-[#0071e3]/10 text-[#0071e3] dark:text-[#409cff]">
-                              {formatScheduleLabel(item)}
-                            </span>
-                            {!item.isActive && (
-                              <span className="px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-black/[0.06] dark:bg-white/[0.10] text-[#6e6e73] dark:text-[#98989d]">
-                                În pauză
-                              </span>
-                            )}
-                          </div>
-
-                          <div className="text-[12px] text-[#6e6e73] dark:text-[#98989d] break-words">
-                            Pe factură azi:{" "}
-                            <span className="font-medium text-[#1d1d1f] dark:text-[#d1d1d6]">
-                              „{item.previewDescription}”
-                            </span>
-                          </div>
-                        </div>
-
-                        <div className="flex items-center justify-between md:justify-end gap-3 flex-wrap font-sans tabular-nums shrink-0">
-                          <div className="text-left md:text-right">
-                            <div className="text-[13.5px] font-bold text-[#1d1d1f] dark:text-white">
-                              {item.quantity} {item.unit} ×{" "}
-                              {formatMoneyRo(item.unitPrice, item.tariffCurrency)}
-                              {item.quantity !== 1
-                                ? ` = ${formatMoneyRo(lineBase, item.tariffCurrency)}`
-                                : ""}
-                            </div>
-                            <div className="text-[11.5px] flex items-center md:justify-end gap-1.5 flex-wrap mt-0.5">
-                              {isRonAtBnr ? (
-                                <span className="text-emerald-700 dark:text-emerald-400 font-semibold">
-                                  → {formatMoneyRo(net, "RON")} la curs BNR
-                                </span>
-                              ) : (
-                                <span className="text-[#6e6e73] dark:text-[#98989d]">
-                                  Facturat în {item.billingCurrency}
-                                </span>
-                              )}
-                              <span className="text-[#8e8e93]">
-                                · TVA {item.vatRate}%
-                              </span>
-                            </div>
-                          </div>
-
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                handleEmitInvoiceFromTariff({
-                                  clientId: item.clientId,
-                                  clientName: item.clientName,
-                                  clientCUI: item.clientCUI,
-                                  tariffId: item.id,
-                                })
-                              }
-                              title="Emite factură pentru acest tarif"
-                              aria-label="Emite factură pentru acest tarif"
-                              className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-emerald-700 dark:text-emerald-400 cursor-pointer touch-manipulation"
-                            >
-                              <FileOutput className="w-3.5 h-3.5" />
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={() => openEditModal(item)}
-                              title="Editează tariful"
-                              aria-label="Editează tariful"
-                              className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer touch-manipulation"
-                            >
-                              <Pencil className="w-3.5 h-3.5" />
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={() => toggleMut.mutate({ id: item.id })}
-                              title={
-                                item.isActive
-                                  ? "Pune tariful pe pauză"
-                                  : "Reactivează tariful"
-                              }
-                              aria-label={
-                                item.isActive
-                                  ? "Pune tariful pe pauză"
-                                  : "Reactivează tariful"
-                              }
-                              className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer touch-manipulation"
-                            >
-                              {item.isActive ? (
-                                <Pause className="w-3.5 h-3.5" />
-                              ) : (
-                                <Play className="w-3.5 h-3.5" />
-                              )}
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={() => setDeleteTarget(item)}
-                              title="Șterge tariful"
-                              aria-label="Șterge tariful"
-                              className="apple-btn-destructive-soft w-8 h-8 rounded-full inline-flex items-center justify-center cursor-pointer touch-manipulation"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      ) : (
-        /* Flat View (Mobile Cards + Desktop Table) */
-        <div className="apple-surface overflow-hidden min-w-0">
-          <div className="md:hidden divide-y divide-black/[0.05] dark:divide-white/[0.07]">
-            {filteredTariffs.map((item) => {
-              const { net } = computeBilledNet(item);
-              return (
-                <div key={item.id} className="p-3.5 space-y-2 min-w-0">
-                  <div className="flex items-start justify-between gap-2">
+        ) : sortedData.length === 0 ? (
+          <div className="py-12 px-4 text-center text-[13px] text-[#6e6e73] dark:text-[#98989d]">
+            Niciun tarif de abonament găsit pentru filtrele selectate.
+          </div>
+        ) : (
+          <>
+            {/* Mobile Compact List (< 768px) */}
+            <div className="md:hidden divide-y divide-black/[0.05] dark:divide-white/[0.07]">
+              {paginatedRows.map((item, idx) => (
+                <div
+                  key={item.id}
+                  onClick={() => openEditModal(item)}
+                  className={`p-3.5 space-y-2 min-w-0 cursor-pointer active:bg-black/[0.02] ${
+                    !item.isActive ? "opacity-55" : ""
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2 min-w-0">
                     <div className="min-w-0">
                       <div className="text-[13.5px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] break-words">
+                        {(safePage - 1) * rowsPerPage + idx + 1}.{" "}
                         {item.clientName}
                       </div>
                       <div className="text-[12.5px] font-medium text-[#1d1d1f] dark:text-[#d1d1d6] break-words mt-0.5">
                         {item.serviceName}
                       </div>
-                      <div className="text-[11.5px] text-[#6e6e73] dark:text-[#98989d] mt-0.5">
-                        {formatScheduleLabel(item)} · TVA {item.vatRate}%
+                      <div className="text-[11.5px] text-[#6e6e73] dark:text-[#98989d] mt-0.5 font-sans tabular-nums">
+                        {FREQUENCY_LABELS[item.frequency]} ·{" "}
+                        {formatScheduleDay(item)} · {item.quantity} {item.unit}
                       </div>
                     </div>
                     <div className="text-right font-sans tabular-nums shrink-0">
                       <div className="text-[13.5px] font-bold text-[#1d1d1f] dark:text-white">
-                        {item.quantity} {item.unit} ×{" "}
-                        {formatMoneyRo(item.unitPrice, item.tariffCurrency)}
+                        {formatMoneyRo(item.lineBase, item.tariffCurrency)}
                       </div>
-                      {item.billingCurrency === "RON" &&
-                        item.tariffCurrency !== "RON" && (
-                          <div className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
-                            {formatMoneyRo(net, "RON")} BNR
-                          </div>
-                        )}
+                      <div className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                        {formatMoneyRo(item.billedNet, item.billingCurrency)} ·
+                        TVA {item.vatRate}%
+                      </div>
                     </div>
                   </div>
-                  <div className="flex items-center justify-end gap-1.5">
+                  <div
+                    className="flex items-center justify-end gap-1.5"
+                    onClick={(e) => e.stopPropagation()}
+                  >
                     <button
                       type="button"
-                      onClick={() =>
-                        handleEmitInvoiceFromTariff({
-                          clientId: item.clientId,
-                          clientName: item.clientName,
-                          clientCUI: item.clientCUI,
-                          tariffId: item.id,
-                        })
-                      }
+                      onClick={() => handleEmitInvoiceFromTariff(item)}
                       title="Emite factură"
                       aria-label="Emite factură"
                       className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-emerald-700 dark:text-emerald-400 cursor-pointer touch-manipulation"
                     >
                       <FileOutput className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        syncToRecurringMut.mutate({
+                          clientId: item.clientId,
+                          clientCUI: item.clientCUI,
+                          clientName: item.clientName,
+                        })
+                      }
+                      title="Sincronizează în Abonamente Recurente"
+                      aria-label="Sincronizează în Abonamente Recurente"
+                      className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#0071e3] dark:text-[#409cff] cursor-pointer touch-manipulation"
+                    >
+                      <Repeat className="w-3.5 h-3.5" />
                     </button>
                     <button
                       type="button"
@@ -1187,132 +962,313 @@ export default function TarifeAbonamentePage() {
                     </button>
                   </div>
                 </div>
-              );
-            })}
-          </div>
+              ))}
+            </div>
 
-          <div className="hidden md:block overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-black/[0.06] dark:border-white/[0.08] text-[11px] font-semibold uppercase tracking-wider text-[#6e6e73] dark:text-[#98989d]">
-                  <th className="py-2.5 px-4">Client</th>
-                  <th className="py-2.5 px-3">Serviciu / Linie pe factură</th>
-                  <th className="py-2.5 px-3">Perioadă</th>
-                  <th className="py-2.5 px-3 text-right">Cant. × Tarif</th>
-                  <th className="py-2.5 px-3 text-right">Bază facturare azi</th>
-                  <th className="py-2.5 px-4 text-right">Acțiuni</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-black/[0.05] dark:divide-white/[0.07] text-[13px]">
-                {filteredTariffs.map((item) => {
-                  const { net } = computeBilledNet(item);
-                  return (
-                    <tr
-                      key={item.id}
-                      className={`hover:bg-black/[0.02] dark:hover:bg-white/[0.03] ${
-                        !item.isActive ? "opacity-55" : ""
-                      }`}
+            {/* Desktop Table (>= 768px) */}
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-sm border-collapse">
+                <thead className="bg-[#fafafa] dark:bg-white/[0.025] border-b border-black/[0.05] dark:border-white/[0.07]">
+                  <tr>
+                    <th className="px-3 py-3 w-10 text-center">
+                      <input
+                        type="checkbox"
+                        className="w-4 h-4 rounded border-slate-300 dark:border-slate-600 cursor-pointer"
+                        checked={
+                          paginatedRows.length > 0 &&
+                          paginatedRows.every((r) => selectedIds.has(r.id))
+                        }
+                        onChange={toggleSelectAllOnPage}
+                        title="Selectează toate de pe pagină"
+                      />
+                    </th>
+                    <th className="px-2.5 py-3 w-11 text-center text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] whitespace-nowrap">
+                      Nr.
+                    </th>
+                    <th
+                      onClick={() => handleSort("clientName")}
+                      className="px-3.5 py-3 text-left text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] cursor-pointer hover:text-[#1d1d1f] dark:hover:text-white select-none whitespace-nowrap"
                     >
-                      <td className="py-3 px-4">
-                        <div className="font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">
-                          {item.clientName}
-                        </div>
-                        {item.clientCUI && (
-                          <div className="text-[11.5px] text-[#6e6e73] dark:text-[#98989d] font-sans tabular-nums">
-                            {item.clientCUI}
+                      Client {getSortIcon("clientName")}
+                    </th>
+                    <th
+                      onClick={() => handleSort("serviceName")}
+                      className="px-3.5 py-3 text-left text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] cursor-pointer hover:text-[#1d1d1f] dark:hover:text-white select-none"
+                    >
+                      Serviciu / Abonament {getSortIcon("serviceName")}
+                    </th>
+                    <th
+                      onClick={() => handleSort("frequency")}
+                      className="px-3 py-3 text-left text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] cursor-pointer hover:text-[#1d1d1f] dark:hover:text-white select-none whitespace-nowrap"
+                    >
+                      Perioadă {getSortIcon("frequency")}
+                    </th>
+                    <th
+                      onClick={() => handleSort("quantity")}
+                      className="px-3 py-3 text-right text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] cursor-pointer hover:text-[#1d1d1f] dark:hover:text-white select-none whitespace-nowrap"
+                    >
+                      Cant. {getSortIcon("quantity")}
+                    </th>
+                    <th
+                      onClick={() => handleSort("lineBase")}
+                      className="px-3.5 py-3 text-right text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] cursor-pointer hover:text-[#1d1d1f] dark:hover:text-white select-none whitespace-nowrap"
+                    >
+                      Tarif bază {getSortIcon("lineBase")}
+                    </th>
+                    <th
+                      onClick={() => handleSort("ronEquivalent")}
+                      className="px-3.5 py-3 text-right text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] cursor-pointer hover:text-[#1d1d1f] dark:hover:text-white select-none whitespace-nowrap"
+                    >
+                      Facturare & TVA {getSortIcon("ronEquivalent")}
+                    </th>
+                    <th className="px-3 py-3 text-center text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] whitespace-nowrap">
+                      Stare
+                    </th>
+                    <th className="px-4 py-3 text-right text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] whitespace-nowrap">
+                      Acțiuni
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-black/[0.045] dark:divide-white/[0.06] font-sans tabular-nums">
+                  {paginatedRows.map((item, idx) => {
+                    const isRonAtBnr =
+                      item.billingCurrency === "RON" &&
+                      item.tariffCurrency !== "RON";
+                    return (
+                      <tr
+                        key={item.id}
+                        onClick={() => openEditModal(item)}
+                        className={`hover:bg-black/[0.02] dark:hover:bg-white/[0.03] transition-colors cursor-pointer ${
+                          selectedIds.has(item.id)
+                            ? "bg-[#0071e3]/[0.05] dark:bg-[#0a84ff]/[0.10]"
+                            : ""
+                        } ${!item.isActive ? "opacity-55" : ""}`}
+                      >
+                        <td
+                          className="px-3 py-3 text-center"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <input
+                            type="checkbox"
+                            className="w-4 h-4 rounded border-slate-300 dark:border-slate-600 cursor-pointer"
+                            checked={selectedIds.has(item.id)}
+                            onChange={() => toggleSelectRow(item.id)}
+                          />
+                        </td>
+
+                        <td className="px-2.5 py-3 text-center text-[12px] text-[#8e8e93]">
+                          {(safePage - 1) * rowsPerPage + idx + 1}
+                        </td>
+
+                        <td className="px-3.5 py-3">
+                          <div className="text-[13px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">
+                            {item.clientName}
                           </div>
-                        )}
-                      </td>
-                      <td className="py-3 px-3 max-w-[380px]">
-                        <div className="font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] break-words">
-                          {item.serviceName}
-                        </div>
-                        <div className="text-[11.5px] text-[#6e6e73] dark:text-[#98989d] break-words">
-                          „{item.previewDescription}”
-                        </div>
-                      </td>
-                      <td className="py-3 px-3 font-sans tabular-nums text-[12.5px] text-[#1d1d1f] dark:text-[#e5e5ea]">
-                        {formatScheduleLabel(item)}
-                      </td>
-                      <td className="py-3 px-3 text-right font-sans tabular-nums font-semibold text-[#1d1d1f] dark:text-white">
-                        {item.quantity} {item.unit} ×{" "}
-                        {formatMoneyRo(item.unitPrice, item.tariffCurrency)}
-                      </td>
-                      <td className="py-3 px-3 text-right font-sans tabular-nums">
-                        <div className="font-bold text-emerald-700 dark:text-emerald-400">
-                          {formatMoneyRo(net, item.billingCurrency)}
-                        </div>
-                        <div className="text-[11px] text-[#8e8e93]">
-                          TVA {item.vatRate}%
-                          {item.billingCurrency === "RON" &&
-                          item.tariffCurrency !== "RON"
-                            ? " · curs BNR"
-                            : ""}
-                        </div>
-                      </td>
-                      <td className="py-3 px-4">
-                        <div className="flex items-center justify-end gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              handleEmitInvoiceFromTariff({
-                                clientId: item.clientId,
-                                clientName: item.clientName,
-                                clientCUI: item.clientCUI,
-                                tariffId: item.id,
-                              })
-                            }
-                            title="Emite factură"
-                            aria-label="Emite factură"
-                            className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-emerald-700 dark:text-emerald-400 cursor-pointer"
+                          {item.clientCUI && (
+                            <div className="text-[11.5px] text-[#6e6e73] dark:text-[#98989d]">
+                              CUI {item.clientCUI}
+                            </div>
+                          )}
+                        </td>
+
+                        <td className="px-3.5 py-3 max-w-[340px]">
+                          <div className="text-[13px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] break-words">
+                            {item.serviceName}
+                          </div>
+                          {item.contractRef && (
+                            <div className="text-[11.5px] text-[#6e6e73] dark:text-[#98989d] break-words">
+                              {item.contractRef}
+                            </div>
+                          )}
+                        </td>
+
+                        <td className="px-3 py-3 whitespace-nowrap">
+                          <div className="text-[13px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7]">
+                            {FREQUENCY_LABELS[item.frequency] || item.frequency}
+                          </div>
+                          <div className="text-[11.5px] text-[#6e6e73] dark:text-[#98989d]">
+                            {formatScheduleDay(item)}
+                          </div>
+                        </td>
+
+                        <td className="px-3 py-3 text-right whitespace-nowrap text-[13px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7]">
+                          {item.quantity} {item.unit}
+                        </td>
+
+                        <td className="px-3.5 py-3 text-right whitespace-nowrap">
+                          <div className="text-[13.5px] font-bold text-[#1d1d1f] dark:text-white">
+                            {formatMoneyRo(item.lineBase, item.tariffCurrency)}
+                          </div>
+                          {item.quantity !== 1 && (
+                            <div className="text-[11px] text-[#6e6e73] dark:text-[#98989d]">
+                              {formatMoneyRo(item.unitPrice, item.tariffCurrency)}{" "}
+                              / {item.unit}
+                            </div>
+                          )}
+                        </td>
+
+                        <td className="px-3.5 py-3 text-right whitespace-nowrap">
+                          <div
+                            className={`text-[13.5px] font-bold ${
+                              isRonAtBnr
+                                ? "text-emerald-700 dark:text-emerald-400"
+                                : "text-[#1d1d1f] dark:text-white"
+                            }`}
                           >
-                            <FileOutput className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => openEditModal(item)}
-                            title="Editează tariful"
-                            aria-label="Editează tariful"
-                            className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer"
-                          >
-                            <Pencil className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => toggleMut.mutate({ id: item.id })}
-                            title={
-                              item.isActive ? "Pune pe pauză" : "Reactivează"
-                            }
-                            aria-label={
-                              item.isActive ? "Pune pe pauză" : "Reactivează"
-                            }
-                            className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer"
-                          >
-                            {item.isActive ? (
-                              <Pause className="w-3.5 h-3.5" />
-                            ) : (
-                              <Play className="w-3.5 h-3.5" />
+                            {formatMoneyRo(
+                              item.billedNet,
+                              item.billingCurrency
                             )}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setDeleteTarget(item)}
-                            title="Șterge tariful"
-                            aria-label="Șterge tariful"
-                            className="apple-btn-destructive-soft w-8 h-8 rounded-full inline-flex items-center justify-center cursor-pointer"
+                          </div>
+                          <div className="text-[11px] text-[#6e6e73] dark:text-[#98989d]">
+                            {isRonAtBnr
+                              ? "Curs BNR"
+                              : `Direct ${item.billingCurrency}`}{" "}
+                            · TVA {item.vatRate}%
+                          </div>
+                        </td>
+
+                        <td className="px-3 py-3 text-center whitespace-nowrap">
+                          <span
+                            className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${
+                              item.isActive
+                                ? "bg-emerald-500/12 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300"
+                                : "bg-black/[0.06] text-[#636366] dark:bg-white/[0.08] dark:text-[#98989d]"
+                            }`}
                           >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
+                            {item.isActive ? "Activ" : "Pauză"}
+                          </span>
+                        </td>
+
+                        <td
+                          className="px-4 py-3 text-right whitespace-nowrap"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => handleEmitInvoiceFromTariff(item)}
+                              title="Emite factură acum"
+                              aria-label="Emite factură acum"
+                              className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-emerald-700 dark:text-emerald-400 cursor-pointer"
+                            >
+                              <FileOutput className="w-3.5 h-3.5" />
+                            </button>
+
+                            <button
+                              type="button"
+                              disabled={syncToRecurringMut.isPending}
+                              onClick={() =>
+                                syncToRecurringMut.mutate({
+                                  clientId: item.clientId,
+                                  clientCUI: item.clientCUI,
+                                  clientName: item.clientName,
+                                })
+                              }
+                              title="Sincronizează în Abonamente Recurente"
+                              aria-label="Sincronizează în Abonamente Recurente"
+                              className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#0071e3] dark:text-[#409cff] cursor-pointer"
+                            >
+                              <Repeat className="w-3.5 h-3.5" />
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => openEditModal(item)}
+                              title="Editează tariful"
+                              aria-label="Editează tariful"
+                              className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => toggleMut.mutate({ id: item.id })}
+                              title={
+                                item.isActive
+                                  ? "Pune pe pauză"
+                                  : "Reactivează tariful"
+                              }
+                              aria-label={
+                                item.isActive
+                                  ? "Pune pe pauză"
+                                  : "Reactivează tariful"
+                              }
+                              className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer"
+                            >
+                              {item.isActive ? (
+                                <Pause className="w-3.5 h-3.5" />
+                              ) : (
+                                <Play className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => setDeleteTarget(item)}
+                              title="Șterge tariful"
+                              aria-label="Șterge tariful"
+                              className="apple-btn-destructive-soft w-8 h-8 rounded-full inline-flex items-center justify-center cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Table Pagination Footer */}
+            <div className="px-4 py-2.5 bg-[#fafafa] dark:bg-white/[0.025] border-t border-black/[0.05] dark:border-white/[0.07] flex items-center justify-between gap-3 flex-wrap text-[12px] text-[#6e6e73] dark:text-[#98989d] font-sans tabular-nums">
+              <span>
+                Total: <strong className="text-[#1d1d1f] dark:text-white">{sortedData.length}</strong>{" "}
+                {sortedData.length === 1 ? "tarif" : "tarife"}
+              </span>
+
+              <div className="flex items-center gap-2">
+                <select
+                  value={rowsPerPage}
+                  onChange={(e) => setRowsPerPage(Number(e.target.value))}
+                  aria-label="Rânduri pe pagină"
+                  className="apple-input h-7 px-2 text-[12px]"
+                >
+                  <option value={15}>15 / pag.</option>
+                  <option value={30}>30 / pag.</option>
+                  <option value={50}>50 / pag.</option>
+                </select>
+
+                <button
+                  type="button"
+                  disabled={safePage <= 1}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  title="Pagina anterioară"
+                  aria-label="Pagina anterioară"
+                  className="apple-btn-glass w-7 h-7 rounded-full inline-flex items-center justify-center disabled:opacity-40 cursor-pointer"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                </button>
+                <span>
+                  {safePage} / {totalPages}
+                </span>
+                <button
+                  type="button"
+                  disabled={safePage >= totalPages}
+                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                  title="Pagina următoare"
+                  aria-label="Pagina următoare"
+                  className="apple-btn-glass w-7 h-7 rounded-full inline-flex items-center justify-center disabled:opacity-40 cursor-pointer"
+                >
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          </>
+        )}
+      </div>
 
       {/* Create / Edit Tariff Modal */}
       <Dialog open={editorOpen} onOpenChange={setEditorOpen}>
@@ -1457,7 +1413,6 @@ export default function TarifeAbonamentePage() {
                 />
               </div>
 
-              {/* Period pills */}
               <div className="space-y-1.5 pt-0.5">
                 <span className="block text-[11.5px] font-medium text-[#6e6e73] dark:text-[#98989d]">
                   Perioadă abonament
@@ -1607,7 +1562,9 @@ export default function TarifeAbonamentePage() {
                       }))
                     }
                   />
-                  <span>Include automat luna / perioada curentă pe factură</span>
+                  <span>
+                    Include automat luna / perioada curentă pe factură
+                  </span>
                 </label>
               </div>
             </div>
@@ -1749,11 +1706,9 @@ export default function TarifeAbonamentePage() {
                 </div>
                 <div className="text-[12px] text-[#1d1d1f] dark:text-[#e5e5ea]">
                   {modalPreview.qty} {form.unit || "buc"} ×{" "}
-                  {formatMoneyRo(modalPreview.price, form.tariffCurrency)}
-                  {form.billingCurrency !== form.tariffCurrency
-                    ? ` = ${formatMoneyRo(modalPreview.net, form.billingCurrency)} fără TVA`
-                    : ` = ${formatMoneyRo(modalPreview.net, form.billingCurrency)} fără TVA`}
-                  {" · "}Total cu TVA ({modalPreview.vat}%):{" "}
+                  {formatMoneyRo(modalPreview.price, form.tariffCurrency)} ={" "}
+                  {formatMoneyRo(modalPreview.net, form.billingCurrency)} fără
+                  TVA · Total cu TVA ({modalPreview.vat}%):{" "}
                   <strong>
                     {formatMoneyRo(modalPreview.gross, form.billingCurrency)}
                   </strong>
@@ -1787,7 +1742,7 @@ export default function TarifeAbonamentePage() {
         </DialogContent>
       </Dialog>
 
-      {/* Delete Confirmation AlertDialog (zero native browser confirm) */}
+      {/* Single Delete AlertDialog */}
       <AlertDialog
         open={Boolean(deleteTarget)}
         onOpenChange={(open) => {
@@ -1817,6 +1772,32 @@ export default function TarifeAbonamentePage() {
               className="rounded-full bg-[#ff3b30] hover:bg-[#e0352b] text-white"
             >
               Șterge tariful
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* Bulk Delete AlertDialog */}
+      <AlertDialog open={bulkDeleteOpen} onOpenChange={setBulkDeleteOpen}>
+        <AlertDialogContent className="rounded-2xl font-sans">
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              Ștergi cele {selectedIds.size} tarife selectate?
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              Tarifele selectate vor fi eliminate din baza de calcul a
+              abonamentelor. Facturile deja emise nu sunt afectate.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel className="rounded-full">
+              Anulează
+            </AlertDialogCancel>
+            <AlertDialogAction
+              onClick={handleBulkDelete}
+              className="rounded-full bg-[#ff3b30] hover:bg-[#e0352b] text-white"
+            >
+              Șterge selectate
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
