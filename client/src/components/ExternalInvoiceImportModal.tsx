@@ -34,6 +34,7 @@ interface DraftExternalInvoice {
   total: string;
   totalVAT: string;
   notes: string;
+  isPaid?: boolean;
   rawXml?: string | null;
 }
 
@@ -157,6 +158,7 @@ export default function ExternalInvoiceImportModal({
             total: ext.total ?? "",
             totalVAT: ext.totalVAT ?? "0.00",
             notes: "",
+            isPaid: Boolean(ext.isPaid),
             rawXml: ext.rawXml || null,
           };
         });
@@ -253,6 +255,7 @@ export default function ExternalInvoiceImportModal({
           totalVAT: cleanVat,
           currency: d.currency.toUpperCase(),
           source,
+          status: d.isPaid ? "processed" : undefined,
           notes: d.notes.trim() || undefined,
           rawXml: d.rawXml || undefined,
         });

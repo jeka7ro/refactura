@@ -1,7 +1,8 @@
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect, useRef } from "react";
 import { useParams, Link, useLocation, useSearch } from "wouter";
 import { trpc } from "@/lib/trpc";
 import { toast } from "sonner";
+import BankAutoPaidBadge from "@/components/BankAutoPaidBadge";
 import {
   Loader2,
   ArrowLeft,
@@ -138,6 +139,30 @@ export default function ClientDetails() {
     { id },
     { enabled: !isNaN(id) && id > 0 }
   );
+
+  const autoSelectedTabForIdRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!data || autoSelectedTabForIdRef.current === id) return;
+    autoSelectedTabForIdRef.current = id;
+    const sentCount = data.sentInvoices?.length || 0;
+    const recCount = data.receivedInvoices?.length || 0;
+    if (sentCount === 0 && recCount > 0) {
+      setActiveTab("received");
+    } else if (sentCount > 0) {
+      setActiveTab("sent");
+    }
+  }, [data, id]);
+
+  const toggleReceivedStatusMutation = trpc.invoiceArchive.update.useMutation({
+    onSuccess: () => {
+      utils.clients.getDetails.invalidate({ id });
+      utils.invoiceArchive.list.invalidate();
+      utils.invoiceArchive.stats.invalidate();
+    },
+    onError: (err) => {
+      toast.error(`Eroare la actualizarea statusului: ${err.message}`);
+    },
+  });
 
   const rawCui = data?.client?.cui || "";
   const cleanCui = useMemo(() => (rawCui ? rawCui.replace(/\D/g, "") : ""), [rawCui]);
@@ -292,7 +317,24 @@ export default function ClientDetails() {
     });
   }, [data?.receivedInvoices, dateRange, searchQuery]);
 
-  // Financial KPIs
+  const isPureSupplier = useMemo(() => {
+    if (!data) return false;
+    const sentTotal = data.sentInvoices?.length || 0;
+    const recTotal = data.receivedInvoices?.length || 0;
+    return sentTotal === 0 && (recTotal > 0 || Boolean((data.client as any)?.isSupplier));
+  }, [data]);
+
+  const isSupplierView = activeTab === "received" || isPureSupplier;
+  const activeFinanceInvoices = isSupplierView ? filteredReceivedInvoices : filteredSentInvoices;
+
+  const isInvoiceSettled = (inv: any, supplierMode: boolean): boolean => {
+    const st = String(inv?.status || "").toLowerCase();
+    return supplierMode
+      ? st === "processed" || st === "paid" || st === "refactured"
+      : st === "paid";
+  };
+
+  // Financial KPIs (context-aware: Client / Încasări vs Furnizor / Plăți)
   const kpis = useMemo(() => {
     let totalInvoiced = 0;
     let totalCollected = 0;
@@ -301,22 +343,23 @@ export default function ClientDetails() {
     let pendingCount = 0;
     let primaryCurrency = "RON";
 
-    filteredSentInvoices.forEach((inv) => {
+    activeFinanceInvoices.forEach((inv: any) => {
       const tot = parseFloat(inv.total || "0");
       if (inv.currency) primaryCurrency = inv.currency;
       totalInvoiced += tot;
 
-      const isPaid = inv.status === "paid";
+      const isPaid = isInvoiceSettled(inv, isSupplierView);
+      const st = String(inv.status || "").toLowerCase();
       if (isPaid) {
         totalCollected += tot;
         paidCount++;
-      } else if (inv.status !== "storno" && inv.status !== "cancelled") {
+      } else if (st !== "storno" && st !== "cancelled" && tot >= 0) {
         totalPending += tot;
         pendingCount++;
       }
     });
 
-    const invoiceCount = filteredSentInvoices.length;
+    const invoiceCount = activeFinanceInvoices.length;
     const avgInvoice = invoiceCount > 0 ? totalInvoiced / invoiceCount : 0;
 
     return {
@@ -329,22 +372,20 @@ export default function ClientDetails() {
       avgInvoice,
       currency: primaryCurrency,
     };
-  }, [filteredSentInvoices]);
+  }, [activeFinanceInvoices, isSupplierView]);
 
-  // Monthly Billing Trend Chart Data
+  // Monthly Billing / Purchase Trend Chart Data
   const monthlyTrendData = useMemo(() => {
     const monthsMap: Record<string, { month: string; total: number; count: number }> = {};
 
-    // Sort invoices chronologically
-    const sorted = [...filteredSentInvoices].sort((a, b) =>
+    const sorted = [...activeFinanceInvoices].sort((a: any, b: any) =>
       (a.issueDate || "").localeCompare(b.issueDate || "")
     );
 
-    sorted.forEach((inv) => {
+    sorted.forEach((inv: any) => {
       if (!inv.issueDate) return;
       const key = inv.issueDate.substring(0, 7); // YYYY-MM
       if (!monthsMap[key]) {
-        // Format as MMM YYYY (e.g. Feb 2026)
         const dateObj = new Date(key + "-01");
         const monthLabel = !isNaN(dateObj.getTime())
           ? dateObj.toLocaleDateString("ro-RO", { month: "short", year: "2-digit" })
@@ -356,35 +397,44 @@ export default function ClientDetails() {
     });
 
     const result = Object.values(monthsMap);
-    // If fewer than 2 data points, return default friendly points
     if (result.length === 0) {
       return [{ month: "Fără date", total: 0, count: 0 }];
     }
     return result;
-  }, [filteredSentInvoices]);
+  }, [activeFinanceInvoices]);
 
-  // Payment Status Distribution Chart Data
+  // Payment / Collection Status Distribution Chart Data
   const statusDistributionData = useMemo(() => {
     let paid = 0;
     let pending = 0;
     let storno = 0;
 
-    filteredSentInvoices.forEach((inv) => {
-      const tot = Math.abs(parseFloat(inv.total || "0"));
-      if (inv.status === "paid") paid += tot;
-      else if (inv.status === "storno") storno += tot;
+    activeFinanceInvoices.forEach((inv: any) => {
+      const rawTot = parseFloat(inv.total || "0");
+      const tot = Math.abs(rawTot);
+      const st = String(inv.status || "").toLowerCase();
+      if (st === "storno" || rawTot < 0) storno += tot;
+      else if (isInvoiceSettled(inv, isSupplierView)) paid += tot;
       else pending += tot;
     });
 
     const dataArr = [
-      { name: "Încasat", value: Math.round(paid * 100) / 100, color: "#10b981" },
-      { name: "Rest Plată", value: Math.round(pending * 100) / 100, color: "#3b82f6" },
+      {
+        name: isSupplierView ? "Achitat" : "Încasat",
+        value: Math.round(paid * 100) / 100,
+        color: "#10b981",
+      },
+      {
+        name: isSupplierView ? "Neachitat" : "Rest Încasare",
+        value: Math.round(pending * 100) / 100,
+        color: "#3b82f6",
+      },
     ];
     if (storno > 0) {
       dataArr.push({ name: "Storno", value: Math.round(storno * 100) / 100, color: "#ef4444" });
     }
     return dataArr.filter((d) => d.value > 0);
-  }, [filteredSentInvoices]);
+  }, [activeFinanceInvoices, isSupplierView]);
 
   if (isLoading) {
     return (
@@ -486,7 +536,7 @@ export default function ClientDetails() {
               )}
             </div>
             <p className="text-[12.5px] text-[#6e6e73] dark:text-[#98989d] mt-0.5 tabular-nums">
-              Dosar partener & analitice · ID #{client.id}
+              {isPureSupplier ? "Dosar furnizor & analitice" : "Dosar partener & analitice"} · ID #{client.id}
             </p>
           </div>
         </div>
@@ -630,11 +680,11 @@ export default function ClientDetails() {
 
       {/* KPI Cards Section */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        {/* Total Facturat */}
+        {/* Total Facturat / Total Facturi Primite */}
         <div className="apple-surface outline-none px-4 sm:px-5 py-3.5 flex flex-col justify-between gap-2.5">
           <div className="flex items-center justify-between gap-2 min-w-0">
             <span className="text-[12.5px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
-              Total facturat
+              {isSupplierView ? "Total facturi primite" : "Total facturat"}
             </span>
             <div className="w-7 h-7 rounded-[8px] bg-[#007aff]/10 dark:bg-[#0a84ff]/15 text-[#007aff] dark:text-[#0a84ff] flex items-center justify-center shrink-0">
               <DollarSign className="w-3.5 h-3.5" />
@@ -646,16 +696,16 @@ export default function ClientDetails() {
               <span className="text-[12px] font-semibold text-[#8e8e93]">{kpis.currency}</span>
             </div>
             <div className="mt-1.5 text-[11.5px] text-[#8e8e93] tabular-nums truncate">
-              {kpis.invoiceCount} facturi emise în perioadă
+              {kpis.invoiceCount} {isSupplierView ? "facturi primite în perioadă" : "facturi emise în perioadă"}
             </div>
           </div>
         </div>
 
-        {/* Total Încasat */}
+        {/* Total Plătit (Furnizor) / Total Încasat (Client) */}
         <div className="apple-surface outline-none px-4 sm:px-5 py-3.5 flex flex-col justify-between gap-2.5">
           <div className="flex items-center justify-between gap-2 min-w-0">
             <span className="text-[12.5px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
-              Total încasat
+              {isSupplierView ? "Total plătit" : "Total încasat"}
             </span>
             <div className="w-7 h-7 rounded-[8px] bg-[#34c759]/12 dark:bg-[#30d158]/16 text-[#248a3d] dark:text-[#30d158] flex items-center justify-center shrink-0">
               <CheckCircle2 className="w-3.5 h-3.5" />
@@ -667,16 +717,16 @@ export default function ClientDetails() {
               <span className="text-[12px] font-semibold text-[#8e8e93]">{kpis.currency}</span>
             </div>
             <div className="mt-1.5 text-[11.5px] text-[#8e8e93] tabular-nums truncate">
-              {kpis.paidCount} facturi încasate integral
+              {kpis.paidCount} {isSupplierView ? "facturi achitate integral" : "facturi încasate integral"}
             </div>
           </div>
         </div>
 
-        {/* Rest de Plată */}
+        {/* Rest de Plată (Furnizor) / Rest de Încasat (Client) */}
         <div className="apple-surface outline-none px-4 sm:px-5 py-3.5 flex flex-col justify-between gap-2.5">
           <div className="flex items-center justify-between gap-2 min-w-0">
             <span className="text-[12.5px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
-              Rest de plată
+              {isSupplierView ? "Rest de plată" : "Rest de încasat"}
             </span>
             <div className="w-7 h-7 rounded-[8px] bg-amber-500/12 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
               <Clock className="w-3.5 h-3.5" />
@@ -688,7 +738,7 @@ export default function ClientDetails() {
               <span className="text-[12px] font-semibold text-[#8e8e93]">{kpis.currency}</span>
             </div>
             <div className="mt-1.5 text-[11.5px] text-[#8e8e93] tabular-nums truncate">
-              {kpis.pendingCount} facturi neîncasate
+              {kpis.pendingCount} {isSupplierView ? "facturi neachitate" : "facturi neîncasate"}
             </div>
           </div>
         </div>
@@ -709,7 +759,7 @@ export default function ClientDetails() {
               <span className="text-[12px] font-semibold text-[#8e8e93]">{kpis.currency}</span>
             </div>
             <div className="mt-1.5 text-[11.5px] text-[#8e8e93] truncate">
-              Tichet mediu per tranzacție
+              {isSupplierView ? "Medie per factură primită" : "Tichet mediu per tranzacție"}
             </div>
           </div>
         </div>
@@ -985,36 +1035,89 @@ export default function ClientDetails() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-black/[0.045] dark:divide-white/[0.06]">
-                  {filteredReceivedInvoices.map((inv) => (
-                    <tr key={inv.id} className="hover:bg-[#f5f5f7]/80 dark:hover:bg-white/[0.035] transition-colors">
-                      <td className="py-3 px-4 text-[13.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] tabular-nums">
-                        {inv.invoiceNumber || inv.number || `#${inv.id}`}
-                      </td>
-                      <td className="py-3 px-4 tabular-nums text-[#6e6e73] dark:text-[#98989d]">{inv.issueDate || "—"}</td>
-                      <td className="py-3 px-4 text-right tabular-nums font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">
-                        {parseFloat(inv.total || "0").toLocaleString("ro-RO", {
-                          minimumFractionDigits: 2,
-                          maximumFractionDigits: 2,
-                        })}{" "}
-                        <span className="text-[11px] text-[#8e8e93]">{inv.currency}</span>
-                      </td>
-                      <td className="py-3 px-4 text-center">
-                        <span className="inline-block px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-[#f2f2f7] dark:bg-[#2c2c2e] text-[#6e6e73] dark:text-[#98989d]">
-                          {inv.status || "Procesat"}
-                        </span>
-                      </td>
-                      <td className="py-3 px-4 text-center">
-                        <a
-                          href={`/api/pdf/archive/${inv.id}`}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="apple-btn-glass inline-flex items-center gap-1 h-7 px-2.5 rounded-full text-[#1d1d1f] dark:text-[#f5f5f7] font-medium text-[11.5px]"
-                        >
-                          <Download className="w-3 h-3" /> PDF
-                        </a>
-                      </td>
-                    </tr>
-                  ))}
+                  {filteredReceivedInvoices.map((inv: any) => {
+                    const tot = parseFloat(inv.total || "0");
+                    const st = String(inv.status || "pending").toLowerCase();
+                    const isStorno = st === "storno" || tot < 0;
+                    const isPaid = !isStorno && (st === "processed" || st === "paid" || st === "refactured");
+                    const badgeClass = isStorno
+                      ? "bg-[#ff3b30]/12 text-[#ff3b30] dark:text-[#ff453a] border border-[#ff3b30]/20"
+                      : isPaid
+                        ? "bg-[#34c759]/12 text-[#248a3d] dark:text-[#30d158] border border-[#34c759]/25"
+                        : "bg-amber-500/12 text-amber-700 dark:text-amber-300 border border-amber-500/25";
+                    const statusLabel = isStorno ? "Stornată" : isPaid ? "Achitată" : "Neachitată";
+
+                    return (
+                      <tr key={inv.id} className="hover:bg-[#f5f5f7]/80 dark:hover:bg-white/[0.035] transition-colors">
+                        <td className="py-3 px-4 text-[13.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] tabular-nums">
+                          <Link
+                            href={`/facturi-primite/${inv.id}`}
+                            className="inline-flex items-center gap-1.5 hover:underline cursor-pointer"
+                          >
+                            <span>{inv.invoiceNumber || inv.number || `#${inv.id}`}</span>
+                            <ExternalLink className="w-3 h-3 text-[#8e8e93]" />
+                          </Link>
+                        </td>
+                        <td className="py-3 px-4 tabular-nums text-[#6e6e73] dark:text-[#98989d]">{inv.issueDate || "—"}</td>
+                        <td className="py-3 px-4 text-right tabular-nums font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">
+                          {tot.toLocaleString("ro-RO", {
+                            minimumFractionDigits: 2,
+                            maximumFractionDigits: 2,
+                          })}{" "}
+                          <span className="text-[11px] text-[#8e8e93]">{inv.currency}</span>
+                        </td>
+                        <td className="py-3 px-4 text-center">
+                          <div className="inline-flex items-center justify-center gap-1.5 flex-wrap">
+                            <span className={`inline-block px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${badgeClass}`}>
+                              {statusLabel}
+                            </span>
+                            {isPaid && inv.bankPayment && (
+                              <BankAutoPaidBadge bankPayment={inv.bankPayment} />
+                            )}
+                          </div>
+                        </td>
+                        <td className="py-3 px-4 text-center">
+                          <div className="inline-flex items-center justify-center gap-1.5">
+                            {!isStorno && (
+                              <button
+                                type="button"
+                                disabled={toggleReceivedStatusMutation.isPending}
+                                onClick={() =>
+                                  toggleReceivedStatusMutation.mutate({
+                                    id: Number(inv.id),
+                                    status: isPaid ? "pending" : "processed",
+                                  })
+                                }
+                                title={isPaid ? "Marchează Neachitată" : "Marchează Achitată"}
+                                aria-label={isPaid ? "Marchează Neachitată" : "Marchează Achitată"}
+                                className={`apple-btn-glass w-7 h-7 rounded-full inline-flex items-center justify-center cursor-pointer transition-colors ${
+                                  isPaid
+                                    ? "text-[#248a3d] dark:text-[#30d158]"
+                                    : "text-[#6e6e73] dark:text-[#98989d] hover:text-[#248a3d]"
+                                }`}
+                              >
+                                {isPaid ? (
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                ) : (
+                                  <Clock className="w-3.5 h-3.5" />
+                                )}
+                              </button>
+                            )}
+                            <a
+                              href={`/api/pdf/archive/${inv.id}`}
+                              target="_blank"
+                              rel="noreferrer"
+                              title="Descarcă PDF"
+                              aria-label="Descarcă PDF"
+                              className="apple-btn-glass w-7 h-7 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer"
+                            >
+                              <Download className="w-3.5 h-3.5" />
+                            </a>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             ) : (
@@ -1936,9 +2039,13 @@ export default function ClientDetails() {
             <div>
               <h3 className="text-[14.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] flex items-center gap-2">
                 <TrendingUp className="w-4 h-4 text-[#6e6e73] dark:text-[#98989d]" />
-                Evoluție facturare lunară
+                {isSupplierView ? "Evoluție facturi primite" : "Evoluție facturare lunară"}
               </h3>
-              <p className="text-[12px] text-[#6e6e73] dark:text-[#98989d] mt-0.5">Volumul vânzărilor către acest partener pe luni</p>
+              <p className="text-[12px] text-[#6e6e73] dark:text-[#98989d] mt-0.5">
+                {isSupplierView
+                  ? "Volumul achizițiilor de la acest furnizor pe luni"
+                  : "Volumul vânzărilor către acest partener pe luni"}
+              </p>
             </div>
           </div>
 
@@ -2003,9 +2110,11 @@ export default function ClientDetails() {
           <div>
             <h3 className="text-[14.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] flex items-center gap-2">
               <CheckCircle2 className="w-4 h-4 text-[#248a3d] dark:text-[#30d158]" />
-              Status încasare
+              {isSupplierView ? "Status plăți" : "Status încasare"}
             </h3>
-            <p className="text-[12px] text-[#6e6e73] dark:text-[#98989d] mt-0.5">Rata de colectare a creanțelor</p>
+            <p className="text-[12px] text-[#6e6e73] dark:text-[#98989d] mt-0.5">
+              {isSupplierView ? "Situația achitării facturilor primite" : "Rata de colectare a creanțelor"}
+            </p>
           </div>
 
           <div className="h-[180px] w-full my-auto">
@@ -2057,7 +2166,9 @@ export default function ClientDetails() {
           <div className="grid grid-cols-2 gap-2 pt-3 border-t border-black/[0.05] dark:border-white/[0.07] text-[12px]">
             <div className="flex items-center gap-2">
               <span className="w-2.5 h-2.5 rounded-full bg-[#34c759] shrink-0" />
-              <span className="text-[#6e6e73] dark:text-[#98989d] truncate">Încasat:</span>
+              <span className="text-[#6e6e73] dark:text-[#98989d] truncate">
+                {isSupplierView ? "Achitat:" : "Încasat:"}
+              </span>
               <span className="font-semibold tabular-nums text-[#1d1d1f] dark:text-[#f5f5f7] ml-auto">
                 {kpis.totalInvoiced > 0
                   ? Math.round((kpis.totalCollected / kpis.totalInvoiced) * 100)

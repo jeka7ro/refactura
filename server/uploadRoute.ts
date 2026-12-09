@@ -996,6 +996,7 @@ export async function extractExternalInvoiceMetadata(
   totalVAT: string | null;
   currency: string;
   direction: "in" | "out";
+  isPaid?: boolean;
   rawXml: string | null;
 }> {
   const ext = path.extname(originalName).toLowerCase();
@@ -1328,6 +1329,15 @@ export async function extractExternalInvoiceMetadata(
     }
   }
 
+  const isPaid = Boolean(
+    text &&
+      (/\b(?:paid\s+on|Date\s+paid|Amount\s+paid\s*[:\-]?\s*(?:[$€£]|USD|EUR|GBP|RON)\s*[1-9])/i.test(
+        text
+      ) ||
+        (/\bBezahlt\b/i.test(text) && /\bZahlungsreferenznummer\b/i.test(text)) ||
+        /^Receipt\b/im.test(text))
+  );
+
   return {
     invoiceNumber,
     supplierName,
@@ -1338,6 +1348,7 @@ export async function extractExternalInvoiceMetadata(
     totalVAT: totalVAT ?? (total ? "0.00" : null),
     currency,
     direction: "in",
+    isPaid,
     rawXml: null,
   };
 }

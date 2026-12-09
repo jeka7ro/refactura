@@ -1,5 +1,19 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-09 14:51 — Dosar Furnizor cu terminologie și KPI-uri de plăți (`Total plătit` / `Achitată` / `Neachitată`) și marcare automată `Achitată` pentru facturile SPV/PDF și POS plătite online cu cardul (CNAIR Rovinietă WEB, Card POS Amazon/Digi, PaymentMeansCode 48/54/55/10)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **Dosar Furnizor (`client/src/pages/ClientDetails.tsx` + `server/routers.ts` `clients.getDetails`):**
+    - Pentru furnizorii din SPV / partenerii cu facturi primite și `0` facturi emise (precum `Compania Nationala de Administrare a Infrastructurii Rutiere`, `#426`), tabul **`Facturi primite`** se selectează automat la deschidere, iar cardurile KPI și graficele afișează sumele și terminologia corectă de furnizor: **`Total facturi primite`**, **`Total plătit`** (`facturi achitate integral`), **`Rest de plată`** (`facturi neachitate`), **`Evoluție facturi primite`** și **`Status plăți`** (`Achitat` vs `Neachitat`), eliminând complet textele eronate `Total încasat` / `neîncasate` / `Status încasare`.
+    - În tabelul `Facturi primite` din dosarul partenerului, înlocuit statusul englezesc brut (`processed` / `pending`) cu ecusoanele în română **`Achitată`** / **`Neachitată`** + `<BankAutoPaidBadge />` (cu deschidere directă a extrasului bancar), link direct către factura primită și buton circular icon-only de comutare rapidă `Achitată / Neachitată`.
+  - **Detecție automată `Achitată` (`processed`) pentru facturile plătite online cu cardul / bon fiscal și reconciliere `Card POS` (`server/bankInvoiceReconciliation.ts`, `server/db.ts`, `server/uploadRoute.ts`, `ExternalInvoiceImportModal.tsx`):**
+    - Adăugat `isPrepaidOrCardPaidReceivedXml` (apelat la importul din SPV `createInvoiceArchiveEntry` și la reconciliere), care marchează automat ca **`Achitată`** facturile primite ce conțin dovadă XML de plată cu cardul/numerar (`cbc:PaymentMeansCode` `48` / `54` / `55` / `10`, `PrepaidAmount >= TaxInclusiveAmount`, mențiuni explicite `achitat cu card / online / bon fiscal`) precum și facturile online **CNAIR (`RO16054368`)** de rovinietă/peaj WEB (`CC-WM*`, `CC-WEB*`, `TOLLRO-ROV-WEB`, `ROV-WEB`), fără a afecta facturile B2B la termen.
+    - Extins `doesPartnerNameMatch` pentru tranzacțiile bancare de tip `Card POS` cu branduri dintr-un singur cuvânt distinctiv (`WWW.AMAZON.*`, `Amazon.de*`, `DIGI ROMANIA SA`), reconciliind automat cu extrasul bancar și facturile externe/interne achitate cu cardul POS.
+    - Marcat automat `status: "processed"` și la importul PDF-urilor externe deja achitate (`Receipt-*`, `Date paid` / `Amount paid`, Amazon `Bezahlt`).
+- **Fișiere:** `client/src/pages/ClientDetails.tsx`, `client/src/components/ExternalInvoiceImportModal.tsx`, `server/{bankInvoiceReconciliation.ts,db.ts,routers.ts,uploadRoute.ts,externalAndStatements.test.ts}`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx vitest run` (`25/25` passed), `npx tsc --noEmit` (`0` erori), `npm run build` (`0` erori) și verificare Playwright live pe `/client/426` CNAIR (Desktop `1440×900` + Mobil `440×956`: `Total facturi primite = 91,55 RON`, `Total plătit = 91,55 RON`, `3/3 Achitată`, `0 neachitate`, `0` overflow), fără `git push`.
+
 ### 2026-12-09 14:37 — Eliminare dată fallback `todayIso` (Decembrie) la Import Factură Externă și verificare extragere `09.11.2026` (`Noiembrie 2026`) pe `Invoice-EGSKQLIX-0003.pdf`
 - **Autor:** Antigravity
 - **Ce s-a făcut:**
@@ -8,6 +22,20 @@
 - **Fișiere:** `client/src/components/ExternalInvoiceImportModal.tsx`, `.agents/CHANGELOG.md`
 - **Ramură / Commit:** `main` (commit local)
 - **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npm run build` (`0` erori), fără `git push`.
+
+### 2026-12-09 14:34 — Extragere completă `pdfjs-dist` pentru Facturi și Chitanțe Externe PDF (Stripe `Receipt-*`, Supabase, Railway, UltraMsg, Amazon) fără câmpuri goale la import
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - Înlocuit parserul primar de text din `extractExternalInvoiceMetadata` (`server/uploadRoute.ts`) cu `extractPdfTextWithPdfjs` bazat pe `pdfjs-dist/legacy/build/pdf.mjs`, care decodează complet fonturile CID / Object-Stream din chitanțele și facturile Stripe (`Receipt-2621-8379.pdf`, `Invoice-DRPBHWPU-0020.pdf`), TCPDF (`Invoice-EGSKQLIX-0003.pdf`), Supabase (`Invoice-KALTWZ-00016.pdf`) și Amazon Business, reconstituind inclusiv cratimele mapate pe glyph `\u0000` din fonturile subsetate Stripe (`EGSKQLIX-0003`, `2621-8379`, `DRPBHWPU-0020`).
+  - Corectat în `server/uploadRoute.ts`:
+    - Limite de cuvânt `\bBT\b[\s\S]*?\bET\b` în parserul fallback (evitând trunchierea textului la cuvântul `N[ET]WORK`) și `\bTotal\b` în `totalRegex` (evitând potrivirea parțială pe `Subtotal`).
+    - Parsarea datelor fără spațiu după virgulă (`November 09,2026` → `2026-11-09`) și etichetele `Date paid`, `Paid on`, `Date due`.
+    - Extragerea codurilor fiscale internaționale (`TAX ID : 100509468300003`, `Singapore GST No: 202005760H`) și excluderea codurilor poștale românești cu zero inițial (`Bucuresti, RO 011434`) sau a textelor descriptive (`GST is applied`).
+    - Extinderea sufixelor juridice (`Pte. Ltd.`, `Corporation`, `Corp.`, `LLC` etc.) și fallback structural pentru numele comerciantului de deasupra blocului `Bill to`.
+  - Adăugat teste automate de regresie în `server/externalAndStatements.test.ts`.
+- **Fișiere:** `server/{uploadRoute.ts,externalAndStatements.test.ts}`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx vitest run` (`24/24` passed), `npx tsc --noEmit` (`0` erori), `npm run build` (`0` erori) și verificare pe toate cele 6 PDF-uri externe reale din `client/public/uploads/invoices/`, fără `git push`.
 
 ### 2026-12-09 14:34 — Extragere completă `pdfjs-dist` pentru Facturi și Chitanțe Externe PDF (Stripe `Receipt-*`, Supabase, Railway, UltraMsg, Amazon) fără câmpuri goale la import
 - **Autor:** Antigravity

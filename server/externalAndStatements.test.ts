@@ -1015,6 +1015,57 @@ describe("Bank Statement to Invoice Automatic Reconciliation", () => {
       withDismissed.some((m) => m.invoiceTable === "emitted" && m.invoiceId === 777)
     ).toBe(false);
   });
+
+  it("auto-detects online card / prepaid SPV XMLs (CNAIR Rovinieta WEB, PaymentMeansCode 48/10) and matches single-brand Card POS bank rows", async () => {
+    const { isPrepaidOrCardPaidReceivedXml, doesPartnerNameMatch } = await import(
+      "./bankInvoiceReconciliation"
+    );
+
+    // CNAIR Rovinieta WEB (CC-WM*, TOLLRO-ROV-WEB) -> online card prepaid
+    expect(
+      isPrepaidOrCardPaidReceivedXml({
+        invoiceNumber: "CC-WM2600801116",
+        supplierCui: "RO16054368",
+        issueDate: "2026-10-28",
+        dueDate: "2026-10-28",
+        rawXml:
+          "<Invoice><cbc:ID>CC-WM2600801116</cbc:ID><cbc:Note>Rovinieta conform anexa WEB</cbc:Note><cac:InvoiceLine><cac:Item><cac:SellersItemIdentification><cbc:ID>TOLLRO-ROV-WEB</cbc:ID></cac:SellersItemIdentification></cac:Item></cac:InvoiceLine></Invoice>",
+      })
+    ).toBe(true);
+
+    // Standard B2B credit invoice (PaymentMeansCode 42, due in 24 days) -> NOT prepaid
+    expect(
+      isPrepaidOrCardPaidReceivedXml({
+        invoiceNumber: "FDB26 88228065",
+        supplierCui: "RO5888716",
+        issueDate: "2026-12-07",
+        dueDate: "2026-12-31",
+        rawXml:
+          "<Invoice><cbc:ID>FDB26 88228065</cbc:ID><cac:PaymentMeans><cbc:PaymentMeansCode>42</cbc:PaymentMeansCode></cac:PaymentMeans><cbc:Note>24 zile</cbc:Note></Invoice>",
+      })
+    ).toBe(false);
+
+    // Card PaymentMeansCode 48 -> prepaid
+    expect(
+      isPrepaidOrCardPaidReceivedXml({
+        invoiceNumber: "POS-991",
+        supplierCui: "RO11201891",
+        issueDate: "2026-12-09",
+        dueDate: "2026-12-09",
+        rawXml:
+          "<Invoice><cbc:ID>POS-991</cbc:ID><cac:PaymentMeans><cbc:PaymentMeansCode>48</cbc:PaymentMeansCode></cac:PaymentMeans></Invoice>",
+      })
+    ).toBe(true);
+
+    // Single-brand Card POS description matching (e.g. "Card POS" + "WWW.AMAZON.* CUMPARARE PRIN POS" -> "Amazon EU S.à r.l.")
+    expect(
+      doesPartnerNameMatch(
+        "Card POS",
+        "CONT RO04BACX0000001999343002 — +CMS CLT-3585691600 Card 5412-19XX-XXXX-1920 2026.11.17 WWW.AMAZON.* GE02H6595 CUMPARARE PRIN POS",
+        "Amazon EU S.à r.l."
+      )
+    ).toBe(true);
+  });
 });
 
 describe("Enable Banking PSD2 Open Banking Service", () => {

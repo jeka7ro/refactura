@@ -1747,7 +1747,31 @@ export async function getInvoiceArchiveList(
 export async function createInvoiceArchiveEntry(data: InsertInvoiceArchive) {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
-  const [result] = await db.insert(invoiceArchive).values(data);
+  let effectiveStatus = data.status;
+  if (
+    (!effectiveStatus || effectiveStatus === "pending") &&
+    (data.direction || "in") === "in" &&
+    data.rawXml
+  ) {
+    try {
+      const { isPrepaidOrCardPaidReceivedXml } = await import("./bankInvoiceReconciliation");
+      if (
+        isPrepaidOrCardPaidReceivedXml({
+          rawXml: data.rawXml,
+          invoiceNumber: data.invoiceNumber,
+          supplierCui: data.supplierCUI,
+          issueDate: data.issueDate,
+          dueDate: data.dueDate,
+        })
+      ) {
+        effectiveStatus = "processed";
+      }
+    } catch {}
+  }
+  const [result] = await db.insert(invoiceArchive).values({
+    ...data,
+    ...(effectiveStatus ? { status: effectiveStatus } : {}),
+  });
   const id = (result as any).insertId;
   
   if (data.rawXml) {

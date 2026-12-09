@@ -2688,6 +2688,12 @@ export const appRouter = router({
           )
           .orderBy(desc(invoiceArchive.issueDate), desc(invoiceArchive.id));
 
+        const tenantId = tenantOf(ctx);
+        const { getTenantBankReconciliationMaps } = await import(
+          "./bankInvoiceReconciliation"
+        );
+        const bankMaps = await getTenantBankReconciliationMaps(db, tenantId);
+
         const sentInvoices = [
           ...emitted.map(e => {
             const rawNum = (e.number || `FACT-${e.id}`).trim();
@@ -2704,6 +2710,7 @@ export const appRouter = router({
               currency: e.currency || "RON",
               status: e.status || "draft",
               type: "emitted",
+              bankPayment: bankMaps.byInvoiceKey.get(`emitted:${e.id}`) || null,
             };
           }),
           ...archiveOut.map(a => ({
@@ -2715,7 +2722,9 @@ export const appRouter = router({
             currency: a.currency || "RON",
             status: a.status || "sent",
             type: "archive",
-          })),
+            bankPayment: bankMaps.byInvoiceKey.get(`archive:${a.id}`) || null,
+          }),
+          ),
           ...reinv.map(r => ({
             id: r.id,
             number: r.number || `RF-${r.id}`,
@@ -2725,18 +2734,19 @@ export const appRouter = router({
             currency: r.currency || "RON",
             status: r.status || "draft",
             type: "reinvoice",
+            bankPayment: bankMaps.byInvoiceKey.get(`reinvoice:${r.id}`) || null,
           })),
         ];
 
         // Facturi primite de la client (în cazul în care este și furnizor)
         let receivedInvoices: any[] = [];
         if (client.cui || client.name) {
-          receivedInvoices = await db
+          const rawReceived = await db
             .select(archiveListCols)
             .from(invoiceArchive)
             .where(
               and(
-                eq(invoiceArchive.tenantId, (tenantOf(ctx))),
+                eq(invoiceArchive.tenantId, tenantId),
                 eq(invoiceArchive.direction, "in"),
                 or(
                   rawCui ? eq(invoiceArchive.supplierCUI, rawCui) : sql`1=0`,
@@ -2748,6 +2758,10 @@ export const appRouter = router({
               )
             )
             .orderBy(desc(invoiceArchive.issueDate), desc(invoiceArchive.id));
+          receivedInvoices = rawReceived.map((r: any) => ({
+            ...r,
+            bankPayment: bankMaps.byInvoiceKey.get(`archive:${r.id}`) || null,
+          }));
         }
 
         // Top product lines for this client
@@ -3275,6 +3289,7 @@ export const appRouter = router({
               "other",
             ])
             .optional(),
+          status: z.enum(["pending", "processed", "refactured", "archived"]).optional(),
           notes: z.string().optional(),
           tags: z.string().optional(),
         })

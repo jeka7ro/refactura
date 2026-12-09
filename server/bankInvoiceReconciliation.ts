@@ -226,6 +226,91 @@ function extractPartnerTokens(name?: string | null): {
   return { allTokens: uniqueAll, distinctiveTokens: distinctive };
 }
 
+const GENERIC_POS_COUNTERPARTY_REGEX =
+  /^(?:card\s*pos|pos|plata\s+card|cumparare\s+prin\s+pos|tranzactie\s+card|card\s+payment)$/i;
+
+export function isPrepaidOrCardPaidReceivedXml(opts: {
+  rawXml?: string | null;
+  invoiceNumber?: string | null;
+  supplierCui?: string | null;
+  issueDate?: string | null;
+  dueDate?: string | null;
+}): boolean {
+  const xml = String(opts.rawXml || "");
+  if (!xml || xml.length < 40) return false;
+
+  // Never auto-mark credit notes / stornos
+  if (
+    /<(?:cbc:)?CreditNote\b/i.test(xml) ||
+    /<(?:cbc:)?InvoiceTypeCode[^>]*>\s*381\s*<\//i.test(xml)
+  ) {
+    return false;
+  }
+
+  // 1. UNCL4461 PaymentMeansCode: 48 (Bank card), 54 (Credit card), 55 (Debit card), 10 (Cash / Bon fiscal)
+  const pmMatches = xml.match(/<(?:cbc:)?PaymentMeansCode[^>]*>([^<]+)<\/(?:cbc:)?PaymentMeansCode>/gi) || [];
+  for (const rawPm of pmMatches) {
+    const code = rawPm.replace(/<[^>]+>/g, "").trim();
+    if (code === "48" || code === "54" || code === "55" || code === "10") {
+      return true;
+    }
+  }
+
+  // 2. LegalMonetaryTotal PrepaidAmount covering full TaxInclusiveAmount (PayableAmount == 0 while gross > 0)
+  const taxIncMatch = xml.match(/<(?:cbc:)?TaxInclusiveAmount[^>]*>([^<]+)<\/(?:cbc:)?TaxInclusiveAmount>/i);
+  const prepaidMatch = xml.match(/<(?:cbc:)?PrepaidAmount[^>]*>([^<]+)<\/(?:cbc:)?PrepaidAmount>/i);
+  const payableMatch = xml.match(/<(?:cbc:)?PayableAmount[^>]*>([^<]+)<\/(?:cbc:)?PayableAmount>/i);
+  if (taxIncMatch && prepaidMatch && payableMatch) {
+    const gross = parseFloat(taxIncMatch[1].trim());
+    const prepaid = parseFloat(prepaidMatch[1].trim());
+    const payable = parseFloat(payableMatch[1].trim());
+    if (
+      Number.isFinite(gross) &&
+      gross > 0.01 &&
+      Number.isFinite(prepaid) &&
+      prepaid >= gross - 0.02 &&
+      Number.isFinite(payable) &&
+      Math.abs(payable) <= 0.02
+    ) {
+      return true;
+    }
+  }
+
+  // 3. Explicit card/online/receipt settlement confirmation in UBL Notes (excluding payment instructions "puteti plati / se va efectua")
+  const noteBlocks = (
+    xml.match(/<(?:cbc:)?Note[^>]*>([\s\S]*?)<\/(?:cbc:)?Note>/gi) || []
+  )
+    .map((n) => stripDiacritics(n.replace(/<[^>]+>/g, " ")).trim())
+    .join(" ");
+  if (
+    noteBlocks &&
+    !/\b(?:puteti\s+plati|se\s+va\s+efectua|termen\s+de\s+plata|virament\s+bancar)\b/i.test(noteBlocks) &&
+    /\b(?:achitat[a]?\s+(?:cu\s+card|online|integral)|platit[a]?\s+(?:cu\s+card|online|integral)|plata\s+(?:cu\s+card|online)|card\s+online|bon\s+fiscal)\b/i.test(
+      noteBlocks
+    )
+  ) {
+    return true;
+  }
+
+  // 4. CNAIR (RO16054368 — erovinieta.ro / etarife.ro) WEB card-prepaid Rovinietă / Peaj invoices
+  // CNAIR's online portal emits CC-WM* / CC-WEB* (ROV-WEB / TOLLRO-ROV-WEB / PEAJ-WEB) exclusively after confirmed online card authorization.
+  const cleanSupCui = normalizeFiscalCui(opts.supplierCui);
+  const invNum = String(opts.invoiceNumber || "").trim();
+  const issueIso = normalizeIsoDate(opts.issueDate);
+  const dueIso = normalizeIsoDate(opts.dueDate);
+  const sameDayDue = !issueIso || !dueIso || issueIso === dueIso;
+  if (
+    cleanSupCui === "16054368" &&
+    sameDayDue &&
+    (/^CC-(?:WM|WEB)/i.test(invNum) ||
+      /\b(?:TOLLRO-ROV-WEB|ROV-WEB|PEAJ-WEB|Rovinieta\s+conform\s+anexa)\b/i.test(xml))
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
 export function doesPartnerNameMatch(
   txCounterparty?: string | null,
   txRawDesc?: string | null,
@@ -235,45 +320,56 @@ export function doesPartnerNameMatch(
   const inv = extractPartnerTokens(invPartnerName);
   if (inv.distinctiveTokens.length === 0) return false;
 
-  if (txCounterparty && txCounterparty.trim()) {
-    const cp = extractPartnerTokens(txCounterparty);
+  const cleanCp = String(txCounterparty || "").trim();
+  const isGenericPosCp = !cleanCp || GENERIC_POS_COUNTERPARTY_REGEX.test(stripDiacritics(cleanCp));
+
+  if (cleanCp && !isGenericPosCp) {
+    const cp = extractPartnerTokens(cleanCp);
     if (cp.distinctiveTokens.length > 0) {
       const cpSet = new Set(cp.allTokens);
       const invSet = new Set(inv.allTokens);
       const sharedDistinctive = inv.distinctiveTokens.filter((t) => cpSet.has(t));
-      if (sharedDistinctive.length === 0) return false;
-
-      const shorterDistinctive = Math.min(
-        cp.distinctiveTokens.length,
-        inv.distinctiveTokens.length
-      );
-      if (sharedDistinctive.length === shorterDistinctive) {
-        return true;
-      }
-      if (
-        sharedDistinctive.length >= 2 &&
-        sharedDistinctive.length / shorterDistinctive >= 0.66
-      ) {
-        return true;
-      }
-      // Single primary brand token match when both names share the same leading distinctive word
-      // and neither has conflicting primary brand words (e.g. "DAVIDE CHAPE" vs "DAVIDE CHAPE SRL")
-      if (
-        cp.distinctiveTokens[0] === inv.distinctiveTokens[0] &&
-        sharedDistinctive.length >= 1 &&
-        (shorterDistinctive === 1 ||
-          cp.allTokens.filter((t) => invSet.has(t)).length >= 2)
-      ) {
-        return true;
+      if (sharedDistinctive.length > 0) {
+        const shorterDistinctive = Math.min(
+          cp.distinctiveTokens.length,
+          inv.distinctiveTokens.length
+        );
+        if (sharedDistinctive.length === shorterDistinctive) {
+          return true;
+        }
+        if (
+          sharedDistinctive.length >= 2 &&
+          sharedDistinctive.length / shorterDistinctive >= 0.66
+        ) {
+          return true;
+        }
+        if (
+          cp.distinctiveTokens[0] === inv.distinctiveTokens[0] &&
+          sharedDistinctive.length >= 1 &&
+          (shorterDistinctive === 1 ||
+            cp.allTokens.filter((t) => invSet.has(t)).length >= 2)
+        ) {
+          return true;
+        }
       }
     }
   }
 
-  // Fallback: check rawDescription only when counterparty was missing and invoice has >= 2 distinctive words
-  if ((!txCounterparty || !txCounterparty.trim()) && txRawDesc && inv.distinctiveTokens.length >= 2) {
-    const descNorm = ` ${stripDiacritics(txRawDesc).toUpperCase().replace(/[^A-Z0-9]+/g, " ")} `;
+  // Fallback: check rawDescription (especially for Card POS merchants like "WWW.AMAZON.*", "Amazon.de*", "DIGI ROMANIA SA", "MOL 91410")
+  if (txRawDesc) {
+    const descUpper = stripDiacritics(txRawDesc).toUpperCase();
+    const isCardPosDesc =
+      isGenericPosCp || /\b(?:CUMPARARE\s+PRIN\s+POS|CARD\s+\d{4}|POS)\b/.test(descUpper);
+    const descNorm = ` ${descUpper.replace(/[^A-Z0-9]+/g, " ")} `;
     const matchedInDesc = inv.distinctiveTokens.filter((t) => descNorm.includes(` ${t} `));
-    if (matchedInDesc.length === inv.distinctiveTokens.length) {
+    if (inv.distinctiveTokens.length >= 2 && matchedInDesc.length === inv.distinctiveTokens.length) {
+      return true;
+    }
+    if (
+      inv.distinctiveTokens.length === 1 &&
+      matchedInDesc.length === 1 &&
+      inv.distinctiveTokens[0].length >= (isCardPosDesc ? 3 : 4)
+    ) {
       return true;
     }
   }
@@ -754,6 +850,45 @@ export async function reconcileTenantBankTransactions(
 
   const run = async (): Promise<ReconcileTenantResult> => {
     await ensureBankInvoiceReconciliationsTable(db);
+
+    // First: ensure any received SPV XML invoice that carries verifiable card/online/prepaid proof is marked processed (Achitată)
+    try {
+      const [pendingXmlRows]: any = await db.execute(sql`
+        SELECT id, invoiceNumber, supplierCUI, issueDate, dueDate, rawXml
+        FROM invoiceArchive
+        WHERE tenantId = ${tenantId}
+          AND direction = 'in'
+          AND status = 'pending'
+          AND rawXml IS NOT NULL
+      `);
+      const autoPaidArchiveIds: number[] = [];
+      for (const r of pendingXmlRows || []) {
+        if (
+          isPrepaidOrCardPaidReceivedXml({
+            rawXml: r.rawXml,
+            invoiceNumber: r.invoiceNumber,
+            supplierCui: r.supplierCUI,
+            issueDate: r.issueDate,
+            dueDate: r.dueDate,
+          })
+        ) {
+          autoPaidArchiveIds.push(Number(r.id));
+        }
+      }
+      if (autoPaidArchiveIds.length > 0) {
+        await db
+          .update(invoiceArchive)
+          .set({ status: "processed" })
+          .where(
+            and(
+              eq(invoiceArchive.tenantId, tenantId),
+              inArray(invoiceArchive.id, autoPaidArchiveIds)
+            )
+          );
+      }
+    } catch (xmlPaidErr: any) {
+      console.warn("[BankReconciliation] Prepaid XML pass warning:", xmlPaidErr?.message || xmlPaidErr);
+    }
 
     const [stmtCountRows]: any = await db.execute(
       sql`SELECT COUNT(*) AS cnt FROM bankStatements WHERE tenantId = ${tenantId}`
