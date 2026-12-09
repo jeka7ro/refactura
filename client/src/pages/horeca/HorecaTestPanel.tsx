@@ -111,12 +111,6 @@ export default function HorecaTestPanel() {
           <h1 className="text-2xl font-black text-slate-900 dark:text-white flex items-center gap-3">
             <MonitorSmartphone className="w-6 h-6 text-primary" /> Kiosk Monitor
           </h1>
-          <p className="text-sm font-medium text-slate-500 mt-1">
-            Vizualizare READ-ONLY: meniu Syrve, comenzi și branduri •{" "}
-            <span className="text-orange-500 font-bold">
-              Nu trimite nimic la bucătărie
-            </span>
-          </p>
         </div>
         <div className="flex gap-2">
           <a

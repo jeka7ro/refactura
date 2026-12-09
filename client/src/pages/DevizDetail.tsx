@@ -79,25 +79,15 @@ export default function DevizDetail() {
               <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/10 text-emerald-700 border border-emerald-500/20 dark:bg-emerald-500/18 dark:text-emerald-300 dark:border-emerald-500/25">
                 {deviz.status === "draft" ? "Ciornă" : "Finalizat"}
               </span>
-            </div>
-            <p className="text-[12.5px] text-[#6e6e73] dark:text-[#98989d] mt-0.5 tabular-nums">
-              Data emiterii:{" "}
-              <strong className="text-[#1d1d1f] dark:text-[#f5f5f7] font-semibold">
-                {formatDate(String(deviz.date))}
-              </strong>
               {invoice?.number && (
-                <>
-                  <span className="mx-2 text-[#8e8e93]">·</span>
-                  Factură asociată:{" "}
-                  <Link
-                    href={`/facturi-emise-nou/view/${invoice.id}`}
-                    className="font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] hover:underline tabular-nums"
-                  >
-                    {invoice.number}
-                  </Link>
-                </>
+                <Link
+                  href={`/facturi-emise-nou/view/${invoice.id}`}
+                  className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#f2f2f7] dark:bg-[#2c2c2e] text-[#1d1d1f] dark:text-[#f5f5f7] hover:underline tabular-nums"
+                >
+                  Factură {invoice.number}
+                </Link>
               )}
-            </p>
+            </div>
           </div>
         </div>
 

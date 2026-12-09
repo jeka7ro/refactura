@@ -1,5 +1,14 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-09 22:34 — Eliminare completă a subtitlurilor descriptive / cu contoare de sub titlul principal `<h1>` pe toate paginile aplicației
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - Scanat exhaustiv toate paginile din `client/src/pages/**/*.tsx` și eliminat toate paragrafele `<p>` / `<div>` de subtitlu și contoare redundante afișate sub titlul principal `<h1>` în toate cele 44 de fișiere de pagini interne care mai păstrau subtitluri vechi (`Clients.tsx` / `Parteneri`, `ClientDetails.tsx`, `Settings.tsx`, `AccountantPortal.tsx`, `AdminDashboard.tsx`, `ApiKeys.tsx`, `BonConsumCreate.tsx`, `BonConsumDetail.tsx`, `BonuriConsumList.tsx`, `Catalog.tsx`, `ContractCreate.tsx`, `ContractDetail.tsx`, `ContractsList.tsx`, `CostCenterDetail.tsx`, `CostCenters.tsx`, `CursValutar.tsx`, `DevizDetail.tsx`, `EmailLogs.tsx`, `EmitInvoice.tsx`, `Integrations.tsx`, `Inventory.tsx`, `InvoicesEmitted.tsx`, `InvoicesReceived.tsx`, `NIRCreate.tsx`, `NIRList.tsx`, `ReInvoice.tsx`, `ReInvoicesSent.tsx`, `Reports.tsx`, `SagaSyncPage.tsx`, `SpvHub.tsx`, `SpvLogs.tsx`, `SuperAdmin.tsx` și toate cele 12 pagini `horeca/*`).
+  - Păstrate 100% intacte toate linkurile interactive și badge-urile de status funcționale prin mutarea lor inline pe același rând cu `<h1>` (ex. linkul către factura asociată în `DevizDetail.tsx`, pilula de conexiune OAuth ANAF în `SpvHub.tsx` și indicatorul `RefreshCw` în `HorecaKitchenDisplay.tsx`).
+- **Fișiere:** `client/src/pages/{AccountantPortal,AdminDashboard,ApiKeys,BonConsumCreate,BonConsumDetail,BonuriConsumList,Catalog,ClientDetails,Clients,ContractCreate,ContractDetail,ContractsList,CostCenterDetail,CostCenters,CursValutar,DevizDetail,EmailLogs,EmitInvoice,Integrations,Inventory,InvoicesEmitted,InvoicesReceived,NIRCreate,NIRList,ReInvoice,ReInvoicesSent,Reports,SagaSyncPage,Settings,SpvHub,SpvLogs,SuperAdmin}.tsx`, `client/src/pages/horeca/{HorecaDashboard,HorecaDelivery,HorecaInventory,HorecaKioskSettings,HorecaKitchenDisplay,HorecaLocations,HorecaMenu,HorecaOrderCreate,HorecaOrders,HorecaShift,HorecaTables,HorecaTestPanel}.tsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npx vitest run` (`50/50` passed), `npm run build` (`0` erori), audit AST/DOM Python (`0` pagini interne cu subtitlu sub `<h1>`) și verificare Playwright pe Desktop (`1440×900`) + Mobil (`320px`, `375px`, `390px`, `430px`, `440×956` Light & Dark Mode, `0` overflow).
+
 ### 2026-12-09 22:19 — Implementare completă a celor 6 module CFO, SPV, Creanțe, Email Externe & Plăți în Lot (Închidere de Lună & Dosar Contabil 1-Click, Watchdog 5 Zile SPV, Recuperare Creanțe & Somații PDF, P&L Managerial Live, Inbox Email Facturi Externe IMAP → PSD2 și Lot Plăți UniCredit BusinessNet cu Scut Anti-Fraudă IBAN)
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

@@ -42,13 +42,6 @@ export default function Catalog() {
           <h1 className="text-[22px] sm:text-[26px] font-bold tracking-[-0.026em] text-[#1d1d1f] dark:text-[#f5f5f7] leading-tight">
             Catalog nomenclator
           </h1>
-          <p className="text-[12.5px] text-[#6e6e73] dark:text-[#98989d] mt-0.5 tabular-nums">
-            Baza de date e-Devize cu materiale, manoperă și utilaje ·{" "}
-            <strong className="text-[#1d1d1f] dark:text-[#f5f5f7] font-semibold">
-              {total.toLocaleString("ro-RO")}
-            </strong>{" "}
-            repere
-          </p>
         </div>
       </div>
 

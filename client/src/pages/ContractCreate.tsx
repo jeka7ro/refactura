@@ -1030,9 +1030,6 @@ export default function ContractCreate() {
                 {activeTenantName}
               </span>
             </div>
-            <p className="text-[12.5px] text-[#6e6e73] dark:text-[#98989d] mt-0.5">
-              Configurare șablon, clauze comerciale și semnătură electronică sau arhivare PDF
-            </p>
           </div>
         </div>
 

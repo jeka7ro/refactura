@@ -1081,30 +1081,28 @@ export default function SpvHub() {
       <div className="p-3 sm:p-5 max-w-full space-y-4 overflow-x-hidden">
         {/* Nivelul 1 — Window Header */}
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="min-w-0">
+          <div className="flex items-center gap-2.5 flex-wrap min-w-0">
             <h1 className="text-[22px] sm:text-[26px] font-bold tracking-[-0.026em] text-[#1d1d1f] dark:text-[#f5f5f7] leading-tight truncate">
               Mesaje &amp; Documente SPV ANAF
             </h1>
-            <div className="mt-1 flex items-center gap-2 flex-wrap">
-              {spvIntegration?.apiKey ? (
-                <span className="w-fit inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11.5px] font-medium bg-emerald-500/10 text-emerald-700 dark:bg-emerald-500/18 dark:text-emerald-300 whitespace-nowrap tabular-nums">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                  <span>
-                    Conectat ANAF SPV
-                    {daysUntilExpiration != null
-                      ? ` · Token ${daysUntilExpiration} zile`
-                      : ""}
-                  </span>
+            {spvIntegration?.apiKey ? (
+              <span className="w-fit inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11.5px] font-medium bg-emerald-500/10 text-emerald-700 dark:bg-emerald-500/18 dark:text-emerald-300 whitespace-nowrap tabular-nums">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                <span>
+                  Conectat ANAF SPV
+                  {daysUntilExpiration != null
+                    ? ` · Token ${daysUntilExpiration} zile`
+                    : ""}
                 </span>
-              ) : (
-                <Link href="/integrari" className="w-fit">
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11.5px] font-medium bg-amber-500/12 text-amber-800 hover:bg-amber-500/20 dark:bg-amber-500/18 dark:text-amber-300 whitespace-nowrap cursor-pointer transition-colors">
-                    <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
-                    <span>OAuth neconectat</span>
-                  </span>
-                </Link>
-              )}
-            </div>
+              </span>
+            ) : (
+              <Link href="/integrari" className="w-fit">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11.5px] font-medium bg-amber-500/12 text-amber-800 hover:bg-amber-500/20 dark:bg-amber-500/18 dark:text-amber-300 whitespace-nowrap cursor-pointer transition-colors">
+                  <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
+                  <span>OAuth neconectat</span>
+                </span>
+              </Link>
+            )}
           </div>
 
           {/* Bară de acțiuni */}

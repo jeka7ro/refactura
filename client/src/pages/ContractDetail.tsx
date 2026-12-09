@@ -219,12 +219,6 @@ export default function ContractDetail() {
                 </span>
               </span>
             </div>
-            <p className="text-[12.5px] text-[#6e6e73] dark:text-[#98989d] mt-0.5 tabular-nums">
-              {contract.title} · Data încheierii:{" "}
-              <strong className="text-[#1d1d1f] dark:text-[#f5f5f7] font-semibold">
-                {contract.date}
-              </strong>
-            </p>
           </div>
         </div>
 

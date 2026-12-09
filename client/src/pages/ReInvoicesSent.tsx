@@ -406,12 +406,6 @@ export default function ReInvoicesSent() {
           <h1 className="text-[22px] sm:text-[26px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-[-0.026em] leading-tight">
             Re-Facturi
           </h1>
-          <p className="text-[12px] text-[#6e6e73] dark:text-[#98989d] mt-0.5 tabular-nums">
-            <strong className="text-[#1d1d1f] dark:text-white font-semibold">
-              {reInvoices.length}
-            </strong>{" "}
-            documente
-          </p>
         </div>
 
         <div className="flex items-center gap-2">

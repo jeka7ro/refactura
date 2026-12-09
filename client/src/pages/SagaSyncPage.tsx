@@ -310,9 +310,6 @@ export default function SagaSyncPage() {
         <h1 className="text-[22px] sm:text-[26px] font-bold tracking-[-0.026em] text-[#1d1d1f] dark:text-[#f5f5f7] leading-tight">
           Actualizare Nomenclator din SAGA
         </h1>
-        <p className="text-[12.5px] text-[#6e6e73] dark:text-[#98989d] mt-0.5 max-w-3xl">
-          Păstrează biblioteca de articole, furnizori și clienți sincronizată 1:1 cu contabilitatea din SAGA C.3.0 pentru a preveni dublurile de stoc și nepotrivirile XML.
-        </p>
       </div>
 
       {/* KPI Cards */}

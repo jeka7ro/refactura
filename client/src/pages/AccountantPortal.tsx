@@ -1419,48 +1419,6 @@ export default function AccountantPortal() {
                     ? "Facturi emise (vânzări)"
                     : "Extrase de cont bancare"}
               </h1>
-              <p className="text-[12.5px] text-[#6e6e73] dark:text-[#98989d] mt-0.5 tabular-nums">
-                {activeTab === "received" ? (
-                  <>
-                    Intrări de la furnizori (SPV + externe) ·{" "}
-                    <strong className="text-[#1d1d1f] dark:text-[#f5f5f7] font-semibold">
-                      {incomingCount}
-                    </strong>{" "}
-                    documente
-                    {filteredInvoices.length !== incomingCount && (
-                      <span className="ml-1.5 text-[#1d1d1f] dark:text-white font-medium">
-                        ({filteredInvoices.length} afișate)
-                      </span>
-                    )}
-                  </>
-                ) : activeTab === "emitted" ? (
-                  <>
-                    Ieșiri către clienți ·{" "}
-                    <strong className="text-[#1d1d1f] dark:text-[#f5f5f7] font-semibold">
-                      {emittedCount}
-                    </strong>{" "}
-                    documente
-                    {filteredEmittedInvoices.length !== emittedCount && (
-                      <span className="ml-1.5 text-[#1d1d1f] dark:text-white font-medium">
-                        ({filteredEmittedInvoices.length} afișate)
-                      </span>
-                    )}
-                  </>
-                ) : (
-                  <>
-                    Extrase bancare lunare puse la dispoziție de firmă ·{" "}
-                    <strong className="text-[#1d1d1f] dark:text-[#f5f5f7] font-semibold">
-                      {statementsCount}
-                    </strong>{" "}
-                    extrase
-                    {filteredStatements.length !== statementsCount && (
-                      <span className="ml-1.5 text-[#1d1d1f] dark:text-white font-medium">
-                        ({filteredStatements.length} afișate)
-                      </span>
-                    )}
-                  </>
-                )}
-              </p>
             </div>
 
             <div className="flex items-center gap-2 flex-wrap">

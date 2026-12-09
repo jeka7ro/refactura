@@ -243,15 +243,6 @@ export default function HorecaOrderCreate() {
             <h1 className="text-[22px] sm:text-[26px] font-bold tracking-[-0.026em] text-[#1d1d1f] dark:text-[#f5f5f7] leading-tight truncate">
               Comandă nouă
             </h1>
-            <p className="text-[12.5px] text-[#6e6e73] dark:text-[#98989d] mt-0.5 tabular-nums">
-              <strong className="text-[#1d1d1f] dark:text-[#f5f5f7] font-semibold">
-                {cartCount}
-              </strong>{" "}
-              produse ·{" "}
-              <strong className="text-[#1d1d1f] dark:text-[#f5f5f7] font-semibold">
-                {formatCurrency(total, "RON")}
-              </strong>
-            </p>
           </div>
         </div>
         <div className="flex gap-2">

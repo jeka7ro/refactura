@@ -147,21 +147,13 @@ export default function HorecaKitchenDisplay() {
     <div className="flex flex-col h-full space-y-4 max-w-full overflow-x-hidden">
       {/* Header */}
       <div className="flex items-center justify-between gap-3 flex-wrap px-0.5">
-        <div>
+        <div className="flex items-center gap-2">
           <h1 className="text-[22px] sm:text-[26px] font-bold tracking-[-0.026em] text-[#1d1d1f] dark:text-[#f5f5f7] leading-tight">
             Kitchen Display
           </h1>
-          <div className="flex items-center gap-2 text-[#6e6e73] dark:text-[#98989d] text-[12.5px] mt-0.5 tabular-nums">
-            <span>
-              <strong className="text-[#1d1d1f] dark:text-[#f5f5f7] font-semibold">
-                {kitchenOrders.length}
-              </strong>{" "}
-              comenzi active
-            </span>
-            {isFetching && (
-              <RefreshCw className="w-3.5 h-3.5 animate-spin text-[#8e8e93]" />
-            )}
-          </div>
+          {isFetching && (
+            <RefreshCw className="w-3.5 h-3.5 animate-spin text-[#8e8e93]" />
+          )}
         </div>
         <div className="flex gap-2 items-center flex-wrap">
           <div className="apple-segmented">

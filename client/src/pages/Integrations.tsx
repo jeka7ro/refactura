@@ -801,9 +801,6 @@ export default function Integrations() {
           <h1 className="text-[22px] sm:text-[26px] font-bold tracking-[-0.026em] text-[#1d1d1f] dark:text-[#f5f5f7] leading-tight">
             Integrări
           </h1>
-          <p className="text-[12.5px] text-[#6e6e73] dark:text-[#98989d] mt-0.5">
-            Conectează platformele tale de facturare
-          </p>
         </div>
         <button
           type="button"

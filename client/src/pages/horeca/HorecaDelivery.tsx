@@ -274,14 +274,6 @@ export default function HorecaDelivery() {
           <h1 className="text-[22px] sm:text-[26px] font-bold tracking-[-0.026em] text-[#1d1d1f] dark:text-[#f5f5f7] leading-tight">
             Delivery
           </h1>
-          <p className="text-[12.5px] text-[#6e6e73] dark:text-[#98989d] mt-0.5">
-            Comenzi agregate din toate platformele
-            {usesBridge && (
-              <span className="text-primary font-semibold ml-1.5">
-                (Aggregator Monitor API)
-              </span>
-            )}
-          </p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
           {locations.length > 1 && (

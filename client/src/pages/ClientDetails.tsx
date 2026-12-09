@@ -540,9 +540,6 @@ export default function ClientDetails() {
                 </div>
               )}
             </div>
-            <p className="text-[12.5px] text-[#6e6e73] dark:text-[#98989d] mt-0.5 tabular-nums">
-              {isPureSupplier ? "Dosar furnizor & analitice" : "Dosar partener & analitice"} · ID #{client.id}
-            </p>
           </div>
         </div>
 

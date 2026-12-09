@@ -180,20 +180,6 @@ export default function HorecaOrders() {
               <RefreshCw className="w-3.5 h-3.5 animate-spin text-[#8e8e93]" />
             )}
           </div>
-          <p className="text-[12.5px] text-[#6e6e73] dark:text-[#98989d] mt-0.5 tabular-nums">
-            <strong className="text-[#1d1d1f] dark:text-[#f5f5f7] font-semibold">
-              {orders.length}
-            </strong>{" "}
-            comenzi · Total{" "}
-            <strong className="text-[#1d1d1f] dark:text-[#f5f5f7] font-semibold">
-              {formatCurrency(totalAmount, "RON")}
-            </strong>
-            {usesBridge && (
-              <span className="text-primary font-semibold ml-1.5">
-                (Smart Kiosk API — Read-only)
-              </span>
-            )}
-          </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {locations.length > 1 && (
