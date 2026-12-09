@@ -1,5 +1,14 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-09 14:37 — Eliminare dată fallback `todayIso` (Decembrie) la Import Factură Externă și verificare extragere `09.11.2026` (`Noiembrie 2026`) pe `Invoice-EGSKQLIX-0003.pdf`
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - Eliminat fallback-ul tacit `todayIso` (`09.12.2026`) din `client/src/components/ExternalInvoiceImportModal.tsx` (`issueDate: ext.issueDate || ""`), astfel încât nicio factură externă fără dată lizibilă să nu mai fie plasată silențios pe luna curentă (Decembrie), ci să folosească exclusiv data reală extrasă din PDF (sau validarea explicită dacă este o poză fără text).
+  - Verificat pe `Invoice-EGSKQLIX-0003.pdf` (`Date: November 09,2026` fără spațiu după virgulă) că extrage automat `issueDate: "2026-11-09"` (`Noiembrie 2026`) + `supplierCUI: "100509468300003"` și reparat înregistrarea reală `#1876` (`Invoice-KALTWZ-00016.pdf`, `Supabase Pte. Ltd.`) în DB (`supplierCUI: "202005760H"` în locul codului poștal `RO011434`).
+- **Fișiere:** `client/src/components/ExternalInvoiceImportModal.tsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npm run build` (`0` erori), fără `git push`.
+
 ### 2026-12-09 14:34 — Extragere completă `pdfjs-dist` pentru Facturi și Chitanțe Externe PDF (Stripe `Receipt-*`, Supabase, Railway, UltraMsg, Amazon) fără câmpuri goale la import
 - **Autor:** Antigravity
 - **Ce s-a făcut:**
