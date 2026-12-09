@@ -1,5 +1,15 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-09 11:08 — Deschidere directă a extrasului bancar doveditor și evidențierea tranzacției la click pe „Din extras” din Facturi Emise / Primite
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - Actualizat `client/src/components/BankAutoPaidBadge.tsx` astfel încât eticheta `Din extras` de pe facturile încasate/achitate (`EmittedInvoices`, `EmittedInvoiceDetail`, `AllInvoices`, `InvoiceArchive`, `InvoiceDetail`, `ReInvoicesSent`, `ReInvoiceDetail`, `ExternalInvoices`) trimite direct la `/extrase-cont?statementId=<id>&txId=<txId>` în loc de lista generică.
+  - Adăugat în `client/src/pages/BankStatements.tsx` și `client/src/components/BankStatementDetailModal.tsx` deschiderea automată a extrasului bancar doveditor (`statementId`), derularea și evidențierea vizuală a tranzacției exacte (`txId`) care dovedește încasarea/plata, precum și extinderea lunii și evidențierea rândului acelui extras în tabel.
+  - Adăugat `INNER JOIN bankStatements` în `getTenantBankReconciliationMaps` (`server/bankInvoiceReconciliation.ts`) pentru integritate referențială garantată a `statementId`.
+- **Fișiere:** `client/src/components/{BankAutoPaidBadge.tsx,BankStatementDetailModal.tsx}`, `client/src/pages/BankStatements.tsx`, `server/bankInvoiceReconciliation.ts`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npm run build` (`0` erori) și test end-to-end Playwright click din `/facturi-emise-nou` → deschidere directă extras doveditor + evidențiere tranzacție în Light/Dark Mode pe Desktop și Mobil (`320–430px`, `0` overflow), fără `git push`.
+
 ### 2026-12-09 10:42 — Bară de filtre și căutare strict pe un singur rând elastic (`@container`) pe toate monitoarele de laptop/desktop în `Evidență Bancă` și `Extrase de Cont`
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

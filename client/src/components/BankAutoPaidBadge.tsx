@@ -42,6 +42,7 @@ export default function BankAutoPaidBadge({
     bankPayment.bankName || "",
     roDate ? `la ${roDate}` : "",
     `(${formattedAmt} ${bankPayment.currency || "RON"})`,
+    "— Deschide extrasul doveditor",
   ]
     .filter(Boolean)
     .join(" ");
@@ -54,9 +55,16 @@ export default function BankAutoPaidBadge({
     .filter(Boolean)
     .join(" · ");
 
+  const stmtId = Number(bankPayment.statementId || 0);
+  const txId = Number(bankPayment.transactionId || 0);
+  const targetHref =
+    stmtId > 0
+      ? `/extrase-cont?statementId=${stmtId}${txId > 0 ? `&txId=${txId}` : ""}`
+      : "/extrase-cont";
+
   return (
     <Link
-      href="/evidenta-banca"
+      href={targetHref}
       onClick={(e) => e.stopPropagation()}
       title={titleText}
       aria-label={titleText}

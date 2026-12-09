@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { Loader2, X, Eye, Download, FileText, Printer } from "lucide-react";
 import { Link } from "wouter";
 import { toast } from "sonner";
@@ -7,6 +8,7 @@ import { printSingleBankStatement } from "@/components/BankStatementPrintQueueMo
 
 interface BankStatementDetailModalProps {
   statementId: number | null;
+  highlightTransactionId?: number | null;
   onClose: () => void;
   onOpenPdf?: (doc: { title: string; pdfUrl: string; filename?: string }) => void;
   onDownloadFile?: (stmt: any) => void;
@@ -37,14 +39,32 @@ const OP_TYPE_LABELS: Record<string, string> = {
 
 export default function BankStatementDetailModal({
   statementId,
+  highlightTransactionId,
   onClose,
   onOpenPdf,
   onDownloadFile,
 }: BankStatementDetailModalProps) {
+  const modalBodyRef = useRef<HTMLDivElement>(null);
   const { data, isLoading } = trpc.bankStatements.getDetails.useQuery(
     { id: statementId ?? 0 },
     { enabled: Boolean(statementId && statementId > 0) }
   );
+
+  useEffect(() => {
+    if (!statementId || !highlightTransactionId || !data?.transactions?.length) return;
+    const raf = requestAnimationFrame(() => {
+      const rowEl = modalBodyRef.current?.querySelector(
+        `tr[data-tx-id="${highlightTransactionId}"]`
+      );
+      if (rowEl && "scrollIntoView" in rowEl) {
+        (rowEl as HTMLElement).scrollIntoView({
+          behavior: "smooth",
+          block: "center",
+        });
+      }
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [statementId, highlightTransactionId, data?.transactions]);
 
   if (!statementId) return null;
 
@@ -201,7 +221,10 @@ export default function BankStatementDetailModal({
         </div>
 
         {/* Body */}
-        <div className="p-4 sm:p-5 overflow-y-auto flex-1 space-y-3.5 overscroll-contain">
+        <div
+          ref={modalBodyRef}
+          className="p-4 sm:p-5 overflow-y-auto flex-1 space-y-3.5 overscroll-contain"
+        >
           {isLoading ? (
             <div className="py-16 flex items-center justify-center">
               <Loader2 className="w-6 h-6 animate-spin text-[#6e6e73]" />
@@ -306,10 +329,20 @@ export default function BankStatementDetailModal({
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-black/[0.045] dark:divide-white/[0.06]">
-                        {transactions.map((tx: any, idx: number) => (
+                        {transactions.map((tx: any, idx: number) => {
+                          const isHighlightedTx = Boolean(
+                            highlightTransactionId &&
+                              Number(tx.id) === Number(highlightTransactionId)
+                          );
+                          return (
                           <tr
                             key={tx.id || idx}
-                            className="hover:bg-[#f5f5f7]/70 dark:hover:bg-white/[0.03] align-top"
+                            data-tx-id={tx.id}
+                            className={`align-top transition-colors ${
+                              isHighlightedTx
+                                ? "bg-emerald-500/[0.09] dark:bg-emerald-400/[0.14] ring-1 ring-inset ring-emerald-500/35"
+                                : "hover:bg-[#f5f5f7]/70 dark:hover:bg-white/[0.03]"
+                            }`}
                           >
                             <td className="px-3 py-3 text-center text-[12px] text-[#8e8e93] tabular-nums">
                               {idx + 1}
@@ -376,7 +409,8 @@ export default function BankStatementDetailModal({
                                 : "—"}
                             </td>
                           </tr>
-                        ))}
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>

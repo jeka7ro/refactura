@@ -1209,11 +1209,13 @@ export async function getTenantBankReconciliationMaps(
 
   const [rows]: any = await db.execute(
     sql`
-    SELECT *
-    FROM bankInvoiceReconciliations
-    WHERE tenantId = ${tenantId}
-      AND dismissed = 0
-    ORDER BY id ASC
+    SELECT bir.*
+    FROM bankInvoiceReconciliations bir
+    INNER JOIN bankStatements bs
+      ON bs.id = bir.statementId AND bs.tenantId = bir.tenantId
+    WHERE bir.tenantId = ${tenantId}
+      AND bir.dismissed = 0
+    ORDER BY bir.id ASC
   `
   );
 

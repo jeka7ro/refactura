@@ -25,7 +25,7 @@ import {
   Printer,
   CheckSquare,
 } from "lucide-react";
-import { Link } from "wouter";
+import { Link, useSearch } from "wouter";
 import { toast } from "sonner";
 import JSZip from "jszip";
 import { trpc } from "@/lib/trpc";
@@ -158,6 +158,10 @@ export default function BankStatements() {
 
   const [editingStmt, setEditingStmt] = useState<any | null>(null);
   const [detailStatementId, setDetailStatementId] = useState<number | null>(null);
+  const [detailTransactionId, setDetailTransactionId] = useState<number | null>(null);
+  const [highlightedStatementId, setHighlightedStatementId] = useState<number | null>(null);
+  const searchQuery = useSearch();
+  const handledDeepLinkRef = useRef<string>("");
   const [deleteTarget, setDeleteTarget] = useState<any | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
@@ -337,6 +341,50 @@ export default function BankStatements() {
 
   const allItems = data?.items || [];
   const savedAccounts = data?.savedAccounts || [];
+
+  useEffect(() => {
+    if (!searchQuery) {
+      handledDeepLinkRef.current = "";
+      return;
+    }
+    const params = new URLSearchParams(searchQuery);
+    const rawStmtId = Number(params.get("statementId") || 0);
+    const rawTxId = Number(params.get("txId") || 0);
+    if (!rawStmtId || rawStmtId <= 0) return;
+
+    const linkKey = `${rawStmtId}:${rawTxId}`;
+    if (handledDeepLinkRef.current !== linkKey) {
+      setDetailStatementId(rawStmtId);
+      setDetailTransactionId(rawTxId > 0 ? rawTxId : null);
+      setHighlightedStatementId(rawStmtId);
+      setMonthFilter("all");
+      setCurrencyFilter("all");
+      setSearch("");
+    }
+
+    if (allItems.length > 0 && handledDeepLinkRef.current !== linkKey) {
+      handledDeepLinkRef.current = linkKey;
+      const targetStmt = allItems.find((s: any) => Number(s.id) === rawStmtId);
+      if (targetStmt?.statementMonth) {
+        setCollapsedMonths((prev) =>
+          prev[targetStmt.statementMonth]
+            ? { ...prev, [targetStmt.statementMonth]: false }
+            : prev
+        );
+      }
+      requestAnimationFrame(() => {
+        const rowEl = document.querySelector(
+          `tr[data-statement-id="${rawStmtId}"]`
+        );
+        if (rowEl && "scrollIntoView" in rowEl) {
+          (rowEl as HTMLElement).scrollIntoView({
+            behavior: "smooth",
+            block: "center",
+          });
+        }
+      });
+    }
+  }, [searchQuery, allItems]);
 
   const validSelectedIds = useMemo(() => {
     if (selectedIds.size === 0) return selectedIds;
@@ -1620,21 +1668,29 @@ export default function BankStatements() {
                           const isPdf = String(stmt.fileType || "").toLowerCase() === "pdf";
                           const isZip = String(stmt.fileType || "").toLowerCase() === "zip";
                           const isSelected = validSelectedIds.has(stmt.id);
+                          const isHighlighted =
+                            highlightedStatementId !== null &&
+                            Number(stmt.id) === Number(highlightedStatementId);
                           return (
                             <tr
                               key={stmt.id}
+                              data-statement-id={stmt.id}
                               onClick={(e) => {
                                 if (isZip) return;
                                 const target = e.target as HTMLElement;
                                 if (target.closest("button, input, a, label")) return;
+                                setDetailTransactionId(null);
+                                setHighlightedStatementId(stmt.id);
                                 setDetailStatementId(stmt.id);
                               }}
                               className={`transition-colors ${
                                 !isZip ? "cursor-pointer" : ""
                               } ${
-                                isSelected
-                                  ? "bg-[#0071e3]/[0.05] dark:bg-[#0a84ff]/[0.10]"
-                                  : "hover:bg-[#f5f5f7]/80 dark:hover:bg-white/[0.035]"
+                                isHighlighted
+                                  ? "bg-emerald-500/[0.08] dark:bg-emerald-400/[0.12] ring-1 ring-inset ring-emerald-500/35"
+                                  : isSelected
+                                    ? "bg-[#0071e3]/[0.05] dark:bg-[#0a84ff]/[0.10]"
+                                    : "hover:bg-[#f5f5f7]/80 dark:hover:bg-white/[0.035]"
                               }`}
                             >
                               <td className="px-3 py-3 w-10 text-center">
@@ -2613,7 +2669,17 @@ export default function BankStatements() {
       {/* Statement Transactions Detail Modal */}
       <BankStatementDetailModal
         statementId={detailStatementId}
-        onClose={() => setDetailStatementId(null)}
+        highlightTransactionId={detailTransactionId}
+        onClose={() => {
+          setDetailStatementId(null);
+          setDetailTransactionId(null);
+          if (
+            typeof window !== "undefined" &&
+            window.location.search.includes("statementId=")
+          ) {
+            window.history.replaceState({}, "", window.location.pathname);
+          }
+        }}
         onOpenPdf={(doc) =>
           setPreviewDoc({
             isOpen: true,
