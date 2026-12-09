@@ -3,7 +3,9 @@ import { useLocation } from "wouter";
 import {
   ChevronLeft,
   ChevronRight,
+  ExternalLink,
   FileOutput,
+  FileSignature,
   Loader2,
   Pause,
   Pencil,
@@ -40,6 +42,8 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { GenerateAddendumModal } from "@/components/GenerateAddendumModal";
+import { ClientPortalShareModal } from "@/components/ClientPortalShareModal";
 
 type TariffPeriodStyle = "dash_period" | "dash_abonament_period" | "none";
 
@@ -252,6 +256,34 @@ export default function TarifeAbonamentePage() {
   const [editorOpen, setEditorOpen] = useState(false);
   const [form, setForm] = useState<TariffFormState>(() => makeDefaultForm());
   const [deleteTarget, setDeleteTarget] = useState<TariffItem | null>(null);
+  const [editingOriginalSnapshot, setEditingOriginalSnapshot] = useState<{
+    id: number;
+    quantity: number;
+    unitPrice: number;
+    serviceName: string;
+  } | null>(null);
+  const [addendumModalState, setAddendumModalState] = useState<{
+    open: boolean;
+    tariff: TariffItem | null;
+    previousSnapshot: {
+      quantity: number;
+      unitPrice: number;
+      serviceName: string;
+    } | null;
+  }>({ open: false, tariff: null, previousSnapshot: null });
+  const [addendumPromptBanner, setAddendumPromptBanner] = useState<{
+    tariff: TariffItem;
+    previousSnapshot: {
+      quantity: number;
+      unitPrice: number;
+      serviceName: string;
+    };
+  } | null>(null);
+  const [portalShareClient, setPortalShareClient] = useState<{
+    id?: number | null;
+    name: string;
+    cui?: string | null;
+  } | null>(null);
 
   const tariffsQuery = tariffsApi.list.useQuery();
   const clientsQuery = trpc.clients.list.useQuery();
@@ -572,6 +604,12 @@ export default function TarifeAbonamentePage() {
   };
 
   const openEditModal = (item: TariffItem) => {
+    setEditingOriginalSnapshot({
+      id: item.id,
+      quantity: Number(item.quantity),
+      unitPrice: Number(item.unitPrice),
+      serviceName: item.serviceName,
+    });
     setForm({
       id: item.id,
       clientId: item.clientId,
@@ -663,7 +701,37 @@ export default function TarifeAbonamentePage() {
     };
 
     if (form.id) {
-      updateMut.mutate({ ...payload, id: form.id });
+      const prevSnap =
+        editingOriginalSnapshot && editingOriginalSnapshot.id === form.id
+          ? editingOriginalSnapshot
+          : null;
+      const changedTariffOrQty =
+        prevSnap !== null &&
+        (Math.abs(prevSnap.quantity - qty) > 0.0001 ||
+          Math.abs(prevSnap.unitPrice - price) > 0.0001);
+      updateMut.mutate(
+        { ...payload, id: form.id },
+        {
+          onSuccess: () => {
+            if (changedTariffOrQty && prevSnap) {
+              setAddendumPromptBanner({
+                tariff: {
+                  id: form.id!,
+                  tenantId: 0,
+                  ...payload,
+                  sourceInvoiceNumber: null,
+                  previewDescription: buildLocalPreviewDescription(form),
+                },
+                previousSnapshot: {
+                  quantity: prevSnap.quantity,
+                  unitPrice: prevSnap.unitPrice,
+                  serviceName: prevSnap.serviceName,
+                },
+              });
+            }
+          },
+        }
+      );
     } else {
       createMut.mutate(payload);
     }
@@ -730,6 +798,52 @@ export default function TarifeAbonamentePage() {
       </div>
 
       {/* KPI Cards */}
+      {addendumPromptBanner && (
+        <div className="apple-surface px-4 py-2.5 border border-[#0071e3]/25 bg-[#0071e3]/[0.05] dark:bg-[#0a84ff]/[0.12] flex items-center justify-between gap-3 flex-wrap font-sans tabular-nums">
+          <div className="text-[12.5px] text-[#1d1d1f] dark:text-[#f5f5f7] min-w-0">
+            Tariful pentru <strong>{addendumPromptBanner.tariff.clientName}</strong> a fost modificat (
+            {addendumPromptBanner.previousSnapshot.quantity} ×{" "}
+            {formatMoneyRo(
+              addendumPromptBanner.previousSnapshot.unitPrice,
+              addendumPromptBanner.tariff.tariffCurrency
+            )}{" "}
+            &rarr; {addendumPromptBanner.tariff.quantity} ×{" "}
+            {formatMoneyRo(
+              addendumPromptBanner.tariff.unitPrice,
+              addendumPromptBanner.tariff.tariffCurrency
+            )}
+            ). Poți genera acum Actul Adițional PDF în 1 click.
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setAddendumModalState({
+                  open: true,
+                  tariff: addendumPromptBanner.tariff,
+                  previousSnapshot: addendumPromptBanner.previousSnapshot,
+                });
+                setAddendumPromptBanner(null);
+              }}
+              title="Generează Act Adițional PDF"
+              aria-label="Generează Act Adițional PDF"
+              style={{ backgroundColor: "var(--tenant-theme-color, #0071e3)" }}
+              className="w-8 h-8 rounded-full text-white inline-flex items-center justify-center cursor-pointer touch-manipulation"
+            >
+              <FileSignature className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setAddendumPromptBanner(null)}
+              title="Închide sugestia"
+              aria-label="Închide sugestia"
+              className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#6e6e73] dark:text-[#98989d] cursor-pointer touch-manipulation"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 font-sans tabular-nums">
         <div className="apple-surface px-3.5 py-2.5 flex flex-col justify-center gap-0.5 min-w-0">
           <span className="text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
@@ -926,6 +1040,36 @@ export default function TarifeAbonamentePage() {
                       className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#0071e3] dark:text-[#409cff] cursor-pointer touch-manipulation"
                     >
                       <Repeat className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setAddendumModalState({
+                          open: true,
+                          tariff: item,
+                          previousSnapshot: null,
+                        })
+                      }
+                      title="Generează Act Adițional PDF"
+                      aria-label="Generează Act Adițional PDF"
+                      className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer touch-manipulation"
+                    >
+                      <FileSignature className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPortalShareClient({
+                          id: item.clientId,
+                          name: item.clientName,
+                          cui: item.clientCUI,
+                        })
+                      }
+                      title="Portal Client Self-Service"
+                      aria-label="Portal Client Self-Service"
+                      className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer touch-manipulation"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
                     </button>
                     <button
                       type="button"
@@ -1170,6 +1314,38 @@ export default function TarifeAbonamentePage() {
                               className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#0071e3] dark:text-[#409cff] cursor-pointer"
                             >
                               <Repeat className="w-3.5 h-3.5" />
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setAddendumModalState({
+                                  open: true,
+                                  tariff: item,
+                                  previousSnapshot: null,
+                                })
+                              }
+                              title="Generează Act Adițional PDF"
+                              aria-label="Generează Act Adițional PDF"
+                              className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer"
+                            >
+                              <FileSignature className="w-3.5 h-3.5" />
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPortalShareClient({
+                                  id: item.clientId,
+                                  name: item.clientName,
+                                  cui: item.clientCUI,
+                                })
+                              }
+                              title="Portal Client Self-Service"
+                              aria-label="Portal Client Self-Service"
+                              className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer"
+                            >
+                              <ExternalLink className="w-3.5 h-3.5" />
                             </button>
 
                             <button
@@ -1802,6 +1978,26 @@ export default function TarifeAbonamentePage() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      <GenerateAddendumModal
+        open={addendumModalState.open}
+        onOpenChange={(open) =>
+          setAddendumModalState((prev) => ({ ...prev, open }))
+        }
+        tariff={addendumModalState.tariff}
+        previousSnapshot={addendumModalState.previousSnapshot}
+        onSuccess={() => {
+          invalidateAllTariffConsumers();
+        }}
+      />
+
+      <ClientPortalShareModal
+        open={Boolean(portalShareClient)}
+        onOpenChange={(open) => {
+          if (!open) setPortalShareClient(null);
+        }}
+        client={portalShareClient}
+      />
     </div>
   );
 }

@@ -9,6 +9,7 @@ import {
   FileCheck2,
   FileText,
   Loader2,
+  MessageCircle,
   Pencil,
   Plus,
   RefreshCw,
@@ -47,6 +48,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { WhatsappSendModal } from "@/components/WhatsappSendModal";
 import {
   Select,
   SelectContent,
@@ -235,6 +237,8 @@ export default function ProformeAvizePage() {
   );
   const [convertDueDays, setConvertDueDays] = useState<string>("15");
   const [convertMarkPaid, setConvertMarkPaid] = useState<boolean>(false);
+  const [whatsappDocTarget, setWhatsappDocTarget] =
+    useState<CommercialDocumentItem | null>(null);
 
   // PDF Preview state (MobilePdfQuickLookSheet on <768px, clean Dialog on Desktop)
   const [pdfPreview, setPdfPreview] = useState<{
@@ -1684,6 +1688,18 @@ export default function ProformeAvizePage() {
                           <Download className="w-3.5 h-3.5" aria-hidden="true" />
                         </button>
 
+                        {doc.docType === "proforma" && (
+                          <button
+                            type="button"
+                            onClick={() => setWhatsappDocTarget(doc)}
+                            title="Trimite proforma pe WhatsApp"
+                            aria-label="Trimite proforma pe WhatsApp"
+                            className="w-8 h-8 rounded-full apple-btn-glass text-emerald-600 dark:text-emerald-400 inline-flex items-center justify-center cursor-pointer touch-manipulation"
+                          >
+                            <MessageCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
+                        )}
+
                         {canConvert && (
                           <button
                             type="button"
@@ -1936,6 +1952,18 @@ export default function ProformeAvizePage() {
                           >
                             <Download className="w-3.5 h-3.5" aria-hidden="true" />
                           </button>
+
+                          {doc.docType === "proforma" && (
+                            <button
+                              type="button"
+                              onClick={() => setWhatsappDocTarget(doc)}
+                              title="Trimite proforma pe WhatsApp"
+                              aria-label="Trimite proforma pe WhatsApp"
+                              className="w-8 h-8 rounded-full apple-btn-glass text-emerald-600 dark:text-emerald-400 inline-flex items-center justify-center cursor-pointer"
+                            >
+                              <MessageCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+                          )}
 
                           {canConvert && (
                             <button
@@ -3215,6 +3243,20 @@ export default function ProformeAvizePage() {
           </DialogContent>
         </Dialog>
       )}
+
+      <WhatsappSendModal
+        open={Boolean(whatsappDocTarget)}
+        onOpenChange={(open) => {
+          if (!open) setWhatsappDocTarget(null);
+        }}
+        docType="proforma"
+        docId={whatsappDocTarget?.id}
+        docNumber={whatsappDocTarget?.number}
+        clientId={whatsappDocTarget?.clientId}
+        clientName={whatsappDocTarget?.clientName || ""}
+        clientCUI={whatsappDocTarget?.clientCUI}
+        defaultTemplate="new_invoice"
+      />
     </div>
   );
 }

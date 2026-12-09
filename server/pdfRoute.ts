@@ -114,6 +114,53 @@ export function registerPdfRoute(app: any) {
   // Securitate: toate PDF-urile cer autentificare și aparțin firmei utilizatorului
   router.use(requirePdfAccess);
 
+  // GET /api/pdf/contract/:id?download=1 — Contract comercial / Act Adițional PDF
+  router.get("/contract/:id", async (req: Request, res: Response) => {
+    try {
+      const id = parseInt(req.params.id, 10);
+      if (isNaN(id) || id <= 0) {
+        res.status(400).json({ error: "ID contract invalid." });
+        return;
+      }
+      const tenantId = resolveRequestTenant(req);
+      if (!tenantId) {
+        res.status(401).json({ error: "Sesiune invalidă." });
+        return;
+      }
+      const db = await getDb();
+      if (!db) {
+        res.status(500).json({ error: "Baza de date nu este disponibilă." });
+        return;
+      }
+      const { generateContractOrAddendumPdfBuffer } = await import(
+        "./tariffContractAddendumService"
+      );
+      const { buffer, filename } = await generateContractOrAddendumPdfBuffer(
+        db,
+        tenantId,
+        id
+      );
+      const isDownload = req.query.download === "1";
+      res.setHeader("Content-Type", "application/pdf");
+      res.setHeader(
+        "Content-Disposition",
+        `${isDownload ? "attachment" : "inline"}; filename="${safeHeaderFilename(filename)}"`
+      );
+      res.setHeader("Content-Length", buffer.length);
+      res.send(buffer);
+    } catch (err: any) {
+      const status =
+        err?.code === "NOT_FOUND"
+          ? 404
+          : err?.code === "FORBIDDEN"
+            ? 403
+            : 500;
+      res
+        .status(status)
+        .json({ error: err?.message || "Eroare la generarea PDF-ului." });
+    }
+  });
+
   // GET /api/pdf/reinvoice/:id?download=1
   // Returnează PDF ca stream. download=1 → attachment, altfel inline (previzualizare)
   router.get("/reinvoice/:id", async (req: Request, res: Response) => {

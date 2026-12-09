@@ -107,3 +107,30 @@ _Avoid_: Factură de ieșire
 **Echivalent RON BNR**:
 Valoarea în lei calculată prin convertirea sumelor exprimate în valută (`EUR`, `USD`, `GBP`, `CHF`) la cursul oficial de referință al Băncii Naționale a României, utilizată pentru totalurile lunare și rapoartele consolidate.
 _Avoid_: Curs estimat manual
+
+## Automatizări Smart, Conformitate și Self-Service
+
+**Detector Documente Lipsă Bancă**:
+Modulul care compară automat toate plățile comerciale din **Extrasele de Cont** (plăți cu cardul și ordine de plată, excluzând comisioanele bancare, taxele la buget, salariile și transferurile interne) cu **Facturile SPV**, **Facturile Externe** și **Bonurile Fiscale cu CUI**, evidențiind tranzacțiile fără document justificativ atașat înainte de închiderea de lună.
+_Avoid_: Reconciliere manuală în Excel
+
+**Radar TVA & Cash-Flow**:
+Tabloul predictiv pe `30` / `60` zile care calculează în timp real balanța de TVA a lunii (TVA colectat minus TVA deductibil din **Facturi SPV** și **Bonuri Fiscale cu CUI**, cu scadența pe data de `25`) și proiectează lichiditatea liberă combinând soldul bancar live PSD2, **Tarifele Abonament** active, creanțele neîncasate și datoriile către furnizori.
+_Avoid_: Raport static istoric
+
+**Portal Client Self-Service**:
+Spațiul extern securizat printr-un token criptografic unic per client (`/portal-client/:token`), din care un client își consultă singur **Facturile Emise**, **Facturile Proforme**, **Tarifele Abonament** active și istoricul plăților, descarcă PDF / XML e-Factura și achită pe loc prin cod QR bancar RoPay / EPC sau card Stripe.
+_Avoid_: Portal Contabil, cont de utilizator intern
+
+**Radar Risc Fiscal Parteneri ANAF**:
+Verificatorul automat în registrele publice ANAF (`PlatitorTvaRest v9`) care monitorizează starea fiscală a furnizorilor și clienților (inactivitate fiscală, radiere, cod TVA anulat, TVA la încasare, Split TVA) și emite alerte în clopoțel când apar **Facturi SPV** de la furnizori cu risc de nedeductibilitate.
+_Avoid_: Căutare manuală CUI
+
+**Notificare Facturare WhatsApp**:
+Mesajul pre-completat sau transmis direct prin API către numărul de WhatsApp al clientului, conținând sumarul unei **Facturi Emise**, al unei **Facturi Proforme** sau un memento de scadență împreună cu linkul securizat către **Portalul Client Self-Service**.
+_Avoid_: Mesaj nesecurizat fără link de descărcare/plată
+
+**Act Adițional Tarif Abonament**:
+Documentul contractual oficial (`type = act_aditional` în **Biblioteca de Contracte**) generat în 1 click la modificarea cantității sau prețului unui **Tarif Abonament**, pre-completat comparativ (valori anterioare vs. valori noi) și randat ca PDF A4 gata de semnare.
+_Avoid_: Modificare verbală fără act adițional
+

@@ -3,6 +3,8 @@ import { useParams, Link, useLocation, useSearch } from "wouter";
 import { trpc } from "@/lib/trpc";
 import { toast } from "sonner";
 import BankAutoPaidBadge from "@/components/BankAutoPaidBadge";
+import { ClientPortalShareModal } from "@/components/ClientPortalShareModal";
+import { WhatsappSendModal } from "@/components/WhatsappSendModal";
 import {
   Loader2,
   ArrowLeft,
@@ -41,6 +43,7 @@ import {
   ChevronDown,
   ChevronUp,
   FileSignature,
+  MessageCircle,
   Upload,
   FileCheck,
 } from "lucide-react";
@@ -113,6 +116,8 @@ export default function ClientDetails() {
   const [searchQuery, setSearchQuery] = useState("");
   const [activeTab, setActiveTab] = useState<"sent" | "received" | "products" | "firme_api" | "contracts">("sent");
   const [expandedMofIndex, setExpandedMofIndex] = useState<number | null>(null);
+  const [portalModalOpen, setPortalModalOpen] = useState(false);
+  const [whatsappModalOpen, setWhatsappModalOpen] = useState(false);
 
   // Partner Contracts Query
   const { data: partnerContracts = [], isLoading: loadingContracts } = trpc.contracts.list.useQuery(
@@ -542,6 +547,28 @@ export default function ClientDetails() {
         </div>
 
         <div className="flex items-center gap-2 flex-wrap shrink-0">
+          {!isPureSupplier && (
+            <>
+              <button
+                type="button"
+                onClick={() => setPortalModalOpen(true)}
+                title="Portal Client Self-Service"
+                aria-label="Portal Client Self-Service"
+                className="apple-btn-glass w-9 h-9 rounded-full inline-flex items-center justify-center text-[#0071e3] dark:text-[#409cff] cursor-pointer touch-manipulation"
+              >
+                <ExternalLink className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setWhatsappModalOpen(true)}
+                title="Trimite pe WhatsApp"
+                aria-label="Trimite pe WhatsApp"
+                className="apple-btn-glass w-9 h-9 rounded-full inline-flex items-center justify-center text-emerald-600 dark:text-emerald-400 cursor-pointer touch-manipulation"
+              >
+                <MessageCircle className="w-4 h-4" />
+              </button>
+            </>
+          )}
           <button
             onClick={handleOpenEdit}
             className="apple-btn-glass flex items-center gap-1.5 h-9 px-3.5 rounded-full text-[#1d1d1f] dark:text-[#f5f5f7] text-[12.5px] font-semibold"
@@ -2319,6 +2346,29 @@ export default function ClientDetails() {
           </div>
         </div>
       )}
+
+      <ClientPortalShareModal
+        open={portalModalOpen}
+        onOpenChange={setPortalModalOpen}
+        client={{
+          id: client.id,
+          name: client.name,
+          cui: client.cui,
+          email: client.email,
+          phone: client.phone,
+        }}
+      />
+
+      <WhatsappSendModal
+        open={whatsappModalOpen}
+        onOpenChange={setWhatsappModalOpen}
+        docType="portal"
+        clientId={client.id}
+        clientName={client.name}
+        clientCUI={client.cui}
+        defaultPhone={client.phone}
+        defaultTemplate="portal_access"
+      />
     </div>
   );
 }

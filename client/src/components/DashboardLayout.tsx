@@ -152,6 +152,7 @@ const navItems: NavItem[] = [
     subItems: [
       { href: "/extrase-cont", label: "Extrase de Cont", icon: Landmark },
       { href: "/evidenta-banca", label: "Evidență Bancă", icon: Coins },
+      { href: "/documente-lipsa-banca", label: "Facturi & Bonuri Lipsă", icon: AlertCircle },
       { href: "/casa-chitante", label: "Casă & Chitanțe", icon: Receipt },
       { href: "/automatizari-plati?tab=suppliers", label: "Plăți Furnizori", icon: Coins },
     ],
@@ -190,6 +191,18 @@ const navItems: NavItem[] = [
         icon: PackageOpen,
       },
     ],
+  },
+  {
+    href: "/radar-tva-cashflow",
+    label: "Radar TVA & Cash-Flow",
+    icon: TrendingUp,
+    section: "analize",
+  },
+  {
+    href: "/risc-fiscal-parteneri",
+    label: "Risc Fiscal ANAF",
+    icon: ShieldCheck,
+    section: "analize",
   },
   {
     href: "/rapoarte",
@@ -672,7 +685,27 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
   });
   const bankNotifs = obNotifsQuery.data?.items || [];
   const unreadBankNotifCount = Number(obNotifsQuery.data?.unreadCount || 0);
-  const totalAlertCount = pendingCount + unreadBankNotifCount;
+
+  const smartAlertsQuery = trpc.smartAlerts.listSmartAlerts.useQuery(undefined, {
+    enabled: !!user,
+    refetchOnWindowFocus: true,
+    refetchInterval: 2 * 60 * 1000,
+  });
+  const smartAlerts = smartAlertsQuery.data?.items || [];
+  const unreadSmartAlertCount = Number(smartAlertsQuery.data?.unreadCount || 0);
+  const criticalSmartAlertCount = Number(
+    smartAlertsQuery.data?.criticalUnreadCount || 0
+  );
+
+  const markSmartAlertsReadMutation =
+    trpc.smartAlerts.markSmartAlertsRead.useMutation({
+      onSuccess: () => {
+        trpcUtils.smartAlerts.listSmartAlerts.invalidate();
+      },
+    });
+
+  const totalAlertCount =
+    pendingCount + unreadBankNotifCount + unreadSmartAlertCount;
 
   const markBankNotifReadMutation = trpc.openBanking.markNotificationsRead.useMutation({
     onSuccess: () => {
@@ -1175,7 +1208,11 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
               {totalAlertCount > 0 && (
                 <span
                   className={`absolute -top-0.5 -right-0.5 min-w-[16px] h-[16px] px-1 rounded-full text-[9.5px] font-bold leading-none tabular-nums flex items-center justify-center text-white ring-2 ring-white dark:ring-[#1c1c1e] ${
-                    unreadBankNotifCount > 0 ? "bg-emerald-600" : "bg-blue-600"
+                    criticalSmartAlertCount > 0
+                      ? "bg-red-600"
+                      : unreadBankNotifCount > 0
+                        ? "bg-emerald-600"
+                        : "bg-blue-600"
                   }`}
                 >
                   {totalAlertCount > 99 ? "99+" : totalAlertCount}
@@ -1198,13 +1235,23 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
                     {totalAlertCount} {totalAlertCount === 1 ? "alertă" : "alerte"}
                   </Badge>
                 )}
-                {unreadBankNotifCount > 0 && (
+                {(unreadBankNotifCount > 0 || unreadSmartAlertCount > 0) && (
                   <button
                     type="button"
-                    onClick={() => markBankNotifReadMutation.mutate()}
-                    disabled={markBankNotifReadMutation.isPending}
-                    title="Marchează modificările de sold ca citite"
-                    aria-label="Marchează modificările de sold ca citite"
+                    onClick={() => {
+                      if (unreadBankNotifCount > 0) {
+                        markBankNotifReadMutation.mutate();
+                      }
+                      if (unreadSmartAlertCount > 0) {
+                        markSmartAlertsReadMutation.mutate({});
+                      }
+                    }}
+                    disabled={
+                      markBankNotifReadMutation.isPending ||
+                      markSmartAlertsReadMutation.isPending
+                    }
+                    title="Marchează toate notificările ca citite"
+                    aria-label="Marchează toate notificările ca citite"
                     className="apple-btn-glass w-7 h-7 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer disabled:opacity-50"
                   >
                     <CheckCheck className="w-3.5 h-3.5" aria-hidden="true" />
@@ -1214,6 +1261,72 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
             </div>
 
             <div className="space-y-2">
+              {smartAlerts.length > 0 && (
+                <div className="max-h-[210px] overflow-y-auto overscroll-contain space-y-1.5 pr-0.5">
+                  {smartAlerts.map((al: any) => {
+                    const isCrit = al.severity === "critical";
+                    const isContract = al.category === "contract_expiry";
+                    return (
+                      <Link
+                        key={`smart-al-${al.id}`}
+                        href={al.targetHref || "/risc-fiscal-parteneri"}
+                        onClick={() => {
+                          if (!al.isRead) {
+                            markSmartAlertsReadMutation.mutate({ id: al.id });
+                          }
+                          setNotifOpen(false);
+                        }}
+                      >
+                        <div
+                          className={`px-3 py-2.5 rounded-2xl border transition-colors cursor-pointer font-sans tabular-nums ${
+                            !al.isRead
+                              ? isCrit
+                                ? "bg-red-500/[0.07] dark:bg-red-500/[0.14] border-red-500/30 hover:bg-red-500/[0.11]"
+                                : "bg-amber-500/[0.08] dark:bg-amber-500/[0.14] border-amber-500/30 hover:bg-amber-500/[0.12]"
+                              : "bg-black/[0.025] dark:bg-white/[0.04] border-black/[0.05] dark:border-white/[0.07] hover:bg-black/[0.05]"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2 min-w-0">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              {isContract ? (
+                                <FileSignature
+                                  className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0"
+                                  aria-hidden="true"
+                                />
+                              ) : (
+                                <AlertCircle
+                                  className={`w-3.5 h-3.5 shrink-0 ${
+                                    isCrit
+                                      ? "text-red-600 dark:text-red-400"
+                                      : "text-amber-600 dark:text-amber-400"
+                                  }`}
+                                  aria-hidden="true"
+                                />
+                              )}
+                              <span className="text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] truncate">
+                                {al.title}
+                              </span>
+                              {!al.isRead && (
+                                <span
+                                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                    isCrit ? "bg-red-500" : "bg-amber-500"
+                                  }`}
+                                />
+                              )}
+                            </div>
+                          </div>
+                          {al.summary && (
+                            <div className="mt-1 text-[11px] text-[#3a3a3c] dark:text-[#d1d1d6] leading-snug break-words">
+                              {al.summary}
+                            </div>
+                          )}
+                        </div>
+                      </Link>
+                    );
+                  })}
+                </div>
+              )}
+
               {bankNotifs.length > 0 && (
                 <div className="max-h-[250px] overflow-y-auto overscroll-contain space-y-1.5 pr-0.5">
                   {bankNotifs.map((n: any) => {
@@ -1311,7 +1424,8 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
                 </div>
               )}
 
-              {(pendingCount > 0 || bankNotifs.length === 0) && (
+              {(pendingCount > 0 ||
+                (bankNotifs.length === 0 && smartAlerts.length === 0)) && (
                 <div className="px-3 py-2.5 rounded-2xl bg-black/[0.03] dark:bg-white/[0.05] border border-black/[0.05] dark:border-white/[0.07]">
                   {pendingCount > 0 ? (
                     <p className="text-xs text-[#3a3a3c] dark:text-[#ebebf5] leading-relaxed tabular-nums">

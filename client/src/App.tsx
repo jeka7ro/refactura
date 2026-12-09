@@ -82,6 +82,10 @@ import BonuriDeconturiPage from "@/pages/BonuriDeconturiPage";
 import ETransportPage from "@/pages/ETransportPage";
 import MultiGestiunePage from "@/pages/MultiGestiunePage";
 import TarifeAbonamentePage from "@/pages/TarifeAbonamentePage";
+import DocumenteLipsaBancaPage from "@/pages/DocumenteLipsaBancaPage";
+import RadarTvaCashFlowPage from "@/pages/RadarTvaCashFlowPage";
+import RiscFiscalParteneriPage from "@/pages/RiscFiscalParteneriPage";
+import ClientSelfServicePortal from "@/pages/ClientSelfServicePortal";
 
 import CookieBanner from "@/components/CookieBanner";
 import Terms from "@/pages/legal/Terms";
@@ -104,6 +108,7 @@ function Router() {
       <Route path="/super-admin" component={SuperAdmin} />
       <Route path="/portal-contabil/:token" component={AccountantPortal} />
       <Route path="/contabil/:token" component={AccountantPortal} />
+      <Route path="/portal-client/:token" component={ClientSelfServicePortal} />
 
       {/* Dashboard pages - with layout */}
       <Route path="/dashboard">
@@ -489,6 +494,21 @@ function Router() {
       <Route path="/multi-gestiune">
         <DashboardLayout>
           <MultiGestiunePage />
+        </DashboardLayout>
+      </Route>
+      <Route path="/documente-lipsa-banca">
+        <DashboardLayout>
+          <DocumenteLipsaBancaPage />
+        </DashboardLayout>
+      </Route>
+      <Route path="/radar-tva-cashflow">
+        <DashboardLayout>
+          <RadarTvaCashFlowPage />
+        </DashboardLayout>
+      </Route>
+      <Route path="/risc-fiscal-parteneri">
+        <DashboardLayout>
+          <RiscFiscalParteneriPage />
         </DashboardLayout>
       </Route>
       {/* ── KIOSK MODULE ──────────────────────────────────────── */}

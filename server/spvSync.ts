@@ -360,6 +360,19 @@ export async function syncSpvInvoices(
     console.log(
       `[SPV] Sync complete: imported=${imported}, skipped=${skipped}`
     );
+
+    if (imported > 0) {
+      import("./anafPartnerRiskService")
+        .then(({ scanTenantPartnersAnafRisk }) =>
+          scanTenantPartnersAnafRisk(db, tenantId, { forceRefresh: false })
+        )
+        .catch((riskErr) =>
+          console.warn(
+            "[SPV -> ANAF Risk Radar] Background partner check warning:",
+            riskErr?.message || riskErr
+          )
+        );
+    }
   } catch (e: any) {
     errors.push(e.message);
     console.error("[SPV] Sync error:", e.message);

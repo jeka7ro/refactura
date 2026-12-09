@@ -23,12 +23,16 @@ import {
   Globe,
   Tag,
   FileSignature,
+  ExternalLink,
+  MessageCircle,
   Users,
   Package,
   MapPin,
   X,
 } from "lucide-react";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
+import { ClientPortalShareModal } from "@/components/ClientPortalShareModal";
+import { WhatsappSendModal } from "@/components/WhatsappSendModal";
 import { toast } from "sonner";
 
 export default function Clients() {
@@ -183,6 +187,8 @@ export default function Clients() {
   };
 
   const [deleteTarget, setDeleteTarget] = useState<number | null>(null);
+  const [portalShareClient, setPortalShareClient] = useState<any | null>(null);
+  const [whatsappClient, setWhatsappClient] = useState<any | null>(null);
 
   const handleDelete = (id: number) => {
     setDeleteTarget(id);
@@ -810,6 +816,28 @@ export default function Clients() {
           ]}
           actions={row => (
             <div className="flex gap-1.5 justify-end">
+              {!row.isSupplier && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setPortalShareClient(row)}
+                    title="Portal Client Self-Service"
+                    aria-label="Portal Client Self-Service"
+                    className="w-8 h-8 rounded-full apple-btn-glass flex items-center justify-center text-[#0071e3] dark:text-[#409cff] transition-all cursor-pointer"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setWhatsappClient(row)}
+                    title="Trimite link Portal Client pe WhatsApp"
+                    aria-label="Trimite link Portal Client pe WhatsApp"
+                    className="w-8 h-8 rounded-full apple-btn-glass flex items-center justify-center text-emerald-600 dark:text-emerald-400 transition-all cursor-pointer"
+                  >
+                    <MessageCircle className="w-3.5 h-3.5" />
+                  </button>
+                </>
+              )}
               <Link
                 href={`/contracte/new?partnerId=${row.id}&mode=upload`}
                 title="Încarcă contract semnat pentru acest partener"
@@ -840,6 +868,37 @@ export default function Clients() {
           )}
         />
       )}
+
+      <ClientPortalShareModal
+        open={Boolean(portalShareClient)}
+        onOpenChange={(open) => {
+          if (!open) setPortalShareClient(null);
+        }}
+        client={
+          portalShareClient
+            ? {
+                id: portalShareClient.id,
+                name: portalShareClient.name,
+                cui: portalShareClient.cui,
+                email: portalShareClient.email,
+                phone: portalShareClient.phone,
+              }
+            : null
+        }
+      />
+
+      <WhatsappSendModal
+        open={Boolean(whatsappClient)}
+        onOpenChange={(open) => {
+          if (!open) setWhatsappClient(null);
+        }}
+        docType="portal"
+        clientId={whatsappClient?.id}
+        clientName={whatsappClient?.name || ""}
+        clientCUI={whatsappClient?.cui}
+        defaultPhone={whatsappClient?.phone}
+        defaultTemplate="portal_access"
+      />
     </div>
   );
 }

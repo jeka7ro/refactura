@@ -21,6 +21,8 @@ import {
   X,
   AlertCircle,
   RefreshCw,
+  MessageCircle,
+  ExternalLink,
 } from "lucide-react";
 
 import { trpc } from "@/lib/trpc";
@@ -40,6 +42,8 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { WhatsappSendModal } from "@/components/WhatsappSendModal";
+import { ClientPortalShareModal } from "@/components/ClientPortalShareModal";
 
 const STATUS_LABELS: Record<string, string> = {
   draft: "Ciornă",
@@ -116,6 +120,20 @@ export default function EmittedInvoices() {
     number: string;
   } | null>(null);
   const [spvErrorInvoice, setSpvErrorInvoice] = useState<any | null>(null);
+  const [whatsappTarget, setWhatsappTarget] = useState<{
+    docId: number;
+    docNumber: string;
+    clientId: number | null;
+    clientName: string;
+    clientCUI: string | null;
+    isOverdue: boolean;
+  } | null>(null);
+  const [portalClientTarget, setPortalClientTarget] = useState<{
+    id: number | null;
+    name: string;
+    cui: string | null;
+    focusInvoiceId?: number;
+  } | null>(null);
   const [page, setPage] = useState(1);
   const [rowsPerPage, setRowsPerPage] = usePersistentRowsPerPage("emitted_invoices", 15);
 
@@ -1376,6 +1394,46 @@ export default function EmittedInvoices() {
                           <Download className="w-3.5 h-3.5" />
                         </button>
 
+                        {row._source !== "archive" && (
+                          <>
+                            <button
+                              type="button"
+                              aria-label="Trimite pe WhatsApp"
+                              title="Trimite pe WhatsApp"
+                              onClick={() =>
+                                setWhatsappTarget({
+                                  docId: row.id,
+                                  docNumber: row.number,
+                                  clientId: row.clientId || null,
+                                  clientName: row.clientName || "Client",
+                                  clientCUI: row.clientCUI || row.clientCui || null,
+                                  isOverdue: row.status === "overdue",
+                                })
+                              }
+                              className="w-8 h-8 rounded-full apple-btn-glass text-emerald-600 dark:text-emerald-400 flex items-center justify-center transition-colors cursor-pointer"
+                            >
+                              <MessageCircle className="w-3.5 h-3.5" />
+                            </button>
+
+                            <button
+                              type="button"
+                              aria-label="Portal Client Self-Service"
+                              title="Portal Client Self-Service"
+                              onClick={() =>
+                                setPortalClientTarget({
+                                  id: row.clientId || null,
+                                  name: row.clientName || "Client",
+                                  cui: row.clientCUI || row.clientCui || null,
+                                  focusInvoiceId: row.id,
+                                })
+                              }
+                              className="w-8 h-8 rounded-full apple-btn-glass text-[#3a3a3c] dark:text-[#ebebf5] flex items-center justify-center transition-colors cursor-pointer"
+                            >
+                              <ExternalLink className="w-3.5 h-3.5" />
+                            </button>
+                          </>
+                        )}
+
                         {row._source !== "archive" &&
                           !isExternalInvoice(row) &&
                           (!row.spvStatus ||
@@ -1776,6 +1834,39 @@ export default function EmittedInvoices() {
           </div>
         </div>
       )}
+
+      <WhatsappSendModal
+        open={Boolean(whatsappTarget)}
+        onOpenChange={(open) => {
+          if (!open) setWhatsappTarget(null);
+        }}
+        docType="invoice"
+        docId={whatsappTarget?.docId}
+        docNumber={whatsappTarget?.docNumber}
+        clientId={whatsappTarget?.clientId}
+        clientName={whatsappTarget?.clientName || ""}
+        clientCUI={whatsappTarget?.clientCUI}
+        defaultTemplate={
+          whatsappTarget?.isOverdue ? "overdue_reminder" : "new_invoice"
+        }
+      />
+
+      <ClientPortalShareModal
+        open={Boolean(portalClientTarget)}
+        onOpenChange={(open) => {
+          if (!open) setPortalClientTarget(null);
+        }}
+        client={
+          portalClientTarget
+            ? {
+                id: portalClientTarget.id,
+                name: portalClientTarget.name,
+                cui: portalClientTarget.cui,
+              }
+            : null
+        }
+        focusInvoiceId={portalClientTarget?.focusInvoiceId}
+      />
     </div>
   );
 }

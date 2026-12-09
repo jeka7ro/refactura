@@ -78,6 +78,11 @@ async function startServer() {
   const { registerBillingWebhookRoutes } = await import("../billingAutomationRouter");
   registerBillingWebhookRoutes(app);
 
+  const { registerClientPortalPublicRoutes } = await import(
+    "../clientPortalAndWhatsappRouter"
+  );
+  registerClientPortalPublicRoutes(app);
+
   const { startBillingAutomationCron } = await import("../billingAutomationService");
   startBillingAutomationCron();
 

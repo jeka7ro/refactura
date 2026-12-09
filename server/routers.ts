@@ -15,6 +15,19 @@ import { commercialDocsRouter } from "./commercialDocsRouter";
 import { billingAutomationRouter } from "./billingAutomationRouter";
 import { fiscalAndTransportRouter } from "./fiscalReceiptsAndETransportRouter";
 import { subscriptionTariffsRouter } from "./subscriptionTariffsRouter";
+import {
+  missingBankDocsRouter,
+  vatCashFlowRadarRouter,
+} from "./smartFinanceRadarRouter";
+import {
+  clientPortalRouter,
+  whatsappBillingRouter,
+} from "./clientPortalAndWhatsappRouter";
+import {
+  partnerRiskRouter,
+  smartAlertsRouter,
+  tariffAddendumsRouter,
+} from "./partnerRiskAndAddendumRouter";
 import { z } from "zod";
 import { generateReInvoicePDF } from "./pdf";
 import {
@@ -8893,6 +8906,13 @@ export const appRouter = router({
   billingAutomation: billingAutomationRouter,
   fiscalAndTransport: fiscalAndTransportRouter,
   subscriptionTariffs: subscriptionTariffsRouter,
+  missingBankDocs: missingBankDocsRouter,
+  vatCashFlowRadar: vatCashFlowRadarRouter,
+  clientPortal: clientPortalRouter,
+  whatsappBilling: whatsappBillingRouter,
+  partnerRisk: partnerRiskRouter,
+  smartAlerts: smartAlertsRouter,
+  tariffAddendums: tariffAddendumsRouter,
 
 });
 
