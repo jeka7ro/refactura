@@ -1,5 +1,15 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-09 21:36 — Auto-hide sincronizat pentru headerul superior și bara de jos la scroll pe mobil (`< 768px`, iOS Safari & PWA)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **`client/src/components/DashboardLayout.tsx`:**
+    - Pe mobil (`max-md:`, sub `768px`, atât în browser cât și în modul standalone PWA pe iPhone 17 Pro Max), la scroll în jos se ascund sincron prin animație GPU (`transform-gpu` + `cubic-bezier(0.22,1,0.36,1)`) **atât bara plutitoare de jos, cât și headerul superior** (`max-md:-translate-y-[calc(100%+28px+env(safe-area-inset-top,0px))] max-md:opacity-0 max-md:pointer-events-none`), eliberând tot ecranul pentru conținut și păstrând scutul de safe-area superior (`env(safe-area-inset-top)`) pentru ceasul / Dynamic Island din iOS PWA.
+    - La scroll în sus reapar imediat ambele bare; adăugată limitare anti-rubber-band (`Math.min(Math.max(0, el.scrollTop), maxScroll)`) pentru bounce-ul iOS la capătul paginii și protecție când un meniu/popover (`Meniu`, `Notificări`, `Profil`) este deschis. Versiunea Desktop (`>= 768px`) rămâne 100% izolată și neschimbată.
+- **Fișiere:** `client/src/components/DashboardLayout.tsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npm run build` (`0` erori) și verificare geometrică Playwright pe mobil (`440×956`: `AT_TOP headerTop=10/navTop=884 -> SCROLL_DOWN headerTop=-70/navTop=986 -> SCROLL_UP headerTop=10/navTop=884`) și Desktop (`1440×900`: `SCROLL_DOWN top=14, opacity=1`).
+
 ### 2026-12-09 21:14 — Adăugare coloană sortabilă `Diferență` (intrări / ieșiri din sold) și eliminare text redundant `Sincronizat automat prin Open Banking PSD2` în `Extrase de Cont`
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

@@ -250,6 +250,7 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [mobileTabBarHidden, setMobileTabBarHidden] = useState(false);
   const lastScrollTopRef = useRef(0);
@@ -287,16 +288,28 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
   }, [location, searchString]);
 
   useEffect(() => {
-    if (mobileOpen) {
+    if (mobileOpen || notifOpen || userMenuOpen) {
       setMobileTabBarHidden(false);
     }
-  }, [mobileOpen]);
+  }, [mobileOpen, notifOpen, userMenuOpen]);
 
   const handleMainScroll = (e: React.UIEvent<HTMLElement>) => {
-    const currentTop = e.currentTarget.scrollTop;
+    if (typeof window !== "undefined" && window.innerWidth >= 768) return;
+    const el = e.currentTarget;
+    const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+    if (maxScroll <= 48) {
+      if (mobileTabBarHidden) setMobileTabBarHidden(false);
+      lastScrollTopRef.current = 0;
+      return;
+    }
+    const currentTop = Math.min(Math.max(0, el.scrollTop), maxScroll);
     if (currentTop <= 20) {
       if (mobileTabBarHidden) setMobileTabBarHidden(false);
-      lastScrollTopRef.current = Math.max(0, currentTop);
+      lastScrollTopRef.current = currentTop;
+      return;
+    }
+    if (mobileOpen || notifOpen || userMenuOpen) {
+      lastScrollTopRef.current = currentTop;
       return;
     }
     const delta = currentTop - lastScrollTopRef.current;
@@ -1218,8 +1231,15 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
         }}
       />
 
-      {/* Top Header — Floating Apple Liquid Glass Functional Bar (sits cleanly below iOS 26 status-bar blur on iPhone 17 Pro Max PWA; unchanged on Desktop) */}
-      <header className="fixed app-top-header-offset left-3 md:left-3.5 right-3 md:right-3.5 h-[52px] md:h-15 apple-glass rounded-[24px] md:rounded-[22px] flex items-center px-2.5 md:px-5 gap-1.5 md:gap-3.5 z-30 min-w-0">
+      {/* Top Header — Floating Apple Liquid Glass Functional Bar (sits cleanly below iOS 26 status-bar blur on iPhone 17 Pro Max PWA; auto-hides on mobile scroll down & reappears on scroll up; 100% unchanged on Desktop) */}
+      <header
+        className={cn(
+          "fixed app-top-header-offset left-3 md:left-3.5 right-3 md:right-3.5 h-[52px] md:h-15 apple-glass rounded-[24px] md:rounded-[22px] flex items-center px-2.5 md:px-5 gap-1.5 md:gap-3.5 z-30 min-w-0 max-md:transform-gpu max-md:transition-[transform,opacity] max-md:duration-300 max-md:ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
+          mobileTabBarHidden && !mobileOpen && !notifOpen && !userMenuOpen
+            ? "max-md:-translate-y-[calc(100%+28px+env(safe-area-inset-top,0px))] max-md:opacity-0 max-md:pointer-events-none"
+            : "max-md:translate-y-0 max-md:opacity-100"
+        )}
+      >
         {/* Logo — Apple Liquid Glass Squircle + SF Pro Lockup */}
         <Link href="/">
           <div className="flex items-center flex-shrink-0 mr-0.5 sm:mr-1.5 cursor-pointer hover:opacity-90 transition-opacity">
@@ -1570,7 +1590,7 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
         </button>
 
         {/* User / Active Company Executive Capsule */}
-        <DropdownMenu>
+        <DropdownMenu open={userMenuOpen} onOpenChange={setUserMenuOpen}>
           <DropdownMenuTrigger asChild>
             <button
               type="button"
@@ -1850,7 +1870,7 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
         }}
         className={cn(
           "md:hidden fixed left-3.5 right-3.5 max-w-[384px] mx-auto h-[62px] p-1.5 rounded-full apple-glass border border-white/70 dark:border-white/[0.14] shadow-[0_12px_34px_-6px_rgba(15,23,42,0.22),0_2px_10px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.82)] dark:shadow-[0_16px_40px_-6px_rgba(0,0,0,0.72),inset_0_0.5px_0_rgba(255,255,255,0.16)] z-40 transform-gpu transition-[transform,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
-          mobileTabBarHidden && !mobileOpen
+          mobileTabBarHidden && !mobileOpen && !notifOpen && !userMenuOpen
             ? "translate-y-[calc(100%+40px+env(safe-area-inset-bottom,0px))] opacity-0 pointer-events-none"
             : "translate-y-0 opacity-100"
         )}
