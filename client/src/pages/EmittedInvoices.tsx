@@ -721,7 +721,235 @@ export default function EmittedInvoices() {
 
       {/* Table Surface */}
       <div className="apple-surface overflow-hidden">
-        <div className="overflow-x-auto">
+        {/* Mobile Native iOS Invoice Cards (strictly < 768px) */}
+        <div className="md:hidden">
+          {isLoading ? (
+            <div className="py-14 flex items-center justify-center">
+              <Loader2 className="w-6 h-6 animate-spin text-[#6e6e73]" />
+            </div>
+          ) : paged.length === 0 ? (
+            <div className="py-12 px-4 text-center text-[#6e6e73] dark:text-[#98989d] text-[13px]">
+              {data.length === 0
+                ? "Nicio factură emisă încă. Apasă pe «Factură Nouă»."
+                : "Niciun rezultat pentru filtrele selectate."}
+            </div>
+          ) : (
+            <>
+              <div className="divide-y divide-black/[0.05] dark:divide-white/[0.07]">
+                {paged.map((row) => {
+                  const effectiveStatus =
+                    row.status === "draft" &&
+                    (Boolean(row.spvIndex) ||
+                      row.spvStatus === "validat" ||
+                      row.spvStatus === "in_procesare")
+                      ? "sent"
+                      : row.status || "draft";
+                  const computed = getInvoiceRateAndRon(row);
+                  const cId = getClientId(row);
+                  return (
+                    <div
+                      key={`m-${row._source}-${row.id}`}
+                      onClick={() =>
+                        row._source === "archive"
+                          ? navigate(`/facturi/${row.id}`)
+                          : navigate(`/facturi-emise-nou/view/${row.id}`)
+                      }
+                      className="p-3.5 active:bg-black/[0.03] dark:active:bg-white/[0.04] transition-colors cursor-pointer touch-manipulation"
+                    >
+                      <div className="flex items-start justify-between gap-2.5">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="text-[14px] font-bold text-[#1d1d1f] dark:text-white tabular-nums">
+                              {row.number}
+                            </span>
+                            {row._source === "archive" && (
+                              <span className="px-2 py-0.5 rounded-full text-[10.5px] font-medium bg-violet-500/10 text-violet-700 dark:bg-violet-500/18 dark:text-violet-300 leading-none">
+                                SPV
+                              </span>
+                            )}
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10.5px] font-medium border leading-none ${STATUS_COLORS[effectiveStatus] || STATUS_COLORS.sent}`}
+                            >
+                              {STATUS_LABELS[effectiveStatus] || effectiveStatus}
+                            </span>
+                            {effectiveStatus === "paid" && (
+                              <BankAutoPaidBadge bankPayment={(row as any).bankPayment} />
+                            )}
+                          </div>
+
+                          <Link
+                            href={
+                              cId
+                                ? `/client/${cId}`
+                                : `/clienti?search=${encodeURIComponent(row.clientName)}`
+                            }
+                            onClick={(e) => e.stopPropagation()}
+                            className="mt-1 text-[13px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] truncate block hover:underline"
+                          >
+                            {row.clientName}
+                          </Link>
+                          <div className="text-[11.5px] text-[#6e6e73] dark:text-[#98989d] tabular-nums mt-0.5">
+                            {row.clientCUI ? `CUI ${row.clientCUI} · ` : ""}
+                            {formatDate(row.issueDate)}
+                            {row.dueDate ? ` · Scad. ${formatDate(row.dueDate)}` : ""}
+                          </div>
+                        </div>
+
+                        <div className="text-right tabular-nums shrink-0">
+                          <div
+                            className={`text-[14px] font-bold ${
+                              parseFloat(String(row.total)) < 0
+                                ? "text-[#ff3b30] dark:text-[#ff453a]"
+                                : "text-[#1d1d1f] dark:text-white"
+                            }`}
+                          >
+                            {formatCurrency(
+                              parseFloat(String(row.total)),
+                              (row.currency || "RON") as any
+                            )}
+                          </div>
+                          {computed.isForeign && (
+                            <div className="mt-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                              ≈ {formatCurrency(computed.totalRon, "RON")}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      <div
+                        className="mt-2.5 flex items-center justify-between gap-2"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+                          {row._source === "archive" ? (
+                            <span className="text-[11px] text-[#8e8e93]">Din SPV</span>
+                          ) : isExternalInvoice(row) ? (
+                            <span className="px-2 py-0.5 rounded-full text-[10.5px] font-medium bg-amber-500/10 text-amber-700 dark:bg-amber-500/18 dark:text-amber-300 leading-none">
+                              Extern (D390)
+                            </span>
+                          ) : row.spvStatus === "eroare" ? (
+                            <button
+                              type="button"
+                              onClick={() => setSpvErrorInvoice(row)}
+                              className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#ff3b30] hover:underline cursor-pointer"
+                            >
+                              <span>Eroare SPV</span>
+                              <AlertCircle className="w-3 h-3 shrink-0" />
+                            </button>
+                          ) : (
+                            <>
+                              <span
+                                className={`text-[11px] ${SPV_COLORS[row.spvStatus || "nesincronizat"]}`}
+                              >
+                                {SPV_LABELS[row.spvStatus || "nesincronizat"]}
+                              </span>
+                              <SpvDeadlineBadge
+                                issueDate={row.issueDate}
+                                spvStatus={row.spvStatus}
+                                clientCountry={row.clientCountry}
+                                clientCUI={row.clientCUI}
+                                spvIndex={row.spvIndex}
+                                spvSentAt={row.spvSentAt}
+                              />
+                            </>
+                          )}
+                        </div>
+
+                        <div className="flex items-center justify-end gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            aria-label="Descarcă PDF"
+                            onClick={() => {
+                              const a = document.createElement("a");
+                              if (row._source === "archive") {
+                                a.href = `/api/pdf/archive/${row.id}`;
+                              } else {
+                                a.href = `/api/pdf/emitted/${row.id}?download=1`;
+                              }
+                              a.download = `${row.number}.pdf`;
+                              a.target = "_blank";
+                              document.body.appendChild(a);
+                              a.click();
+                              document.body.removeChild(a);
+                            }}
+                            className="w-8 h-8 rounded-full apple-btn-glass text-[#3a3a3c] dark:text-[#ebebf5] flex items-center justify-center transition-colors cursor-pointer touch-manipulation"
+                            title="Descarcă PDF"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                          </button>
+
+                          {row._source !== "archive" &&
+                            !isExternalInvoice(row) &&
+                            (!row.spvStatus ||
+                              row.spvStatus === "nesincronizat" ||
+                              row.spvStatus === "eroare") && (
+                              <button
+                                type="button"
+                                aria-label="Trimite în SPV"
+                                onClick={() => sendToSpv.mutate({ id: row.id })}
+                                disabled={sendToSpv.isPending}
+                                className="w-8 h-8 rounded-full apple-btn-glass text-[#1d1d1f] dark:text-[#f5f5f7] flex items-center justify-center transition-colors cursor-pointer touch-manipulation"
+                                title="Trimite în SPV"
+                              >
+                                {sendToSpv.isPending ? (
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                ) : (
+                                  <Send className="w-3.5 h-3.5" />
+                                )}
+                              </button>
+                            )}
+
+                          {row._source !== "archive" && (
+                            <button
+                              type="button"
+                              aria-label="Storno Factură"
+                              onClick={() =>
+                                setStornoTarget({
+                                  id: row.id,
+                                  number: `${row.series || ""} ${row.number}`.trim(),
+                                })
+                              }
+                              className="w-8 h-8 rounded-full apple-btn-glass text-[#3a3a3c] dark:text-[#ebebf5] flex items-center justify-center transition-colors cursor-pointer touch-manipulation"
+                              title="Storno Factură"
+                            >
+                              <Undo2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+
+                          {row._source !== "archive" && (
+                            <button
+                              type="button"
+                              aria-label="Șterge"
+                              onClick={() => setDeleteId(row.id)}
+                              className="w-8 h-8 rounded-full apple-btn-glass text-[#6e6e73] hover:text-[#ff3b30] dark:text-[#98989d] dark:hover:text-[#ff453a] flex items-center justify-center transition-colors cursor-pointer touch-manipulation"
+                              title="Șterge"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {filtered.length > 0 && (
+                <div className="px-3.5 py-2.5 bg-[#fafafa] dark:bg-white/[0.025] border-t border-black/[0.06] dark:border-white/[0.08] flex items-center justify-between gap-2 tabular-nums">
+                  <span className="text-[12px] font-semibold text-[#1d1d1f] dark:text-white">
+                    Total ({filtered.length} facturi)
+                  </span>
+                  <span className="text-[13.5px] font-bold text-[#1d1d1f] dark:text-white">
+                    {formatCurrency(totals.totalConvertedRon, "RON")}
+                  </span>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+
+        {/* Desktop Table (100% unchanged) */}
+        <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
               <tr className="bg-[#fafafa] dark:bg-white/[0.025] border-b border-black/[0.05] dark:border-white/[0.07]">

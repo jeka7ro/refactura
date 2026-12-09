@@ -443,7 +443,7 @@ export default function InvoiceArchive() {
           </div>
         )}
 
-        <div className="overflow-x-auto">
+        <div>
           {isLoading ? (
             <div className="flex items-center justify-center py-14 text-[#6e6e73] dark:text-[#98989d] text-[13px]">
               <Loader2 className="w-5 h-5 animate-spin mr-2" /> Se încarcă...
@@ -459,6 +459,155 @@ export default function InvoiceArchive() {
               </p>
             </div>
           ) : (
+            <>
+            {/* Mobile Native iOS Received-Invoice Cards (strictly < 768px) */}
+            <div className="md:hidden">
+              <div className="px-3.5 py-2 bg-[#fafafa]/60 dark:bg-white/[0.02] border-b border-black/[0.05] dark:border-white/[0.07] flex items-center justify-between">
+                <label className="inline-flex items-center gap-2 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] cursor-pointer select-none touch-manipulation">
+                  <input
+                    type="checkbox"
+                    checked={items.length > 0 && selectedIds.size === items.length}
+                    onChange={(e) => {
+                      if (e.target.checked) {
+                        setSelectedIds(new Set(items.map((i: any) => i.id)));
+                      } else {
+                        setSelectedIds(new Set());
+                      }
+                    }}
+                    className="w-4 h-4 rounded border-black/20 dark:border-white/25 text-primary cursor-pointer"
+                  />
+                  <span>Selectează pagina ({items.length})</span>
+                </label>
+              </div>
+
+              <div className="divide-y divide-black/[0.05] dark:divide-white/[0.07]">
+                {items.map((item: any) => {
+                  const st = STATUS_LABELS[item.status] ?? STATUS_LABELS.pending;
+                  const isUnread = !item.isRead;
+                  return (
+                    <div
+                      key={`m-${item.id}`}
+                      onClick={(e) => {
+                        const target = e.target as HTMLElement;
+                        if (target.closest("button, input, a, label")) return;
+                        if (isUnread) markAsRead.mutate({ id: item.id });
+                        setLocation(`/facturi-primite/${item.id}`);
+                      }}
+                      className={`p-3.5 transition-colors cursor-pointer touch-manipulation active:bg-black/[0.03] dark:active:bg-white/[0.04] ${
+                        selectedIds.has(item.id)
+                          ? "bg-[#0071e3]/[0.05] dark:bg-[#0a84ff]/[0.12]"
+                          : isUnread
+                            ? "bg-[#0071e3]/[0.025] dark:bg-[#0a84ff]/[0.06]"
+                            : ""
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2.5">
+                        <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                          <input
+                            type="checkbox"
+                            aria-label={`Selectează factura ${item.invoiceNumber || item.id}`}
+                            checked={selectedIds.has(item.id)}
+                            onChange={(e) => {
+                              const newIds = new Set(selectedIds);
+                              if (e.target.checked) newIds.add(item.id);
+                              else newIds.delete(item.id);
+                              setSelectedIds(newIds);
+                            }}
+                            className="mt-0.5 w-4 h-4 rounded border-black/20 dark:border-white/25 text-primary cursor-pointer shrink-0"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              {isUnread && (
+                                <span
+                                  className="w-2 h-2 rounded-full bg-[#0071e3] dark:bg-[#0a84ff] shrink-0"
+                                  title="Factură nouă (necitită)"
+                                />
+                              )}
+                              <span
+                                className={`text-[13.5px] truncate ${
+                                  isUnread
+                                    ? "font-bold text-[#1d1d1f] dark:text-white"
+                                    : "font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]"
+                                }`}
+                              >
+                                {item.supplierName || "—"}
+                              </span>
+                            </div>
+                            <div className="text-[12px] text-[#6e6e73] dark:text-[#98989d] tabular-nums mt-0.5">
+                              {item.invoiceNumber || "—"} · {formatDate(item.issueDate)}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="text-right tabular-nums shrink-0">
+                          <div
+                            className={`text-[14px] ${
+                              isUnread
+                                ? "font-bold text-[#1d1d1f] dark:text-white"
+                                : "font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]"
+                            }`}
+                          >
+                            {formatAmount(item.total, item.currency)}
+                          </div>
+                          <span className="inline-flex items-center mt-1 px-2 py-0.5 rounded-full text-[10.5px] font-medium bg-[#f2f2f7] dark:bg-[#2c2c2e] text-[#3a3a3c] dark:text-[#ebebf5]">
+                            {SOURCE_LABELS[item.source] ?? item.source}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="mt-2.5 pl-6 flex items-center justify-between gap-2 flex-wrap">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span
+                            className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[10.5px] font-medium border leading-none ${st.pill}`}
+                          >
+                            {item.status === "processed" && item.direction === "in"
+                              ? "Achitată"
+                              : item.status === "pending" && item.direction === "in"
+                                ? "Neachitată"
+                                : st.label}
+                          </span>
+                          {(item.status === "processed" || item.status === "refactured") && (
+                            <BankAutoPaidBadge bankPayment={item.bankPayment} />
+                          )}
+                        </div>
+
+                        <div className="flex items-center justify-end gap-1.5 shrink-0">
+                          {(item.fileUrl || item.source === "spv_anaf") && (
+                            <a
+                              href={
+                                item.source === "spv_anaf" ||
+                                item.fileUrl === "spv_import"
+                                  ? `/api/pdf/archive/${item.id}`
+                                  : item.fileUrl
+                              }
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              aria-label="Descarcă"
+                              className="w-8 h-8 rounded-full apple-btn-glass flex items-center justify-center text-[#3a3a3c] dark:text-[#ebebf5] hover:text-[#1d1d1f] dark:hover:text-white transition-colors cursor-pointer touch-manipulation"
+                              title="Descarcă"
+                            >
+                              <Download className="w-3.5 h-3.5" />
+                            </a>
+                          )}
+                          <button
+                            type="button"
+                            aria-label="Șterge"
+                            onClick={() => setSingleDeleteItem(item)}
+                            className="w-8 h-8 rounded-full apple-btn-glass flex items-center justify-center text-[#6e6e73] dark:text-[#98989d] hover:text-[#ff3b30] dark:hover:text-[#ff453a] transition-colors cursor-pointer touch-manipulation"
+                            title="Șterge"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Desktop Table (100% unchanged) */}
+            <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-[13px]">
               <thead className="bg-[#fafafa] dark:bg-white/[0.025] border-b border-black/[0.05] dark:border-white/[0.07]">
                 <tr>
@@ -700,6 +849,8 @@ export default function InvoiceArchive() {
                 })}
               </tbody>
             </table>
+            </div>
+            </>
           )}
         </div>
 

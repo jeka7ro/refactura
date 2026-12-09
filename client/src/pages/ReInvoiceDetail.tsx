@@ -24,8 +24,11 @@ import { trpc } from "@/lib/trpc";
 import { toast } from "sonner";
 import { useParams } from "wouter";
 import BankAutoPaidBadge from "@/components/BankAutoPaidBadge";
+import { useIsMobile } from "@/hooks/useMobile";
+import { MobileInlinePdfPreview } from "@/components/MobilePdfCanvasViewer";
 
 export default function ReInvoiceDetail() {
+  const isMobile = useIsMobile();
   const { id } = useParams<{ id: string }>();
   const invoiceId = parseInt(id || "0");
   const utils = trpc.useContext();
@@ -418,15 +421,23 @@ export default function ReInvoiceDetail() {
         </div>
 
         <div
-          className="apple-doc-stage p-3 sm:p-5 overflow-x-auto"
+          className="apple-doc-stage p-2 sm:p-5 overflow-x-auto"
           style={{ WebkitOverflowScrolling: "touch" }}
         >
           <div className="apple-doc-paper overflow-hidden max-w-5xl mx-auto">
-            <iframe
-              src={`${pdfUrl}#view=FitH`}
-              className="w-full min-w-[780px] sm:min-w-full h-[78vh] min-h-[680px] border-0 bg-white"
-              title={`Re-Factură ${invoice.number}`}
-            />
+            {isMobile ? (
+              <MobileInlinePdfPreview
+                pdfUrl={pdfUrl}
+                title={`Re-Factură ${invoice.number}`}
+                filename={`ReFactura_${invoice.number}.pdf`}
+              />
+            ) : (
+              <iframe
+                src={`${pdfUrl}#view=FitH`}
+                className="w-full min-w-[780px] sm:min-w-full h-[78vh] min-h-[680px] border-0 bg-white"
+                title={`Re-Factură ${invoice.number}`}
+              />
+            )}
           </div>
         </div>
       </div>

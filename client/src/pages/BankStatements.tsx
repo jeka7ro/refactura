@@ -388,11 +388,13 @@ export default function BankStatements() {
         );
       }
       requestAnimationFrame(() => {
-        const rowEl = document.querySelector(
-          `tr[data-statement-id="${rawStmtId}"]`
-        );
+        const candidates = Array.from(
+          document.querySelectorAll(`[data-statement-id="${rawStmtId}"]`)
+        ) as HTMLElement[];
+        const rowEl =
+          candidates.find((el) => el.offsetParent !== null) || candidates[0];
         if (rowEl && "scrollIntoView" in rowEl) {
-          (rowEl as HTMLElement).scrollIntoView({
+          rowEl.scrollIntoView({
             behavior: "smooth",
             block: "center",
           });
@@ -1571,7 +1573,7 @@ export default function BankStatements() {
                     {group.accounts.map((acc) => (
                       <div
                         key={acc.key}
-                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white dark:bg-[#2c2c2e] border border-black/[0.06] dark:border-white/[0.09] text-[11.5px] tabular-nums"
+                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full max-md:flex-wrap max-md:rounded-[14px] max-w-full bg-white dark:bg-[#2c2c2e] border border-black/[0.06] dark:border-white/[0.09] text-[11.5px] tabular-nums"
                       >
                         <span className="font-semibold text-[#6e6e73] dark:text-[#98989d]">
                           {acc.bankName} ({acc.currency}):
@@ -1638,7 +1640,265 @@ export default function BankStatements() {
                 </div>
 
                 {!isCollapsed && (
-                  <div className="overflow-x-auto">
+                  <>
+                  {/* Mobile Native iOS Card List (strictly < 768px) */}
+                  <div className="md:hidden">
+                    <div className="px-3.5 py-2 bg-[#fafafa]/60 dark:bg-white/[0.02] border-b border-black/[0.05] dark:border-white/[0.07] flex items-center justify-between gap-2">
+                      <label className="inline-flex items-center gap-2 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] cursor-pointer select-none touch-manipulation">
+                        <input
+                          type="checkbox"
+                          aria-label={`Selectează toate extrasele din ${group.monthLabel}`}
+                          checked={
+                            group.items.length > 0 &&
+                            group.items.every((s: any) => validSelectedIds.has(s.id))
+                          }
+                          onChange={() => toggleSelectGroup(group.items)}
+                          className="w-4 h-4 rounded border-slate-300 dark:border-slate-600 dark:bg-slate-800 text-primary cursor-pointer"
+                        />
+                        <span>Selectează luna ({group.items.length})</span>
+                      </label>
+                    </div>
+                    <div className="divide-y divide-black/[0.05] dark:divide-white/[0.07]">
+                      {group.items.map((stmt: any, idx: number) => {
+                        const isPdf = String(stmt.fileType || "").toLowerCase() === "pdf";
+                        const isPsd2 = String(stmt.fileType || "").toLowerCase() === "psd2";
+                        const isZip = String(stmt.fileType || "").toLowerCase() === "zip";
+                        const isSelected = validSelectedIds.has(stmt.id);
+                        const isHighlighted =
+                          highlightedStatementId !== null &&
+                          Number(stmt.id) === Number(highlightedStatementId);
+                        return (
+                          <div
+                            key={stmt.id}
+                            data-statement-id={stmt.id}
+                            onClick={(e) => {
+                              if (isZip) return;
+                              const target = e.target as HTMLElement;
+                              if (target.closest("button, input, a, label")) return;
+                              setDetailTransactionId(null);
+                              setHighlightedStatementId(stmt.id);
+                              setDetailStatementId(stmt.id);
+                            }}
+                            className={`px-3.5 py-3.5 transition-colors touch-manipulation ${
+                              !isZip ? "cursor-pointer active:bg-black/[0.03] dark:active:bg-white/[0.04]" : ""
+                            } ${
+                              isHighlighted
+                                ? "bg-emerald-500/[0.08] dark:bg-emerald-400/[0.12] ring-1 ring-inset ring-emerald-500/35"
+                                : isSelected
+                                  ? "bg-[#0071e3]/[0.05] dark:bg-[#0a84ff]/[0.10]"
+                                  : ""
+                            }`}
+                          >
+                            <div className="flex items-start justify-between gap-2.5">
+                              <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                                <input
+                                  type="checkbox"
+                                  aria-label={`Selectează extrasul ${stmt.fileName}`}
+                                  checked={isSelected}
+                                  onChange={() => toggleSelectOne(stmt.id)}
+                                  className="mt-0.5 w-4 h-4 rounded border-slate-300 dark:border-slate-600 dark:bg-slate-800 text-primary cursor-pointer shrink-0"
+                                />
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <span className="text-[11px] text-[#8e8e93] tabular-nums">
+                                      #{idx + 1}
+                                    </span>
+                                    <span className="text-[14px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] truncate">
+                                      {stmt.bankName}
+                                    </span>
+                                    <span className="px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-[#f2f2f7] dark:bg-[#2c2c2e] text-[#3a3a3c] dark:text-[#ebebf5] tabular-nums shrink-0">
+                                      {stmt.currency}
+                                    </span>
+                                  </div>
+                                  <div className="text-[12.5px] font-medium text-[#3a3a3c] dark:text-[#ebebf5] tabular-nums mt-0.5">
+                                    {formatStatementPeriodLabel(
+                                      stmt.periodStart,
+                                      stmt.periodEnd,
+                                      stmt.statementMonth
+                                    )}
+                                    {stmt.statementNumber ? ` · Extras #${stmt.statementNumber}` : ""}
+                                  </div>
+                                </div>
+                              </div>
+
+                              <div className="text-right tabular-nums shrink-0">
+                                <div className="text-[10.5px] font-medium text-[#8e8e93]">
+                                  Sold final
+                                </div>
+                                <div className="text-[14px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7]">
+                                  {formatMoney(stmt.closingBalance, stmt.currency)}
+                                </div>
+                                {stmt.openingBalance !== null && stmt.openingBalance !== undefined && (
+                                  <div className="text-[11px] text-[#6e6e73] dark:text-[#98989d]">
+                                    Inițial {formatMoney(stmt.openingBalance, stmt.currency)}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+
+                            {stmt.iban && (
+                              <div className="mt-1.5 pl-6 flex items-center gap-1 min-w-0">
+                                <span className="text-[11.5px] text-[#6e6e73] dark:text-[#98989d] tabular-nums truncate">
+                                  {stmt.iban}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => copyIban(stmt.iban)}
+                                  title="Copiază IBAN"
+                                  aria-label="Copiază IBAN"
+                                  className="w-6 h-6 rounded-full inline-flex items-center justify-center text-[#8e8e93] hover:text-[#1d1d1f] dark:hover:text-white cursor-pointer shrink-0 touch-manipulation"
+                                >
+                                  {copiedIban === stmt.iban ? (
+                                    <Check className="w-3 h-3 text-emerald-500" />
+                                  ) : (
+                                    <Copy className="w-3 h-3" />
+                                  )}
+                                </button>
+                              </div>
+                            )}
+
+                            <div className="mt-2 pl-6 flex items-center justify-between gap-2 flex-wrap">
+                              <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                                {isPsd2 ? (
+                                  <Landmark className="w-3.5 h-3.5 text-[#1d1d1f] dark:text-[#f5f5f7] shrink-0" />
+                                ) : isPdf ? (
+                                  <FileText className="w-3.5 h-3.5 text-[#0071e3] dark:text-[#0a84ff] shrink-0" />
+                                ) : (
+                                  <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                                )}
+                                <span className="text-[11px] text-[#8e8e93] tabular-nums truncate">
+                                  {(stmt.fileType || "pdf").toUpperCase()}
+                                  {typeof stmt.transactionsCount === "number" &&
+                                  stmt.transactionsCount > 0
+                                    ? ` · ${stmt.transactionsCount} ${
+                                        stmt.transactionsCount === 1 ? "tranzacție" : "tranzacții"
+                                      }`
+                                    : ""}
+                                  {typeof stmt.matchedInvoicesCount === "number" &&
+                                  stmt.matchedInvoicesCount > 0
+                                    ? ` · ${stmt.matchedInvoicesCount} ${
+                                        stmt.matchedInvoicesCount === 1
+                                          ? "factură bifată"
+                                          : "facturi bifate"
+                                      }`
+                                    : ""}
+                                </span>
+                              </div>
+
+                              <div className="inline-flex items-center justify-end gap-1.5 shrink-0">
+                                {isZip && (
+                                  <button
+                                    type="button"
+                                    onClick={() => unpackZipMutation.mutate({ id: stmt.id })}
+                                    disabled={unpackZipMutation.isPending}
+                                    title="Extrage și afișează individual toate PDF-urile din arhiva ZIP"
+                                    aria-label="Dezarhivează"
+                                    className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#3a3a3c] dark:text-[#ebebf5] cursor-pointer disabled:opacity-50 touch-manipulation"
+                                  >
+                                    {unpackZipMutation.isPending ? (
+                                      <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                                    ) : (
+                                      <FileText className="w-3.5 h-3.5" aria-hidden="true" />
+                                    )}
+                                  </button>
+                                )}
+                                {(isPdf || isPsd2) && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setPreviewDoc({
+                                        isOpen: true,
+                                        title: `Extras ${stmt.bankName} — ${formatStatementPeriodLabel(
+                                          stmt.periodStart,
+                                          stmt.periodEnd,
+                                          group.monthLabel
+                                        )}`,
+                                        pdfUrl: `/api/pdf/bank-statement/${stmt.id}`,
+                                        filename:
+                                          isPsd2 &&
+                                          stmt.fileName &&
+                                          !stmt.fileName.toLowerCase().endsWith(".pdf")
+                                            ? `${stmt.fileName}.pdf`
+                                            : stmt.fileName,
+                                      })
+                                    }
+                                    title="Previzualizează PDF"
+                                    aria-label="Previzualizează PDF"
+                                    className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#3a3a3c] dark:text-[#ebebf5] cursor-pointer touch-manipulation"
+                                  >
+                                    <Eye className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                                {!isZip && (
+                                  <button
+                                    type="button"
+                                    onClick={() => printSingleBankStatement(stmt)}
+                                    title="Printează extrasul"
+                                    aria-label="Printează extrasul"
+                                    className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#3a3a3c] dark:text-[#ebebf5] cursor-pointer touch-manipulation"
+                                  >
+                                    <Printer className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => downloadStatementFile(stmt)}
+                                  title="Descarcă extrasul"
+                                  aria-label="Descarcă extrasul"
+                                  className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#3a3a3c] dark:text-[#ebebf5] cursor-pointer touch-manipulation"
+                                >
+                                  <Download className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const ym = stmt.statementMonth || currentYm;
+                                    const bounds = getMonthBounds(ym);
+                                    setEditingStmt({
+                                      id: stmt.id,
+                                      bankName: stmt.bankName || "",
+                                      iban: stmt.iban || "",
+                                      currency: stmt.currency || "RON",
+                                      statementNumber: stmt.statementNumber || "",
+                                      statementMonth: ym,
+                                      periodStart: stmt.periodStart || bounds?.start || "",
+                                      periodEnd: stmt.periodEnd || bounds?.end || "",
+                                      openingBalance:
+                                        stmt.openingBalance !== null
+                                          ? String(stmt.openingBalance)
+                                          : "",
+                                      closingBalance:
+                                        stmt.closingBalance !== null
+                                          ? String(stmt.closingBalance)
+                                          : "",
+                                      notes: stmt.notes || "",
+                                    });
+                                  }}
+                                  title="Editează detalii"
+                                  aria-label="Editează detalii"
+                                  className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#3a3a3c] dark:text-[#ebebf5] cursor-pointer touch-manipulation"
+                                >
+                                  <Pencil className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setDeleteTarget(stmt)}
+                                  title="Șterge extrasul"
+                                  aria-label="Șterge extrasul"
+                                  className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#6e6e73] hover:text-[#ff3b30] dark:text-[#98989d] dark:hover:text-[#ff453a] cursor-pointer touch-manipulation"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Desktop Table (100% unchanged) */}
+                  <div className="hidden md:block overflow-x-auto">
                     <table className="w-full text-left border-collapse">
                       <thead className="bg-[#fafafa]/50 dark:bg-white/[0.015] border-b border-black/[0.05] dark:border-white/[0.07]">
                         <tr>
@@ -1924,6 +2184,7 @@ export default function BankStatements() {
                       </tbody>
                     </table>
                   </div>
+                  </>
                 )}
               </div>
             );

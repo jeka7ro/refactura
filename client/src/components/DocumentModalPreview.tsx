@@ -1,6 +1,8 @@
 import { useEffect, useState, useRef } from "react";
 import { X, Download, Loader2, FileText, CheckCircle2, AlertTriangle, RefreshCw, Printer, ExternalLink } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { useIsMobile } from "@/hooks/useMobile";
+import { MobilePdfQuickLookSheet } from "@/components/MobilePdfCanvasViewer";
 
 interface DocumentModalPreviewProps {
   isOpen: boolean;
@@ -21,9 +23,11 @@ export default function DocumentModalPreview({
   type = "invoice",
   theme = "modern",
 }: DocumentModalPreviewProps) {
+  const isMobile = useIsMobile();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
+  const [pdfBlob, setPdfBlob] = useState<Blob | null>(null);
   const blobRef = useRef<Blob | null>(null);
 
   // Determină URL-ul complet autorizat (asigură atașarea token-ului contabil dacă există)
@@ -99,6 +103,7 @@ export default function DocumentModalPreview({
       }
       const blob = await res.blob();
       blobRef.current = blob;
+      setPdfBlob(blob);
       const url = URL.createObjectURL(blob);
       setBlobUrl(url);
     } catch (e: any) {
@@ -117,6 +122,7 @@ export default function DocumentModalPreview({
         return null;
       });
       blobRef.current = null;
+      setPdfBlob(null);
       setError(null);
     }
 
@@ -148,6 +154,23 @@ export default function DocumentModalPreview({
       window.open(effectiveDownloadUrl, "_blank");
     }
   };
+
+  if (isMobile) {
+    return (
+      <MobilePdfQuickLookSheet
+        isOpen={isOpen}
+        onClose={onClose}
+        title={title}
+        blob={pdfBlob}
+        pdfUrl={pdfUrl}
+        filename={downloadFilename}
+        loading={loading}
+        error={error}
+        onRetry={fetchPdf}
+        onDownload={handleDownload}
+      />
+    );
+  }
 
   if (theme === "saga") {
     return (

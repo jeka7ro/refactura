@@ -814,7 +814,131 @@ export default function BankLedger() {
                 </div>
 
                 {!isCollapsed && (
-                  <div className="overflow-x-auto">
+                  <>
+                  {/* Mobile Native iOS Transaction Cards (strictly < 768px) */}
+                  <div className="md:hidden divide-y divide-black/[0.05] dark:divide-white/[0.07]">
+                    {group.items.map((tx: any, idx: number) => {
+                      const isPdf =
+                        String(tx.statementFileType || "").toLowerCase() === "pdf";
+                      return (
+                        <div
+                          key={tx.id}
+                          onClick={(e) => {
+                            const target = e.target as HTMLElement;
+                            if (target.closest("button, a")) return;
+                            setDetailStatementId(tx.statementId);
+                          }}
+                          className="px-3.5 py-3.5 active:bg-black/[0.03] dark:active:bg-white/[0.04] transition-colors cursor-pointer touch-manipulation"
+                        >
+                          <div className="flex items-start justify-between gap-2.5">
+                            <div className="min-w-0 flex-1">
+                              <div className="text-[13.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] break-words leading-snug">
+                                {tx.counterparty ||
+                                  OP_TYPE_LABELS[tx.operationType] ||
+                                  "—"}
+                              </div>
+                              <div className="flex items-center gap-1.5 flex-wrap mt-1 text-[11.5px] text-[#6e6e73] dark:text-[#98989d] tabular-nums">
+                                <span className="text-[#8e8e93]">#{idx + 1}</span>
+                                <span>·</span>
+                                <span className="font-medium text-[#3a3a3c] dark:text-[#ebebf5]">
+                                  {formatIsoDateRo(tx.txDate)}
+                                </span>
+                                <span>·</span>
+                                <span>{OP_TYPE_LABELS[tx.operationType] || "Operațiune"}</span>
+                                <span>·</span>
+                                <span className="truncate max-w-[130px]">{tx.bankName}</span>
+                                <span className="px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-[#f2f2f7] dark:bg-[#2c2c2e] text-[#3a3a3c] dark:text-[#ebebf5]">
+                                  {tx.currency}
+                                </span>
+                              </div>
+                            </div>
+
+                            <div className="text-right tabular-nums shrink-0">
+                              {tx.credit ? (
+                                <div className="text-[14px] font-bold text-emerald-600 dark:text-emerald-400">
+                                  +{formatMoney(tx.credit, tx.currency)}
+                                </div>
+                              ) : tx.debit ? (
+                                <div className="text-[14px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7]">
+                                  -{formatMoney(tx.debit, tx.currency)}
+                                </div>
+                              ) : (
+                                <div className="text-[13px] text-[#8e8e93]">—</div>
+                              )}
+                              {tx.runningBalance !== null && tx.runningBalance !== undefined && (
+                                <div className="text-[11px] text-[#6e6e73] dark:text-[#98989d] mt-0.5">
+                                  Sold {formatMoney(tx.runningBalance, tx.currency)}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+
+                          {tx.matchedInvoice && (
+                            <div className="mt-2">
+                              <Link
+                                href={
+                                  tx.matchedInvoice.invoiceTable === "emitted"
+                                    ? `/facturi-emise-nou/view/${tx.matchedInvoice.invoiceId}`
+                                    : tx.matchedInvoice.invoiceTable === "reinvoice"
+                                      ? `/re-facturi/${tx.matchedInvoice.invoiceId}`
+                                      : `/facturi-primite/${tx.matchedInvoice.invoiceId}`
+                                }
+                                onClick={(e) => e.stopPropagation()}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium leading-none tabular-nums bg-black/[0.045] hover:bg-black/[0.08] text-[#1d1d1f] border border-black/[0.09] dark:bg-white/[0.08] dark:hover:bg-white/[0.13] dark:text-[#f5f5f7] dark:border-white/[0.13] transition-colors cursor-pointer"
+                                title="Factură bifată automat pe baza acestei tranzacții"
+                              >
+                                <FileText className="w-3 h-3 shrink-0 opacity-75" aria-hidden="true" />
+                                <span>
+                                  {tx.matchedInvoice.direction === "in" ? "Achitat" : "Încasat"}:{" "}
+                                  {tx.matchedInvoice.invoiceNumber}
+                                </span>
+                              </Link>
+                            </div>
+                          )}
+
+                          <div className="mt-2 flex items-end justify-between gap-2.5">
+                            <p className="text-[12px] text-[#3a3a3c] dark:text-[#d1d1d6] leading-snug break-words min-w-0 flex-1 line-clamp-3">
+                              {tx.rawDescription}
+                            </p>
+                            <div className="inline-flex items-center justify-end gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => setDetailStatementId(tx.statementId)}
+                                title="Vezi extrasul complet"
+                                aria-label="Vezi extrasul complet"
+                                className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#3a3a3c] dark:text-[#ebebf5] cursor-pointer touch-manipulation"
+                              >
+                                <FileText className="w-3.5 h-3.5" />
+                              </button>
+                              {isPdf && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setPreviewDoc({
+                                      isOpen: true,
+                                      title: `Extras ${tx.bankName} — ${formatIsoDateRo(
+                                        tx.txDate
+                                      )}`,
+                                      pdfUrl: `/api/pdf/bank-statement/${tx.statementId}`,
+                                      filename: tx.statementFileName,
+                                    })
+                                  }
+                                  title="Previzualizează PDF original"
+                                  aria-label="Previzualizează PDF original"
+                                  className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#3a3a3c] dark:text-[#ebebf5] cursor-pointer touch-manipulation"
+                                >
+                                  <Eye className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Desktop Table (100% unchanged) */}
+                  <div className="hidden md:block overflow-x-auto">
                     <table className="w-full text-left border-collapse">
                       <thead className="bg-[#fafafa]/50 dark:bg-white/[0.015] border-b border-black/[0.05] dark:border-white/[0.07]">
                         <tr>
@@ -981,6 +1105,7 @@ export default function BankLedger() {
                       </tbody>
                     </table>
                   </div>
+                  </>
                 )}
               </div>
             );

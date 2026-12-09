@@ -220,15 +220,6 @@ const adminNavItems: NavItem[] = [
   { href: "/landing", label: "Landing Page", icon: Globe2, section: "admin" },
 ];
 
-const mobileNavItems = [
-  { href: "/dashboard", label: "Acasă", icon: LayoutDashboard },
-  { href: "/facturi", label: "Facturi", icon: FileText },
-  { href: "/contracte", label: "Contracte", icon: FileSignature },
-  { href: "/nir", label: "Gestiune", icon: PackageOpen },
-
-  { href: "/setari", label: "Setări", icon: Settings },
-];
-
 interface DashboardLayoutProps {
   children: React.ReactNode;
 }
@@ -238,6 +229,9 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [mobileTabBarHidden, setMobileTabBarHidden] = useState(false);
+  const lastScrollTopRef = useRef(0);
+  const mainScrollRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
@@ -252,11 +246,38 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
       document.exitFullscreen?.().catch(() => {});
     }
   };
-  const [forceMainMenu, setForceMainMenu] = useState(false);
   const [location, setLocation] = useLocation();
   const searchString = useSearch();
   const { theme, toggleTheme } = useTheme();
   const { user, loading, logout } = useAuth();
+
+  useEffect(() => {
+    setMobileTabBarHidden(false);
+    lastScrollTopRef.current = 0;
+  }, [location]);
+
+  useEffect(() => {
+    if (mobileOpen) {
+      setMobileTabBarHidden(false);
+    }
+  }, [mobileOpen]);
+
+  const handleMainScroll = (e: React.UIEvent<HTMLElement>) => {
+    const currentTop = e.currentTarget.scrollTop;
+    if (currentTop <= 20) {
+      if (mobileTabBarHidden) setMobileTabBarHidden(false);
+      lastScrollTopRef.current = Math.max(0, currentTop);
+      return;
+    }
+    const delta = currentTop - lastScrollTopRef.current;
+    if (delta > 8 && currentTop > 36) {
+      if (!mobileTabBarHidden) setMobileTabBarHidden(true);
+      lastScrollTopRef.current = currentTop;
+    } else if (delta < -6) {
+      if (mobileTabBarHidden) setMobileTabBarHidden(false);
+      lastScrollTopRef.current = currentTop;
+    }
+  };
 
   const { data: currentTenant } = trpc.tenants.current.useQuery(undefined, {
     enabled: !!user,
@@ -896,9 +917,18 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
   );
 
   return (
-    <div className="relative flex h-screen apple-canvas overflow-hidden">
-      {/* Top Header — Floating Apple Liquid Glass Functional Bar (content scrolls underneath) */}
-      <header className="fixed top-2.5 sm:top-3.5 left-2.5 sm:left-3.5 right-2.5 sm:right-3.5 h-15 apple-glass rounded-[22px] flex items-center px-3 sm:px-5 gap-1.5 sm:gap-3.5 z-30 min-w-0">
+    <div className="relative flex h-[100dvh] md:h-screen apple-canvas overflow-hidden">
+      {/* Mobile PWA Top Safe-Area Scroll-Edge Blur Shield (keeps iOS Dynamic Island / status bar legible) */}
+      <div
+        aria-hidden="true"
+        className="md:hidden fixed top-0 left-0 right-0 pointer-events-none z-20 backdrop-blur-md bg-gradient-to-b from-[#f5f5f7]/88 to-transparent dark:from-black/82 dark:to-transparent"
+        style={{
+          height: "calc(env(safe-area-inset-top, 0px) + 14px)",
+        }}
+      />
+
+      {/* Top Header — Floating Apple Liquid Glass Functional Bar (sits safely below Dynamic Island on mobile/PWA; unchanged on Desktop) */}
+      <header className="fixed top-[calc(env(safe-area-inset-top,0px)+8px)] md:top-3.5 left-3 md:left-3.5 right-3 md:right-3.5 h-[52px] md:h-15 apple-glass rounded-[24px] md:rounded-[22px] flex items-center px-2.5 md:px-5 gap-1.5 md:gap-3.5 z-30 min-w-0">
         {/* Logo — Apple Liquid Glass Squircle + SF Pro Lockup */}
         <Link href="/">
           <div className="flex items-center flex-shrink-0 mr-0.5 sm:mr-1.5 cursor-pointer hover:opacity-90 transition-opacity">
@@ -908,8 +938,9 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
 
         {/* Mobile menu toggle */}
         <button
+          type="button"
           aria-label="Deschide meniul"
-          className="md:hidden w-9 h-9 shrink-0 rounded-full apple-btn-glass flex items-center justify-center transition-all"
+          className="md:hidden w-9 h-9 shrink-0 rounded-full apple-btn-glass flex items-center justify-center transition-all touch-manipulation cursor-pointer"
           onClick={() => setMobileOpen(true)}
         >
           <Menu className="w-4 h-4 text-[#3a3a3c] dark:text-[#ebebf5]" />
@@ -1389,109 +1420,179 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
           <SidebarContent />
         </aside>
 
-        {/* Mobile Sidebar Overlay */}
+        {/* Mobile Sidebar Overlay (PWA Safe-Area Aware) */}
         {mobileOpen && (
-          <div className="fixed inset-0 z-50 md:hidden">
+          <div className="fixed inset-0 z-50 md:hidden overscroll-contain">
             <div
               className="absolute inset-0 bg-black/45 dark:bg-black/65 backdrop-blur-sm"
               onClick={() => setMobileOpen(false)}
             />
-            <aside className="absolute left-0 top-0 bottom-0 w-68 apple-glass rounded-r-[24px] overflow-hidden flex flex-col shadow-2xl">
-              <SidebarContent />
+            <aside
+              className="absolute left-0 top-0 bottom-0 w-[min(84vw,304px)] apple-glass rounded-r-[26px] overflow-hidden flex flex-col shadow-2xl overscroll-contain"
+              style={{
+                paddingTop: "max(env(safe-area-inset-top, 0px), 10px)",
+                paddingBottom: "max(env(safe-area-inset-bottom, 0px), 10px)",
+              }}
+            >
+              <div className="px-3.5 pt-2 pb-2 border-b border-black/[0.06] dark:border-white/[0.08] flex items-center justify-between shrink-0">
+                <FacturaSpvLogo size="sm" />
+                <button
+                  type="button"
+                  onClick={() => setMobileOpen(false)}
+                  title="Închide meniul"
+                  aria-label="Închide meniul"
+                  className="apple-btn-glass w-9 h-9 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer touch-manipulation"
+                >
+                  <X className="w-4 h-4" aria-hidden="true" />
+                </button>
+              </div>
+              <div className="flex-1 min-h-0 overflow-hidden">
+                <SidebarContent />
+              </div>
             </aside>
           </div>
         )}
 
-        {/* Page Content — Full-height scroll container so content refracts behind floating Liquid Glass Header */}
-        <main className="flex-1 h-full overflow-y-auto overflow-x-hidden pt-[76px] sm:pt-[84px] px-2.5 sm:px-3.5 pb-[calc(85px+env(safe-area-inset-bottom))] md:pb-12">
+        {/* Page Content — Full-height scroll container so content refracts behind floating Liquid Glass Header & Floating Bottom Tab Bar */}
+        <main
+          ref={mainScrollRef}
+          onScroll={handleMainScroll}
+          className="flex-1 h-full overflow-y-auto overflow-x-hidden pt-[calc(env(safe-area-inset-top,0px)+68px)] md:pt-[84px] px-2.5 sm:px-3.5 pb-[calc(env(safe-area-inset-bottom,0px)+100px)] md:pb-12"
+        >
           {children}
         </main>
       </div>
 
-      {/* Mobile Bottom Navigation — iOS Liquid Glass Tab Bar */}
-      <div className="md:hidden fixed bottom-0 left-0 right-0 bg-white/84 dark:bg-[#1c1c1e]/86 backdrop-blur-xl backdrop-saturate-150 border-t border-black/[0.08] dark:border-white/[0.10] px-1 pb-[env(safe-area-inset-bottom)] pt-1.5 h-[calc(60px+env(safe-area-inset-bottom))] shadow-[0_-4px_20px_-6px_rgba(0,0,0,0.08)] z-40">
-        {(() => {
-          const activeParent = navItems.find(
-            item =>
-              isActive(item.href) ||
-              (item.subItems && item.subItems.some(sub => isSubItemActive(sub.href)))
-          );
-          const showSubNav =
-            activeParent &&
-            activeParent.subItems &&
-            activeParent.subItems.length > 0 &&
-            !forceMainMenu;
+      {/* Mobile Floating Detached Rounded Apple Liquid Glass Bottom Tab Bar (Acasă · Facturi · Extrase · Meniu) */}
+      <nav
+        aria-label="Navigare mobilă principală"
+        style={{
+          bottom: "calc(env(safe-area-inset-bottom, 0px) + 12px)",
+        }}
+        className={cn(
+          "md:hidden fixed left-3.5 right-3.5 max-w-[384px] mx-auto h-[62px] p-1.5 rounded-full apple-glass border border-white/70 dark:border-white/[0.14] shadow-[0_12px_34px_-6px_rgba(15,23,42,0.22),0_2px_10px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.82)] dark:shadow-[0_16px_40px_-6px_rgba(0,0,0,0.72),inset_0_0.5px_0_rgba(255,255,255,0.16)] z-40 transition-[transform,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
+          mobileTabBarHidden && !mobileOpen
+            ? "translate-y-[calc(100%+36px+env(safe-area-inset-bottom,0px))] opacity-0 pointer-events-none"
+            : "translate-y-0 opacity-100"
+        )}
+      >
+        <div className="grid grid-cols-4 items-center w-full h-full gap-1">
+          {(() => {
+            const isHomeActive =
+              !mobileOpen && (location === "/dashboard" || location === "/");
+            const isInvoicesActive =
+              !mobileOpen &&
+              (location.startsWith("/facturi") ||
+                location.startsWith("/re-facturi") ||
+                location.startsWith("/arhiva-facturi") ||
+                location.startsWith("/devize") ||
+                location.startsWith("/jurnal-spv") ||
+                location.startsWith("/evidenta-emailuri"));
+            const isStatementsActive =
+              !mobileOpen &&
+              (location.startsWith("/extrase-cont") ||
+                location.startsWith("/evidenta-banca"));
+            const isMenuActive = mobileOpen;
 
-          if (showSubNav) {
-            return (
-              <div className="flex items-center w-full h-full overflow-x-auto scrollbar-hide gap-1 px-1">
+            const tabs: Array<{
+              key: string;
+              label: string;
+              icon: React.ComponentType<{ className?: string }>;
+              active: boolean;
+              href?: string;
+              onClick?: () => void;
+            }> = [
+              {
+                key: "home",
+                label: "Acasă",
+                icon: LayoutDashboard,
+                active: isHomeActive,
+                href: "/dashboard",
+                onClick: () => setMobileOpen(false),
+              },
+              {
+                key: "invoices",
+                label: "Facturi",
+                icon: FileText,
+                active: isInvoicesActive,
+                href: "/facturi",
+                onClick: () => setMobileOpen(false),
+              },
+              {
+                key: "statements",
+                label: "Extrase",
+                icon: Landmark,
+                active: isStatementsActive,
+                href: "/extrase-cont",
+                onClick: () => setMobileOpen(false),
+              },
+              {
+                key: "menu",
+                label: "Meniu",
+                icon: Menu,
+                active: isMenuActive,
+                onClick: () => setMobileOpen((prev) => !prev),
+              },
+            ];
+
+            return tabs.map((tab) => {
+              const TabIcon = tab.icon;
+              const inner = (
                 <div
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => setForceMainMenu(true)}
-                  className="flex-shrink-0 flex flex-col items-center justify-center w-16 h-12 gap-1 cursor-pointer transition-colors rounded-xl text-[#636366] hover:text-[#1d1d1f] dark:text-[#98989d] dark:hover:text-white"
+                  style={tab.active ? { color: themeColor } : undefined}
+                  className={cn(
+                    "flex flex-col items-center justify-center w-full h-[50px] gap-0.5 rounded-full transition-all select-none touch-manipulation cursor-pointer",
+                    tab.active
+                      ? "bg-white/92 dark:bg-white/[0.12] shadow-[0_2px_8px_rgba(0,0,0,0.08),inset_0_0.5px_0_rgba(255,255,255,0.9)] dark:shadow-[0_2px_10px_rgba(0,0,0,0.35)]"
+                      : "text-[#525255] hover:text-[#1d1d1f] dark:text-[#a1a1a6] dark:hover:text-white active:bg-black/[0.05] dark:active:bg-white/[0.08]"
+                  )}
                 >
-                  <ArrowLeft className="w-5 h-5" />
-                  <span className="text-[10.5px] font-medium leading-none text-center">Înapoi</span>
+                  <TabIcon
+                    className={cn(
+                      "w-[19px] h-[19px] shrink-0",
+                      tab.active ? "stroke-[2.3px]" : "stroke-[1.9px]"
+                    )}
+                  />
+                  <span
+                    className={cn(
+                      "text-[10.5px] leading-none tracking-[-0.01em] truncate max-w-full px-1",
+                      tab.active ? "font-semibold" : "font-medium"
+                    )}
+                  >
+                    {tab.label}
+                  </span>
                 </div>
-                
-                {activeParent.subItems!.map(sub => {
-                  const SubIcon = sub.icon;
-                  const subActive = isSubItemActive(sub.href);
-                  return (
-                    <Link key={sub.href} href={sub.href} onClick={() => setForceMainMenu(false)}>
-                      <div
-                        style={subActive ? { color: themeColor } : undefined}
-                        className={cn(
-                          "flex-shrink-0 flex flex-col items-center justify-center w-[4.5rem] h-12 gap-1 cursor-pointer transition-colors rounded-xl px-1",
-                          subActive
-                            ? "bg-black/[0.04] dark:bg-white/[0.08]"
-                            : "text-[#636366] hover:text-[#1d1d1f] dark:text-[#98989d] dark:hover:text-white active:bg-black/[0.05] dark:active:bg-white/[0.08]"
-                        )}
-                      >
-                        <SubIcon className={cn("w-5 h-5", subActive && "stroke-[2.25px]")} />
-                        <span className={cn("text-[10.5px] font-medium leading-none text-center truncate w-full", subActive && "font-semibold")}>{sub.label}</span>
-                      </div>
-                    </Link>
-                  );
-                })}
-              </div>
-            );
-          }
+              );
 
-          return (
-            <div className="flex justify-around items-center w-full h-full">
-              {mobileNavItems.map(item => {
-                const Icon = item.icon;
-                const active = isActive(item.href);
-                const parentNavItem = navItems.find(n => n.href === item.href);
-                const hasSubItems = parentNavItem && parentNavItem.subItems && parentNavItem.subItems.length > 0;
-
+              if (tab.href) {
                 return (
-                  <Link key={item.href} href={item.href} onClick={() => {
-                    if (hasSubItems) {
-                      setForceMainMenu(false);
-                    }
-                  }}>
-                    <div
-                      style={active ? { color: themeColor } : undefined}
-                      className={cn(
-                        "flex flex-col items-center justify-center w-[4.5rem] h-12 gap-1 cursor-pointer transition-colors rounded-xl",
-                        active
-                          ? "bg-black/[0.04] dark:bg-white/[0.08]"
-                          : "text-[#636366] hover:text-[#1d1d1f] dark:text-[#98989d] dark:hover:text-white active:bg-black/[0.05] dark:active:bg-white/[0.08]"
-                      )}
-                    >
-                      <Icon className={cn("w-5 h-5", active && "stroke-[2.25px]")} />
-                      <span className={cn("text-[10.5px] font-medium leading-none", active && "font-semibold")}>{item.label}</span>
-                    </div>
+                  <Link
+                    key={tab.key}
+                    href={tab.href}
+                    onClick={tab.onClick}
+                    className="block w-full"
+                  >
+                    {inner}
                   </Link>
                 );
-              })}
-            </div>
-          );
-        })()}
-      </div>
+              }
+
+              return (
+                <button
+                  key={tab.key}
+                  type="button"
+                  aria-label="Meniu"
+                  aria-expanded={mobileOpen}
+                  onClick={tab.onClick}
+                  className="block w-full focus:outline-none"
+                >
+                  {inner}
+                </button>
+              );
+            });
+          })()}
+        </div>
+      </nav>
 
     </div>
   );

@@ -5,6 +5,8 @@ import { Loader2, FileDown, AlertTriangle } from "lucide-react";
 import { toast } from "sonner";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { saveWithFilePicker } from "@/lib/fileSave";
+import { useIsMobile } from "@/hooks/useMobile";
+import { MobilePdfQuickLookSheet } from "@/components/MobilePdfCanvasViewer";
 
 interface PdfViewerDialogProps {
   open: boolean;
@@ -17,9 +19,11 @@ interface PdfViewerDialogProps {
 }
 
 export default function PdfViewerDialog({ open, onOpenChange, url, title, fileName }: PdfViewerDialogProps) {
+  const isMobile = useIsMobile();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
+  const [pdfBlob, setPdfBlob] = useState<Blob | null>(null);
   const blobRef = useRef<Blob | null>(null);
 
   useEffect(() => {
@@ -29,6 +33,7 @@ export default function PdfViewerDialog({ open, onOpenChange, url, title, fileNa
     setLoading(true);
     setError(null);
     setBlobUrl(null);
+    setPdfBlob(null);
     blobRef.current = null;
     (async () => {
       try {
@@ -46,6 +51,7 @@ export default function PdfViewerDialog({ open, onOpenChange, url, title, fileNa
         const blob = await res.blob();
         if (cancelled) return;
         blobRef.current = blob;
+        setPdfBlob(blob);
         createdUrl = URL.createObjectURL(blob);
         setBlobUrl(createdUrl);
       } catch (e: any) {
@@ -79,6 +85,22 @@ export default function PdfViewerDialog({ open, onOpenChange, url, title, fileNa
       toast.error("Eroare salvare PDF: " + (e?.message || e));
     }
   };
+
+  if (isMobile) {
+    return (
+      <MobilePdfQuickLookSheet
+        isOpen={open}
+        onClose={() => onOpenChange(false)}
+        title={title}
+        blob={pdfBlob}
+        pdfUrl={url}
+        filename={fileName}
+        loading={loading}
+        error={error}
+        onDownload={handleSave}
+      />
+    );
+  }
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>

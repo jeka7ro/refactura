@@ -62,6 +62,8 @@ import {
 import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { BankBalancesStrip } from "@/components/BankBalancesStrip";
+import { useIsMobile } from "@/hooks/useMobile";
+import { MobilePdfQuickLookSheet } from "@/components/MobilePdfCanvasViewer";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -218,6 +220,7 @@ function Custom3DBar(props: any) {
 }
 
 export default function Dashboard() {
+  const isMobile = useIsMobile();
   const { user } = useAuth();
   const utils = trpc.useUtils();
 
@@ -1657,6 +1660,19 @@ export default function Dashboard() {
       </div>
 
       {/* ── IN-APP PDF PREVIEW MODAL ── */}
+      {isMobile ? (
+        <MobilePdfQuickLookSheet
+          isOpen={Boolean(previewInvoice)}
+          onClose={() => setPreviewInvoice(null)}
+          title={
+            previewInvoice
+              ? `${previewInvoice.type === "emis" ? "Factură Emisă" : "Factură Primită"} ${previewInvoice.number}`
+              : "Factură PDF"
+          }
+          pdfUrl={previewInvoice?.fileUrl || null}
+          filename={`Factura_${previewInvoice?.number || "doc"}.pdf`}
+        />
+      ) : (
       <Dialog
         open={!!previewInvoice}
         onOpenChange={(open) => !open && setPreviewInvoice(null)}
@@ -1713,6 +1729,7 @@ export default function Dashboard() {
           </div>
         </DialogContent>
       </Dialog>
+      )}
     </div>
   );
 }

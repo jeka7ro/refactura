@@ -1,5 +1,17 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-09 12:20 — Experiență nativă iOS / Apple Liquid Glass exclusiv pe Mobil & PWA (safe-area Dynamic Island, bară plutitoare cu 4 taburi și auto-hide la scroll, PDF Retina `<canvas>` și carduri mobile în locul tabelelor late)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **Strict pe Mobil (`< 768px` / `md:hidden` / `useIsMobile()`), cu `0` modificări pe Desktop (`>= 768px`):**
+  - **Accesibilitate completă în iOS PWA (`viewport-fit=cover` / Dynamic Island):** coborât bara superioară `<header>` sub `env(safe-area-inset-top)` (`top-[calc(env(safe-area-inset-top,0px)+8px)] md:top-3.5`) cu scut translucid de safe-area, adăugat padding `safe-area-inset-top/bottom` și buton circular `×` (`Închide meniul`) pe sertarul mobil în `client/src/components/DashboardLayout.tsx` și ajustat `CookieBanner.tsx` pe mobil deasupra barei de navigare.
+  - **Bară de taburi plutitoare Apple Liquid Glass (detașată de margini, capsulă `rounded-full`):** adăugat `<nav aria-label="Navigare mobilă principală">` (`md:hidden`, detașată stânga/dreapta/jos `bottom: calc(env(safe-area-inset-bottom, 0px) + 12px)`) cu exact cele 4 taburi cerute (**`Acasă`**, **`Facturi`**, **`Extrase`**, **`Meniu`**), care **dispare lin la scroll în jos** pe `<main>` și **reapare imediat la scroll în sus**.
+  - **Vizualizator PDF Retina `<canvas>` pentru Mobil & PWA (`pdfjs-dist`):** creat `client/src/components/MobilePdfCanvasViewer.tsx` (`MobilePdfQuickLookSheet` + `MobileInlinePdfPreview`) cu randare multi-pagină High-DPI la lățimea ecranului, capsulă plutitoare de zoom (`- / 100% / +`), iOS Share Sheet nativ (`navigator.share`) + Descărcare + Închidere sub `safe-area-inset-top`, conectat exclusiv pe mobil în `DocumentModalPreview.tsx`, `PdfViewerDialog.tsx`, `NirPdfViewerDialog.tsx`, `NirPreviewDialog.tsx`, `EmittedInvoiceDetail.tsx`, `InvoiceDetail.tsx`, `ReInvoiceDetail.tsx`, `ContractDetail.tsx` și `Dashboard.tsx` (pe Desktop rămân neschimbate vizualizatoarele `<iframe>`).
+  - **Carduri native iOS pe mobil (`md:hidden`) în locul tabelelor orizontale de `727px–1219px`:** adăugat liste de carduri mobile cu păstrarea tuturor checkbox-urilor și butoanelor circulare icon-only în `BankStatements.tsx`, `BankLedger.tsx`, `BankStatementDetailModal.tsx`, `EmittedInvoices.tsx` și `InvoiceArchive.tsx` (tabelele Desktop `hidden md:block` rămân 100% intacte).
+- **Fișiere:** `package.json`, `package-lock.json`, `client/src/components/{MobilePdfCanvasViewer.tsx,DashboardLayout.tsx,CookieBanner.tsx,DocumentModalPreview.tsx,PdfViewerDialog.tsx,NirPdfViewerDialog.tsx,NirPreviewDialog.tsx,BankStatementDetailModal.tsx}`, `client/src/pages/{BankStatements.tsx,BankLedger.tsx,EmittedInvoices.tsx,InvoiceArchive.tsx,EmittedInvoiceDetail.tsx,InvoiceDetail.tsx,ReInvoiceDetail.tsx,ContractDetail.tsx,Dashboard.tsx}`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npm run build` (`0` erori), `npx vitest run server/externalAndStatements.test.ts` (`22/22` passed) și suită Playwright `276/276` aserțiuni trecute + `0` `pageerror` pe Mobil/PWA (`320px`, `375px`, `390px`, `430px` Light & Dark, safe-area iOS `59px/34px`, scroll hide/reveal, PDF `<canvas>` modal & inline) și non-regresie Desktop (`1280px`, `1440px`), fără `git push`.
+
 ### 2026-12-09 11:44 — Suport complet Salt Bank (`ROINROBU`) pentru Extrase de Cont și cardurile de Solduri Conturi Bancare
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

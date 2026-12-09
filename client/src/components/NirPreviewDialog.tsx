@@ -13,6 +13,8 @@ import {
   DialogDescription,
 } from "@/components/ui/dialog";
 import { saveWithFilePicker, getNirPdfFilename } from "@/lib/fileSave";
+import { useIsMobile } from "@/hooks/useMobile";
+import { MobilePdfQuickLookSheet } from "@/components/MobilePdfCanvasViewer";
 
 interface NirPreviewDialogProps {
   open: boolean;
@@ -32,9 +34,11 @@ export default function NirPreviewDialog({
   nirNumber,
   nirId,
 }: NirPreviewDialogProps) {
+  const isMobile = useIsMobile();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
+  const [pdfBlob, setPdfBlob] = useState<Blob | null>(null);
   const blobRef = useRef<Blob | null>(null);
 
   const revoke = () => {
@@ -69,6 +73,7 @@ export default function NirPreviewDialog({
       }
       const blob = await res.blob();
       blobRef.current = blob;
+      setPdfBlob(blob);
       setBlobUrl(prev => {
         if (prev) URL.revokeObjectURL(prev);
         return URL.createObjectURL(blob);
@@ -86,6 +91,7 @@ export default function NirPreviewDialog({
     } else {
       revoke();
       blobRef.current = null;
+      setPdfBlob(null);
       setError(null);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -110,6 +116,26 @@ export default function NirPreviewDialog({
       toast.error("Eroare salvare PDF NIR: " + (e?.message || e));
     }
   };
+
+  const previewTitle = /^nir/i.test((nirNumber || "").trim())
+    ? `Previzualizare ${(nirNumber || "").trim()}`
+    : `Previzualizare NIR ${nirNumber || ""}`.trim();
+
+  if (isMobile) {
+    return (
+      <MobilePdfQuickLookSheet
+        isOpen={open}
+        onClose={() => onOpenChange(false)}
+        title={previewTitle}
+        blob={pdfBlob}
+        filename={getNirPdfFilename(nirNumber, nirId)}
+        loading={loading}
+        error={error}
+        onRetry={generate}
+        onDownload={handleSave}
+      />
+    );
+  }
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>

@@ -41,8 +41,11 @@ import {
 } from "@/components/ui/dialog";
 import ContractSignaturePadModal from "@/components/ContractSignaturePadModal";
 import { toast } from "sonner";
+import { useIsMobile } from "@/hooks/useMobile";
+import { MobileInlinePdfPreview } from "@/components/MobilePdfCanvasViewer";
 
 export default function ContractDetail() {
+  const isMobile = useIsMobile();
   const params = useParams<{ id: string }>();
   const [, setLocation] = useLocation();
   const id = parseInt(params.id || "0");
@@ -320,12 +323,22 @@ export default function ContractDetail() {
             </div>
 
             <div className="apple-doc-stage p-2 sm:p-3">
-              <iframe
-                id="pdf-frame"
-                src={`${pdfUrl}#view=FitH`}
-                className="w-full h-[850px] border-0 bg-white rounded-xl"
-                title={`PDF Contract ${contract.number}`}
-              />
+              {isMobile ? (
+                <div className="apple-doc-paper overflow-hidden">
+                  <MobileInlinePdfPreview
+                    pdfUrl={pdfUrl}
+                    title={`Contract ${contract.number}`}
+                    filename={`Contract_${contract.number}.pdf`}
+                  />
+                </div>
+              ) : (
+                <iframe
+                  id="pdf-frame"
+                  src={`${pdfUrl}#view=FitH`}
+                  className="w-full h-[850px] border-0 bg-white rounded-xl"
+                  title={`PDF Contract ${contract.number}`}
+                />
+              )}
             </div>
           </div>
         </div>

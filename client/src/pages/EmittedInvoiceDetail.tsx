@@ -36,6 +36,8 @@ import SpvDeadlineBadge, { isSpvTransmitted } from "@/components/SpvDeadlineBadg
 import BankAutoPaidBadge from "@/components/BankAutoPaidBadge";
 import { isTransmittedInDeadline } from "@/lib/spvDeadline";
 import { EditDevizModal } from "@/components/EditDevizModal";
+import { useIsMobile } from "@/hooks/useMobile";
+import { MobileInlinePdfPreview } from "@/components/MobilePdfCanvasViewer";
 
 function formatInvoiceNumber(series?: string | null, num?: string | null) {
   if (!num) return series || "";
@@ -75,6 +77,7 @@ export const AVAILABLE_LANGUAGES: Array<{
 ];
 
 export default function EmittedInvoiceDetail() {
+  const isMobile = useIsMobile();
   const { id } = useParams<{ id: string }>();
   const invoiceId = parseInt(id || "0");
 
@@ -839,21 +842,35 @@ export default function EmittedInvoiceDetail() {
           </div>
 
           <div
-            className="apple-doc-stage p-3 sm:p-5 overflow-x-auto flex-1"
+            className="apple-doc-stage p-2 sm:p-5 overflow-x-auto flex-1"
             style={{ WebkitOverflowScrolling: "touch" }}
           >
             <div className={`apple-doc-paper overflow-hidden ${linkedDeviz ? "" : "max-w-5xl mx-auto"}`}>
-              <iframe
-                key={`pdf-${invoice.id}-${invoice.spvIndex || "0"}`}
-                src={`/api/pdf/emitted/${invoice.id}?v=${
-                  invoice.spvIndex ||
-                  (invoice.updatedAt
-                    ? new Date(invoice.updatedAt).getTime()
-                    : Date.now())
-                }`}
-                className="w-full min-w-[780px] sm:min-w-full h-[680px] border-0 bg-white"
-                title="PDF Viewer"
-              />
+              {isMobile ? (
+                <MobileInlinePdfPreview
+                  key={`pdf-mob-${invoice.id}-${invoice.spvIndex || "0"}`}
+                  pdfUrl={`/api/pdf/emitted/${invoice.id}?v=${
+                    invoice.spvIndex ||
+                    (invoice.updatedAt
+                      ? new Date(invoice.updatedAt).getTime()
+                      : 0)
+                  }`}
+                  title={`Factură ${formatInvoiceNumber(invoice.series, invoice.number)}`}
+                  filename={`Factura_${formatInvoiceNumber(invoice.series, invoice.number).replace(/\s+/g, "_")}.pdf`}
+                />
+              ) : (
+                <iframe
+                  key={`pdf-${invoice.id}-${invoice.spvIndex || "0"}`}
+                  src={`/api/pdf/emitted/${invoice.id}?v=${
+                    invoice.spvIndex ||
+                    (invoice.updatedAt
+                      ? new Date(invoice.updatedAt).getTime()
+                      : Date.now())
+                  }`}
+                  className="w-full min-w-[780px] sm:min-w-full h-[680px] border-0 bg-white"
+                  title="PDF Viewer"
+                />
+              )}
             </div>
           </div>
         </div>
@@ -908,15 +925,23 @@ export default function EmittedInvoiceDetail() {
               </div>
             </div>
             <div
-              className="apple-doc-stage p-3 sm:p-5 overflow-x-auto flex-1"
+              className="apple-doc-stage p-2 sm:p-5 overflow-x-auto flex-1"
               style={{ WebkitOverflowScrolling: "touch" }}
             >
               <div className="apple-doc-paper overflow-hidden">
-                <iframe
-                  src={`/api/pdf/deviz/${linkedDeviz.deviz.id}?t=${devizTimestamp}`}
-                  className="w-full min-w-[780px] sm:min-w-full h-[680px] border-0 bg-white"
-                  title="Deviz PDF Viewer"
-                />
+                {isMobile ? (
+                  <MobileInlinePdfPreview
+                    pdfUrl={`/api/pdf/deviz/${linkedDeviz.deviz.id}?t=${devizTimestamp}`}
+                    title={`Deviz ${linkedDeviz.deviz.number}`}
+                    filename={`Deviz_${linkedDeviz.deviz.number}.pdf`}
+                  />
+                ) : (
+                  <iframe
+                    src={`/api/pdf/deviz/${linkedDeviz.deviz.id}?t=${devizTimestamp}`}
+                    className="w-full min-w-[780px] sm:min-w-full h-[680px] border-0 bg-white"
+                    title="Deviz PDF Viewer"
+                  />
+                )}
               </div>
             </div>
           </div>

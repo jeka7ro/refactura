@@ -80,11 +80,15 @@ export default function BankStatementDetailModal({
   useEffect(() => {
     if (!statementId || !highlightTransactionId || !data?.transactions?.length) return;
     const raf = requestAnimationFrame(() => {
-      const rowEl = modalBodyRef.current?.querySelector(
-        `tr[data-tx-id="${highlightTransactionId}"]`
-      );
+      const candidates = Array.from(
+        modalBodyRef.current?.querySelectorAll(
+          `[data-tx-id="${highlightTransactionId}"]`
+        ) || []
+      ) as HTMLElement[];
+      const rowEl =
+        candidates.find((el) => el.offsetParent !== null) || candidates[0];
       if (rowEl && "scrollIntoView" in rowEl) {
-        (rowEl as HTMLElement).scrollIntoView({
+        rowEl.scrollIntoView({
           behavior: "smooth",
           block: "center",
         });
@@ -151,12 +155,12 @@ export default function BankStatementDetailModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 dark:bg-black/70 backdrop-blur-sm p-3 sm:p-5 overscroll-contain"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 dark:bg-black/70 backdrop-blur-sm px-2.5 pt-[max(env(safe-area-inset-top,0px)+10px,12px)] pb-[max(env(safe-area-inset-bottom,0px)+10px,12px)] sm:p-5 overscroll-contain"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="bg-white dark:bg-[#1c1c1e] border border-black/[0.08] dark:border-white/[0.10] rounded-[22px] shadow-2xl w-full max-w-6xl max-h-[92vh] flex flex-col overflow-hidden overscroll-contain">
+      <div className="bg-white dark:bg-[#1c1c1e] border border-black/[0.08] dark:border-white/[0.10] rounded-[22px] shadow-2xl w-full max-w-6xl max-h-[calc(100dvh-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px)-20px)] sm:max-h-[92vh] flex flex-col overflow-hidden overscroll-contain">
         {/* Header */}
         <div className="px-4 sm:px-5 py-3.5 border-b border-black/[0.06] dark:border-white/[0.08] flex items-center justify-between gap-3 flex-wrap shrink-0">
           <div className="min-w-0">
@@ -328,7 +332,91 @@ export default function BankStatementDetailModal({
                 </div>
               ) : (
                 <div className="rounded-[16px] border border-black/[0.06] dark:border-white/[0.08] overflow-hidden">
-                  <div className="overflow-x-auto">
+                  {/* Mobile Native iOS Transaction Cards (strictly < 768px) */}
+                  <div className="md:hidden divide-y divide-black/[0.05] dark:divide-white/[0.07]">
+                    {transactions.map((tx: any, idx: number) => {
+                      const isHighlightedTx = Boolean(
+                        highlightTransactionId &&
+                          Number(tx.id) === Number(highlightTransactionId)
+                      );
+                      return (
+                        <div
+                          key={tx.id || idx}
+                          data-tx-id={tx.id}
+                          className={`p-3.5 transition-colors ${
+                            isHighlightedTx
+                              ? "bg-emerald-500/[0.10] dark:bg-emerald-400/[0.15] ring-1 ring-inset ring-emerald-500/40"
+                              : ""
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2.5">
+                            <div className="min-w-0 flex-1">
+                              <div className="text-[13.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] break-words leading-snug">
+                                {tx.counterparty ||
+                                  OP_TYPE_LABELS[tx.operationType] ||
+                                  "—"}
+                              </div>
+                              <div className="text-[11.5px] text-[#6e6e73] dark:text-[#98989d] tabular-nums mt-0.5">
+                                #{idx + 1} · {formatIsoDateRo(tx.txDate)} ·{" "}
+                                {OP_TYPE_LABELS[tx.operationType] || "Operațiune"}
+                              </div>
+                            </div>
+
+                            <div className="text-right tabular-nums shrink-0">
+                              {tx.credit ? (
+                                <div className="text-[13.5px] font-bold text-emerald-600 dark:text-emerald-400">
+                                  +{formatMoney(tx.credit, currency)}
+                                </div>
+                              ) : tx.debit ? (
+                                <div className="text-[13.5px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7]">
+                                  -{formatMoney(tx.debit, currency)}
+                                </div>
+                              ) : (
+                                <div className="text-[13px] text-[#8e8e93]">—</div>
+                              )}
+                              {tx.runningBalance !== null && tx.runningBalance !== undefined && (
+                                <div className="text-[11px] text-[#6e6e73] dark:text-[#98989d] mt-0.5">
+                                  Sold {formatMoney(tx.runningBalance, currency)}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+
+                          {tx.matchedInvoice && (
+                            <div className="mt-2">
+                              <Link
+                                href={
+                                  tx.matchedInvoice.invoiceTable === "emitted"
+                                    ? `/facturi-emise-nou/view/${tx.matchedInvoice.invoiceId}`
+                                    : tx.matchedInvoice.invoiceTable === "reinvoice"
+                                      ? `/re-facturi/${tx.matchedInvoice.invoiceId}`
+                                      : `/facturi-primite/${tx.matchedInvoice.invoiceId}`
+                                }
+                                onClick={() => onClose()}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium leading-none tabular-nums bg-black/[0.045] hover:bg-black/[0.08] text-[#1d1d1f] border border-black/[0.09] dark:bg-white/[0.08] dark:hover:bg-white/[0.13] dark:text-[#f5f5f7] dark:border-white/[0.13] transition-colors cursor-pointer"
+                                title="Factură bifată automat pe baza acestei tranzacții"
+                              >
+                                <FileText className="w-3 h-3 shrink-0 opacity-75" aria-hidden="true" />
+                                <span>
+                                  {tx.matchedInvoice.direction === "in" ? "Achitat" : "Încasat"}:{" "}
+                                  {tx.matchedInvoice.invoiceNumber}
+                                </span>
+                              </Link>
+                            </div>
+                          )}
+
+                          {tx.rawDescription && (
+                            <p className="mt-1.5 text-[12px] text-[#3a3a3c] dark:text-[#d1d1d6] leading-snug break-words">
+                              {tx.rawDescription}
+                            </p>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Desktop Table (100% unchanged) */}
+                  <div className="hidden md:block overflow-x-auto">
                     <table className="w-full text-left border-collapse">
                       <thead className="bg-[#fafafa] dark:bg-white/[0.03] border-b border-black/[0.06] dark:border-white/[0.08]">
                         <tr>

@@ -10,6 +10,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { saveWithFilePicker, getNirPdfFilename } from "@/lib/fileSave";
+import { useIsMobile } from "@/hooks/useMobile";
+import { MobilePdfQuickLookSheet } from "@/components/MobilePdfCanvasViewer";
 
 interface NirPdfViewerDialogProps {
   nirId: number | null;
@@ -18,9 +20,11 @@ interface NirPdfViewerDialogProps {
 }
 
 export default function NirPdfViewerDialog({ nirId, nirNumber, onClose }: NirPdfViewerDialogProps) {
+  const isMobile = useIsMobile();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
+  const [pdfBlob, setPdfBlob] = useState<Blob | null>(null);
   const blobRef = useRef<Blob | null>(null);
 
   useEffect(() => {
@@ -30,6 +34,7 @@ export default function NirPdfViewerDialog({ nirId, nirNumber, onClose }: NirPdf
     setLoading(true);
     setError(null);
     setBlobUrl(null);
+    setPdfBlob(null);
     blobRef.current = null;
     (async () => {
       try {
@@ -47,6 +52,7 @@ export default function NirPdfViewerDialog({ nirId, nirNumber, onClose }: NirPdf
         const blob = await res.blob();
         if (cancelled) return;
         blobRef.current = blob;
+        setPdfBlob(blob);
         createdUrl = URL.createObjectURL(blob);
         setBlobUrl(createdUrl);
       } catch (e: any) {
@@ -80,6 +86,26 @@ export default function NirPdfViewerDialog({ nirId, nirNumber, onClose }: NirPdf
       toast.error("Eroare salvare PDF NIR: " + (e?.message || e));
     }
   };
+
+  const nirTitle = /^nir/i.test((nirNumber || "").trim())
+    ? (nirNumber || "").trim()
+    : `NIR ${nirNumber || ""}`.trim();
+
+  if (isMobile) {
+    return (
+      <MobilePdfQuickLookSheet
+        isOpen={Boolean(nirId)}
+        onClose={onClose}
+        title={nirTitle}
+        blob={pdfBlob}
+        pdfUrl={nirId ? `/api/pdf/nir/${nirId}` : null}
+        filename={nirId ? getNirPdfFilename(nirNumber, nirId) : "NIR.pdf"}
+        loading={loading}
+        error={error}
+        onDownload={handleSave}
+      />
+    );
+  }
 
   return (
     <Dialog open={!!nirId} onOpenChange={(o) => { if (!o) onClose(); }}>

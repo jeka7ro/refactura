@@ -26,8 +26,11 @@ import {
 import { trpc } from "@/lib/trpc";
 import { toast } from "sonner";
 import BankAutoPaidBadge from "@/components/BankAutoPaidBadge";
+import { useIsMobile } from "@/hooks/useMobile";
+import { MobileInlinePdfPreview } from "@/components/MobilePdfCanvasViewer";
 
 export default function InvoiceDetail() {
+  const isMobile = useIsMobile();
   const [, navigate] = useLocation();
   const { id } = useParams<{ id: string }>();
   const invoiceId = parseInt(id || "0");
@@ -448,7 +451,7 @@ export default function InvoiceDetail() {
           </div>
 
           <div
-            className="apple-doc-stage p-3 sm:p-5 overflow-x-auto"
+            className="apple-doc-stage p-2 sm:p-5 overflow-x-auto"
             style={{ WebkitOverflowScrolling: "touch" }}
           >
             <div className="apple-doc-paper overflow-hidden max-w-5xl mx-auto">
@@ -460,6 +463,12 @@ export default function InvoiceDetail() {
                     className="max-w-full max-h-[78vh] object-contain rounded-lg"
                   />
                 </div>
+              ) : isMobile ? (
+                <MobileInlinePdfPreview
+                  pdfUrl={pdfUrl}
+                  title={`Factură ${invoice.invoiceNumber || ""}`.trim()}
+                  filename={`Factura_${invoice.invoiceNumber || invoice.id}.pdf`}
+                />
               ) : (
                 <iframe
                   src={`${pdfUrl}#view=FitH`}

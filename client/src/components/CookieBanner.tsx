@@ -27,7 +27,7 @@ export default function CookieBanner() {
   if (!isVisible) return null;
 
   return (
-    <div className="fixed bottom-0 left-0 right-0 z-50 p-4 bg-white dark:bg-[#1c1c1e] border-t border-slate-200 dark:border-white/[0.10] shadow-[0_-4px_20px_-10px_rgba(0,0,0,0.1)] dark:shadow-[0_-8px_30px_-8px_rgba(0,0,0,0.65)] sm:p-5">
+    <div className="fixed bottom-0 left-0 right-0 max-md:bottom-[calc(env(safe-area-inset-bottom,0px)+84px)] max-md:left-3.5 max-md:right-3.5 max-md:rounded-[20px] max-md:border z-50 p-4 bg-white dark:bg-[#1c1c1e] border-t border-slate-200 dark:border-white/[0.10] shadow-[0_-4px_20px_-10px_rgba(0,0,0,0.1)] dark:shadow-[0_-8px_30px_-8px_rgba(0,0,0,0.65)] sm:p-5">
       <div className="max-w-[1400px] mx-auto flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <div className="flex gap-3.5 items-start min-w-0">
           <div className="p-2 bg-blue-50 dark:bg-blue-500/15 text-blue-600 dark:text-blue-400 rounded-full shrink-0">
