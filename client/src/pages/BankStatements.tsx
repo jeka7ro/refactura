@@ -46,6 +46,8 @@ import BankStatementPrintQueueModal, {
 import {
   groupStatementsByMonth,
   formatStatementPeriodLabel,
+  getStatementBalanceDifference,
+  cleanStatementNotes,
   type StatementSortColumn,
   type SortDirection,
 } from "@/lib/statementMonthGroups";
@@ -140,6 +142,27 @@ function formatMoney(val: number | null | undefined, currency = "RON"): string {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })} ${currency}`;
+}
+
+function formatSignedMoney(
+  val: number | null | undefined,
+  currency = "RON"
+): string {
+  if (val === null || val === undefined || isNaN(Number(val))) return "—";
+  const num = Math.round(Number(val) * 100) / 100;
+  const absFormatted = Math.abs(num).toLocaleString("ro-RO", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+  const sign = num > 0.004 ? "+" : num < -0.004 ? "-" : "";
+  return `${sign}${absFormatted} ${currency}`;
+}
+
+function formatAmountOnly(val: number): string {
+  return Math.abs(val).toLocaleString("ro-RO", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
 }
 
 function formatFileSize(bytes?: number | null): string {
@@ -913,6 +936,7 @@ export default function BankStatements() {
       saved === "bank" ||
       saved === "file" ||
       saved === "openingBalance" ||
+      saved === "difference" ||
       saved === "closingBalance"
     ) {
       return saved;
@@ -939,7 +963,10 @@ export default function BankStatements() {
       } else {
         setSortColumn(col);
         setSortDirection(
-          col === "date" || col === "openingBalance" || col === "closingBalance"
+          col === "date" ||
+            col === "openingBalance" ||
+            col === "difference" ||
+            col === "closingBalance"
             ? "desc"
             : "asc"
         );
@@ -1737,11 +1764,11 @@ export default function BankStatements() {
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2 flex-wrap ml-auto">
+                  <div className="flex items-center gap-1.5 flex-wrap ml-auto">
                     {group.accounts.map((acc) => (
                       <div
                         key={acc.key}
-                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full max-md:flex-wrap max-md:rounded-[14px] max-w-full bg-white dark:bg-[#2c2c2e] border border-black/[0.06] dark:border-white/[0.09] text-[11.5px] tabular-nums"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full max-md:flex-wrap max-md:rounded-[14px] max-w-full bg-white dark:bg-[#2c2c2e] border border-black/[0.06] dark:border-white/[0.09] text-[11px] tabular-nums"
                       >
                         <span className="font-semibold text-[#6e6e73] dark:text-[#98989d]">
                           {acc.bankName} ({acc.currency}):
@@ -1760,50 +1787,68 @@ export default function BankStatements() {
                         {acc.closingBalance !== null && (
                           <span className="text-[#6e6e73] dark:text-[#98989d]">
                             Final{" "}
-                            <strong className="font-bold text-emerald-600 dark:text-emerald-400">
+                            <strong className="font-bold text-[#1d1d1f] dark:text-[#f5f5f7]">
                               {formatMoney(acc.closingBalance, acc.currency)}
                             </strong>
+                          </span>
+                        )}
+                        {acc.openingBalance !== null && acc.closingBalance !== null && (
+                          <span
+                            className={`font-semibold ${
+                              acc.closingBalance - acc.openingBalance > 0.004
+                                ? "text-emerald-600 dark:text-emerald-400"
+                                : acc.closingBalance - acc.openingBalance < -0.004
+                                  ? "text-rose-600 dark:text-rose-400"
+                                  : "text-[#6e6e73] dark:text-[#98989d]"
+                            }`}
+                          >
+                            ({formatSignedMoney(
+                              acc.closingBalance - acc.openingBalance,
+                              acc.currency
+                            )})
                           </span>
                         )}
                       </div>
                     ))}
 
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handlePrintStatements(group.items);
-                      }}
-                      className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#3a3a3c] dark:text-[#ebebf5] cursor-pointer"
-                      title={`Printează separat extrasele din ${group.monthLabel}`}
-                      aria-label={`Printează separat extrasele din ${group.monthLabel}`}
-                    >
-                      <Printer className="w-3.5 h-3.5" aria-hidden="true" />
-                    </button>
+                    <div className="inline-flex items-center gap-1.5 shrink-0 ml-auto">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handlePrintStatements(group.items);
+                        }}
+                        className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#3a3a3c] dark:text-[#ebebf5] cursor-pointer"
+                        title={`Printează separat extrasele din ${group.monthLabel}`}
+                        aria-label={`Printează separat extrasele din ${group.monthLabel}`}
+                      >
+                        <Printer className="w-3.5 h-3.5" aria-hidden="true" />
+                      </button>
 
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        downloadMonthZip(group.monthKey, group.items);
-                      }}
-                      disabled={downloadingMonthZip === group.monthKey}
-                      className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#3a3a3c] dark:text-[#ebebf5] cursor-pointer disabled:opacity-50"
-                      title={`Descarcă arhiva ZIP (${group.monthLabel})`}
-                      aria-label={`Descarcă arhiva ZIP (${group.monthLabel})`}
-                    >
-                      {downloadingMonthZip === group.monthKey ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-                      ) : (
-                        <Package className="w-3.5 h-3.5" aria-hidden="true" />
-                      )}
-                    </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          downloadMonthZip(group.monthKey, group.items);
+                        }}
+                        disabled={downloadingMonthZip === group.monthKey}
+                        className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#3a3a3c] dark:text-[#ebebf5] cursor-pointer disabled:opacity-50"
+                        title={`Descarcă arhiva ZIP (${group.monthLabel})`}
+                        aria-label={`Descarcă arhiva ZIP (${group.monthLabel})`}
+                      >
+                        {downloadingMonthZip === group.monthKey ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                        ) : (
+                          <Package className="w-3.5 h-3.5" aria-hidden="true" />
+                        )}
+                      </button>
 
-                    <ChevronDown
-                      className={`w-4 h-4 text-[#6e6e73] dark:text-[#98989d] transition-transform duration-200 ${
-                        isCollapsed ? "-rotate-90" : "rotate-0"
-                      }`}
-                    />
+                      <ChevronDown
+                        className={`w-4 h-4 text-[#6e6e73] dark:text-[#98989d] transition-transform duration-200 ${
+                          isCollapsed ? "-rotate-90" : "rotate-0"
+                        }`}
+                      />
+                    </div>
                   </div>
                 </div>
 
@@ -1835,6 +1880,7 @@ export default function BankStatements() {
                         const isHighlighted =
                           highlightedStatementId !== null &&
                           Number(stmt.id) === Number(highlightedStatementId);
+                        const mobileDiff = getStatementBalanceDifference(stmt);
                         return (
                           <div
                             key={stmt.id}
@@ -1896,6 +1942,19 @@ export default function BankStatements() {
                                 <div className="text-[14px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7]">
                                   {formatMoney(stmt.closingBalance, stmt.currency)}
                                 </div>
+                                {mobileDiff !== null && (
+                                  <div
+                                    className={`text-[11.5px] font-semibold ${
+                                      mobileDiff > 0.004
+                                        ? "text-emerald-600 dark:text-emerald-400"
+                                        : mobileDiff < -0.004
+                                          ? "text-rose-600 dark:text-rose-400"
+                                          : "text-[#6e6e73] dark:text-[#98989d]"
+                                    }`}
+                                  >
+                                    {formatSignedMoney(mobileDiff, stmt.currency)}
+                                  </div>
+                                )}
                                 {stmt.openingBalance !== null && stmt.openingBalance !== undefined && (
                                   <div className="text-[11px] text-[#6e6e73] dark:text-[#98989d]">
                                     Inițial {formatMoney(stmt.openingBalance, stmt.currency)}
@@ -2039,7 +2098,7 @@ export default function BankStatements() {
                                         stmt.closingBalance !== null
                                           ? String(stmt.closingBalance)
                                           : "",
-                                      notes: stmt.notes || "",
+                                      notes: cleanStatementNotes(stmt.notes),
                                     });
                                   }}
                                   title="Editează detalii"
@@ -2070,7 +2129,7 @@ export default function BankStatements() {
                     <table className="w-full text-left border-collapse">
                       <thead className="bg-[#fafafa]/50 dark:bg-white/[0.015] border-b border-black/[0.05] dark:border-white/[0.07]">
                         <tr>
-                          <th className="px-3 py-2.5 w-10 text-center">
+                          <th className="px-2.5 py-2.5 w-9 text-center">
                             <input
                               type="checkbox"
                               aria-label={`Selectează toate extrasele din ${group.monthLabel}`}
@@ -2083,7 +2142,7 @@ export default function BankStatements() {
                               className="w-4 h-4 rounded border-slate-300 dark:border-slate-600 dark:bg-slate-800 text-primary cursor-pointer"
                             />
                           </th>
-                          <th className="px-2.5 py-2.5 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] w-10 text-center">
+                          <th className="px-1.5 py-2.5 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] w-8 text-center">
                             Nr.
                           </th>
                           <th
@@ -2097,7 +2156,7 @@ export default function BankStatements() {
                               }
                             }}
                             title="Sortează după dată / perioadă"
-                            className="px-3.5 py-2.5 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] hover:text-[#1d1d1f] dark:hover:text-[#f5f5f7] whitespace-nowrap cursor-pointer select-none group transition-colors"
+                            className="px-2 2xl:px-3.5 py-2.5 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] hover:text-[#1d1d1f] dark:hover:text-[#f5f5f7] whitespace-nowrap cursor-pointer select-none group transition-colors"
                           >
                             <span className="inline-flex items-center gap-1">
                               <span>Dată / Perioadă</span>
@@ -2115,7 +2174,7 @@ export default function BankStatements() {
                               }
                             }}
                             title="Sortează după bancă și cont IBAN"
-                            className="px-3.5 py-2.5 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] hover:text-[#1d1d1f] dark:hover:text-[#f5f5f7] whitespace-nowrap cursor-pointer select-none group transition-colors"
+                            className="px-2 2xl:px-3.5 py-2.5 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] hover:text-[#1d1d1f] dark:hover:text-[#f5f5f7] whitespace-nowrap cursor-pointer select-none group transition-colors"
                           >
                             <span className="inline-flex items-center gap-1">
                               <span>Bancă & Cont IBAN</span>
@@ -2133,7 +2192,7 @@ export default function BankStatements() {
                               }
                             }}
                             title="Sortează după fișierul original"
-                            className="px-3.5 py-2.5 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] hover:text-[#1d1d1f] dark:hover:text-[#f5f5f7] whitespace-nowrap cursor-pointer select-none group transition-colors"
+                            className="px-2 2xl:px-3.5 py-2.5 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] hover:text-[#1d1d1f] dark:hover:text-[#f5f5f7] whitespace-nowrap cursor-pointer select-none group transition-colors"
                           >
                             <span className="inline-flex items-center gap-1">
                               <span>Fișier original</span>
@@ -2151,11 +2210,29 @@ export default function BankStatements() {
                               }
                             }}
                             title="Sortează după soldul inițial"
-                            className="px-3.5 py-2.5 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] hover:text-[#1d1d1f] dark:hover:text-[#f5f5f7] text-right whitespace-nowrap cursor-pointer select-none group transition-colors"
+                            className="px-2 2xl:px-3.5 py-2.5 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] hover:text-[#1d1d1f] dark:hover:text-[#f5f5f7] text-right whitespace-nowrap cursor-pointer select-none group transition-colors"
                           >
                             <span className="inline-flex items-center justify-end gap-1">
                               <span>Sold inițial</span>
                               {renderSortIcon("openingBalance")}
+                            </span>
+                          </th>
+                          <th
+                            aria-sort={getAriaSort("difference")}
+                            tabIndex={0}
+                            onClick={() => handleSortColumn("difference")}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" || e.key === " ") {
+                                e.preventDefault();
+                                handleSortColumn("difference");
+                              }
+                            }}
+                            title="Sortează după diferența de sold (intrări / ieșiri)"
+                            className="px-2 2xl:px-3.5 py-2.5 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] hover:text-[#1d1d1f] dark:hover:text-[#f5f5f7] text-right whitespace-nowrap cursor-pointer select-none group transition-colors"
+                          >
+                            <span className="inline-flex items-center justify-end gap-1">
+                              <span>Diferență</span>
+                              {renderSortIcon("difference")}
                             </span>
                           </th>
                           <th
@@ -2169,14 +2246,14 @@ export default function BankStatements() {
                               }
                             }}
                             title="Sortează după soldul final"
-                            className="px-3.5 py-2.5 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] hover:text-[#1d1d1f] dark:hover:text-[#f5f5f7] text-right whitespace-nowrap cursor-pointer select-none group transition-colors"
+                            className="px-2 2xl:px-3.5 py-2.5 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] hover:text-[#1d1d1f] dark:hover:text-[#f5f5f7] text-right whitespace-nowrap cursor-pointer select-none group transition-colors"
                           >
                             <span className="inline-flex items-center justify-end gap-1">
                               <span>Sold final</span>
                               {renderSortIcon("closingBalance")}
                             </span>
                           </th>
-                          <th className="px-3.5 py-2.5 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] text-right whitespace-nowrap">
+                          <th className="px-2.5 2xl:px-3.5 py-2.5 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] text-right whitespace-nowrap">
                             Acțiuni
                           </th>
                         </tr>
@@ -2189,6 +2266,12 @@ export default function BankStatements() {
                           const isHighlighted =
                             highlightedStatementId !== null &&
                             Number(stmt.id) === Number(highlightedStatementId);
+                          const stmtDiff = getStatementBalanceDifference(stmt);
+                          const stmtCredit = Number(stmt.totalCredit || 0);
+                          const stmtDebit = Number(stmt.totalDebit || 0);
+                          const hasMixedFlow =
+                            stmtCredit > 0.004 && stmtDebit > 0.004;
+                          const displayNotes = cleanStatementNotes(stmt.notes);
                           return (
                             <tr
                               key={stmt.id}
@@ -2211,7 +2294,7 @@ export default function BankStatements() {
                                     : "hover:bg-[#f5f5f7]/80 dark:hover:bg-white/[0.035]"
                               }`}
                             >
-                              <td className="px-3 py-3 w-10 text-center">
+                              <td className="px-2.5 py-3 w-9 text-center">
                                 <input
                                   type="checkbox"
                                   aria-label={`Selectează extrasul ${stmt.fileName}`}
@@ -2220,11 +2303,11 @@ export default function BankStatements() {
                                   className="w-4 h-4 rounded border-slate-300 dark:border-slate-600 dark:bg-slate-800 text-primary cursor-pointer"
                                 />
                               </td>
-                              <td className="px-2.5 py-3 text-center text-[12px] text-[#8e8e93] tabular-nums">
+                              <td className="px-1.5 py-3 text-center text-[12px] text-[#8e8e93] tabular-nums">
                                 {idx + 1}
                               </td>
-                              <td className="px-3.5 py-3 whitespace-nowrap tabular-nums">
-                                <div className="text-[13.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">
+                              <td className="px-2 2xl:px-3.5 py-3 whitespace-nowrap tabular-nums">
+                                <div className="text-[13px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">
                                   {formatStatementPeriodLabel(
                                     stmt.periodStart,
                                     stmt.periodEnd,
@@ -2232,12 +2315,12 @@ export default function BankStatements() {
                                   )}
                                 </div>
                                 {stmt.statementNumber && (
-                                  <div className="text-[11.5px] text-[#6e6e73] dark:text-[#98989d] mt-0.5">
+                                  <div className="text-[11px] text-[#6e6e73] dark:text-[#98989d] mt-0.5">
                                     Extras #{stmt.statementNumber}
                                   </div>
                                 )}
                               </td>
-                              <td className="px-3.5 py-3 max-w-[235px]">
+                              <td className="px-2 2xl:px-3.5 py-3 max-w-[185px] 2xl:max-w-[225px]">
                                 <div className="flex items-center gap-2">
                                   <span className="text-[13.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] truncate">
                                     {stmt.bankName}
@@ -2266,7 +2349,7 @@ export default function BankStatements() {
                                   </div>
                                 )}
                               </td>
-                              <td className="px-3.5 py-3 max-w-[205px]">
+                              <td className="px-2 2xl:px-3.5 py-3 max-w-[160px] 2xl:max-w-[225px]">
                                 <div className="flex items-center gap-2 min-w-0">
                                   {String(stmt.fileType || "").toLowerCase() === "psd2" ? (
                                     <Landmark className="w-4 h-4 text-[#1d1d1f] dark:text-[#f5f5f7] shrink-0" />
@@ -2301,19 +2384,49 @@ export default function BankStatements() {
                                               : "facturi bifate"
                                           }`
                                         : ""}
-                                      {stmt.notes ? ` · ${stmt.notes}` : ""}
+                                      {displayNotes ? ` · ${displayNotes}` : ""}
                                     </div>
                                   </div>
                                 </div>
                               </td>
-                              <td className="px-3.5 py-3 text-right text-[13px] text-[#6e6e73] dark:text-[#98989d] tabular-nums whitespace-nowrap">
+                              <td className="px-2 2xl:px-3.5 py-3 text-right text-[13px] text-[#6e6e73] dark:text-[#98989d] tabular-nums whitespace-nowrap">
                                 {formatMoney(stmt.openingBalance, stmt.currency)}
                               </td>
-                              <td className="px-3.5 py-3 text-right text-[13.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] tabular-nums whitespace-nowrap">
+                              <td className="px-2 2xl:px-3.5 py-3 text-right tabular-nums whitespace-nowrap">
+                                {stmtDiff !== null ? (
+                                  <div>
+                                    <div
+                                      className={`text-[13px] font-semibold ${
+                                        stmtDiff > 0.004
+                                          ? "text-emerald-600 dark:text-emerald-400"
+                                          : stmtDiff < -0.004
+                                            ? "text-rose-600 dark:text-rose-400"
+                                            : "text-[#6e6e73] dark:text-[#98989d]"
+                                      }`}
+                                    >
+                                      {formatSignedMoney(stmtDiff, stmt.currency)}
+                                    </div>
+                                    {hasMixedFlow && (
+                                      <div className="text-[10.5px] text-[#8e8e93] mt-0.5">
+                                        <span className="text-emerald-600 dark:text-emerald-400">
+                                          +{formatAmountOnly(stmtCredit)}
+                                        </span>
+                                        {" · "}
+                                        <span className="text-rose-600 dark:text-rose-400">
+                                          -{formatAmountOnly(stmtDebit)}
+                                        </span>
+                                      </div>
+                                    )}
+                                  </div>
+                                ) : (
+                                  <span className="text-[13px] text-[#8e8e93]">—</span>
+                                )}
+                              </td>
+                              <td className="px-2 2xl:px-3.5 py-3 text-right text-[13px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] tabular-nums whitespace-nowrap">
                                 {formatMoney(stmt.closingBalance, stmt.currency)}
                               </td>
-                              <td className="px-3.5 py-3 text-right whitespace-nowrap">
-                                <div className="inline-flex items-center justify-end gap-1.5">
+                              <td className="px-2.5 2xl:px-3.5 py-3 text-right whitespace-nowrap">
+                                <div className="inline-flex items-center justify-end gap-1">
                                   {isZip && (
                                     <button
                                       type="button"
@@ -2401,7 +2514,7 @@ export default function BankStatements() {
                                           stmt.closingBalance !== null
                                             ? String(stmt.closingBalance)
                                             : "",
-                                        notes: stmt.notes || "",
+                                        notes: cleanStatementNotes(stmt.notes),
                                       });
                                     }}
                                     title="Editează detalii"

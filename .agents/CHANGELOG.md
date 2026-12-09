@@ -1,5 +1,16 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-09 21:14 — Adăugare coloană sortabilă `Diferență` (intrări / ieșiri din sold) și eliminare text redundant `Sincronizat automat prin Open Banking PSD2` în `Extrase de Cont`
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **Coloană sortabilă `Diferență` și diferență lunară pe cont (`client/src/pages/BankStatements.tsx`, `client/src/lib/statementMonthGroups.ts`):**
+    - Adăugată coloana sortabilă **`Diferență`** între `Sold inițial` și `Sold final` (afișând cu semn și culoare semantică `+` verde / `-` roșu suma exactă intrată sau ieșită din sold, plus detalierea `+intrări · -ieșiri` atunci când un extras conține ambele sensuri în aceeași zi), vizibilă atât în tabelul Desktop, cât și pe cardurile mobile și în pilulele lunare ale conturilor din antet (`Inițial 4.366,69 RON → Final 1.531,11 RON (-2.835,58 RON)`).
+  - **Eliminare text redundant `Sincronizat automat prin Open Banking PSD2` (`client/src/lib/statementMonthGroups.ts`, `client/src/pages/BankStatements.tsx`, `client/src/pages/AccountantPortal.tsx`, `server/openBankingService.ts`):**
+    - Eliminat textul automat `Sincronizat automat prin Open Banking PSD2` din coloana `Fișier original` (inclusiv pentru toate extrasele existente prin `cleanStatementNotes`, păstrând intacte eventualele observații scrise manual) și oprit din `openBankingService.ts` la sincronizările noi, compactând fiecare rând la o singură linie curată (`PSD2 · 1 tranzacție`).
+- **Fișiere:** `client/src/lib/statementMonthGroups.ts`, `client/src/pages/BankStatements.tsx`, `client/src/pages/AccountantPortal.tsx`, `server/openBankingService.ts`, `server/externalAndStatements.test.ts`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npx vitest run` (`44/44` passed), `npm run build` (`0` erori) și verificare Playwright live pe `/extrase-cont` (`1440×900`, `1280×800`, `440×956`, `0` overflow).
+
 ### 2026-12-09 20:56 — Sortare descrescătoare implicită și sortare interactivă la click pe coloane în `Extrase de Cont` și `Evidență Bancă`
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

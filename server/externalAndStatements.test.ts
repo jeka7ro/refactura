@@ -18,6 +18,8 @@ import {
 import {
   groupStatementsByMonth,
   sortStatementItems,
+  getStatementBalanceDifference,
+  cleanStatementNotes,
 } from "../client/src/lib/statementMonthGroups";
 import {
   detectPartnerCountry,
@@ -646,6 +648,20 @@ describe("External Non-SPV Invoice & Bank Statement Parsers", () => {
         (i) => `${i.currency}:${i.periodEnd}`
       )
     ).toEqual(["RON:2026-12-09", "RON:2026-12-01", "EUR:2026-12-03"]);
+
+    // Balance difference calculation & sorting + PSD2 boilerplate note cleanup
+    expect(getStatementBalanceDifference(sample[0])).toBe(-1000);
+    expect(getStatementBalanceDifference(sample[1])).toBe(-979.2);
+    expect(getStatementBalanceDifference(sample[2])).toBe(-49);
+    expect(
+      sortStatementItems(sample, "difference", "desc").map((i) => i.id)
+    ).toEqual([3, 2, 1]);
+    expect(
+      cleanStatementNotes("Sincronizat automat prin Open Banking PSD2")
+    ).toBe("");
+    expect(cleanStatementNotes("Notă manuală contabilă")).toBe(
+      "Notă manuală contabilă"
+    );
   });
 
   it("normalizes only explicitly provided fields in buildBulkBankStatementPatch", () => {

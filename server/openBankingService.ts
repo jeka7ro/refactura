@@ -1631,7 +1631,7 @@ export async function syncOpenBankingConnection(
               fileName,
               fileType: "psd2",
               fileSize: null,
-              notes: "Sincronizat automat prin Open Banking PSD2",
+              notes: null,
             });
             statementId = Number((insStmt as any).insertId);
             if (dayTxs.length > 0) {

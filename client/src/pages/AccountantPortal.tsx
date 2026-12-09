@@ -41,6 +41,7 @@ import {
   groupStatementsByMonth,
   formatStatementMonthLabel,
   formatStatementPeriodLabel,
+  cleanStatementNotes,
 } from "@/lib/statementMonthGroups";
 import {
   Select,
@@ -1004,7 +1005,7 @@ export default function AccountantPortal() {
       "Sold Inițial": st.openingBalance ?? "",
       "Sold Final": st.closingBalance ?? "",
       "Fișier Original": st.fileName,
-      Observații: st.notes || "",
+      Observații: cleanStatementNotes(st.notes),
     }));
     const ws = XLSX.utils.json_to_sheet(rows);
     ws["!cols"] = [
@@ -2915,9 +2916,9 @@ export default function AccountantPortal() {
                                         >
                                           {st.fileName}
                                         </div>
-                                        {st.notes && (
+                                        {cleanStatementNotes(st.notes) && (
                                           <div className="text-[11px] text-[#8e8e93] truncate mt-0.5">
-                                            {st.notes}
+                                            {cleanStatementNotes(st.notes)}
                                           </div>
                                         )}
                                       </td>

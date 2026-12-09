@@ -20,6 +20,7 @@ export type StatementSortColumn =
   | "bank"
   | "file"
   | "openingBalance"
+  | "difference"
   | "closingBalance";
 
 export type SortDirection = "asc" | "desc";
@@ -71,6 +72,56 @@ const STATEMENT_CURRENCY_ORDER: Record<string, number> = {
   GBP: 3,
   CHF: 4,
 };
+
+export function cleanStatementNotes(notes?: string | null): string {
+  const trimmed = String(notes || "").trim();
+  if (!trimmed) return "";
+  if (/^sincronizat automat prin open banking(\s+psd2)?\.?$/i.test(trimmed)) {
+    return "";
+  }
+  return trimmed;
+}
+
+export function getStatementBalanceDifference(
+  stmt: Record<string, any>
+): number | null {
+  const hasOpen =
+    stmt.openingBalance !== null &&
+    stmt.openingBalance !== undefined &&
+    stmt.openingBalance !== "" &&
+    !isNaN(Number(stmt.openingBalance));
+  const hasClose =
+    stmt.closingBalance !== null &&
+    stmt.closingBalance !== undefined &&
+    stmt.closingBalance !== "" &&
+    !isNaN(Number(stmt.closingBalance));
+  if (hasOpen && hasClose) {
+    return (
+      Math.round(
+        (Number(stmt.closingBalance) - Number(stmt.openingBalance)) * 100
+      ) / 100
+    );
+  }
+
+  const hasCredit =
+    stmt.totalCredit !== null &&
+    stmt.totalCredit !== undefined &&
+    stmt.totalCredit !== "" &&
+    !isNaN(Number(stmt.totalCredit));
+  const hasDebit =
+    stmt.totalDebit !== null &&
+    stmt.totalDebit !== undefined &&
+    stmt.totalDebit !== "" &&
+    !isNaN(Number(stmt.totalDebit));
+  if (hasCredit || hasDebit) {
+    const cr = hasCredit ? Number(stmt.totalCredit) : 0;
+    const db = hasDebit ? Number(stmt.totalDebit) : 0;
+    if (cr !== 0 || db !== 0) {
+      return Math.round((cr - db) * 100) / 100;
+    }
+  }
+  return null;
+}
 
 function getCurrencySortRank(currency?: string | null): number {
   const cur = String(currency || "RON").trim().toUpperCase();
@@ -142,11 +193,19 @@ export function sortStatementItems<T extends Record<string, any>>(
       return compareStatementDatesDesc(a, b);
     }
 
-    // "openingBalance" | "closingBalance"
+    // "openingBalance" | "difference" | "closingBalance"
     const rawA =
-      column === "openingBalance" ? a.openingBalance : a.closingBalance;
+      column === "difference"
+        ? getStatementBalanceDifference(a)
+        : column === "openingBalance"
+          ? a.openingBalance
+          : a.closingBalance;
     const rawB =
-      column === "openingBalance" ? b.openingBalance : b.closingBalance;
+      column === "difference"
+        ? getStatementBalanceDifference(b)
+        : column === "openingBalance"
+          ? b.openingBalance
+          : b.closingBalance;
     const aHas =
       rawA !== null &&
       rawA !== undefined &&
