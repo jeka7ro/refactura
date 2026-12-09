@@ -81,6 +81,7 @@ import FacturiRecurentePlatiPage from "@/pages/FacturiRecurentePlatiPage";
 import BonuriDeconturiPage from "@/pages/BonuriDeconturiPage";
 import ETransportPage from "@/pages/ETransportPage";
 import MultiGestiunePage from "@/pages/MultiGestiunePage";
+import TarifeAbonamentePage from "@/pages/TarifeAbonamentePage";
 
 import CookieBanner from "@/components/CookieBanner";
 import Terms from "@/pages/legal/Terms";
@@ -468,6 +469,11 @@ function Router() {
       <Route path="/automatizari-plati">
         <DashboardLayout>
           <FacturiRecurentePlatiPage />
+        </DashboardLayout>
+      </Route>
+      <Route path="/tarife-abonamente">
+        <DashboardLayout>
+          <TarifeAbonamentePage />
         </DashboardLayout>
       </Route>
       <Route path="/bonuri-deconturi">

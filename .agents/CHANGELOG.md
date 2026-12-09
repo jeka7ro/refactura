@@ -1,5 +1,20 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-09 16:56 — Pagină dedicată `Tarife Abonamente` (`/tarife-abonamente`) pre-populată automat din facturile reale active și conectată ca bază unică de calcul per client în `Emite Factură`, `Abonamente Recurente` și `Proforme & Avize`
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **Tabel dedicat multi-tenant `clientSubscriptionTariffs` + Pre-populare automată din facturile reale (`server/subscriptionTariffsService.ts`, `server/subscriptionTariffsRouter.ts`):**
+    - Creat modulul de administrare a tarifelor de abonament per client (serviciu, mențiune opțională de contract, cantitate, U.M., tarif unitar și monedă de bază `EUR`/`RON`/`USD`/`GBP`, monedă de facturare `RON la curs BNR` sau `direct în EUR`, cotă TVA, perioadă de facturare `Zilnic`/`Săptămânal`/`La 2 săptămâni`/`Lunar`/`La 2 luni`/`Trimestrial`/`Semestrial`/`Anual`, zi de emitere și limbă perioadă `RO`/`EN`).
+    - Pre-populat automat (fără date fake și excluzând facturile anulate/stornate sau denumirile vechi înlocuite) cei **6 clienți activi și cele 9 servicii reale** din facturile emise (`1.800,00 EUR / lună`).
+  - **Sursă unică de adevăr în toată aplicația (`server/routers.ts`, `server/billingAutomationService.ts`, `client/src/pages/{EmitInvoice.tsx,FacturiRecurentePlatiPage.tsx,ProformeAvizePage.tsx}`):**
+    - `emittedInvoice.clientProducts` și `products.list` citesc prioritar direct din `clientSubscriptionTariffs`, iar `executeRecurringTemplateNow` preia live la fiecare emitere cantitatea, tariful în EUR/RON și descrierea actualizată din `clientSubscriptionTariffs`.
+    - Adăugat emitere 1-click din `Tarife Abonamente` către `/facturi-emise-nou/new?prefillTariffs=1` (cu pre-completarea automată a liniilor, cursului BNR și lunii curente) și sincronizare 1-click către `Abonamente Recurente`.
+  - **Pagină nouă Apple HIG `TarifeAbonamentePage.tsx` (`/tarife-abonamente`) + meniu `Facturi` (`client/src/App.tsx`, `client/src/components/DashboardLayout.tsx`, `GLOSSARY.md`):**
+    - Vedere grupată pe client și vedere tabelară, carduri KPI (`Clienți cu abonament activ`, `Bază lunară EUR`, `Echivalent RON BNR`, `Regim facturare`), previzualizare live a liniei de factură în modal și exclusiv butoane circulare icon-only (`36×36px` / `32×32px`, zero text pe butoanele de acțiune, zero subtitlu contor sub `<h1>`, zero pop-up-uri native).
+- **Fișiere:** `server/{subscriptionTariffsService.ts,subscriptionTariffsRouter.ts,routers.ts,billingAutomationService.ts,billingAutomationRouter.ts,smartbillParityModules.test.ts}`, `client/src/{App.tsx,components/DashboardLayout.tsx,pages/TarifeAbonamentePage.tsx,pages/EmitInvoice.tsx,pages/FacturiRecurentePlatiPage.tsx}`, `GLOSSARY.md`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npx vitest run` (`37/37` passed), `npm run build` (`0` erori) și verificare Playwright end-to-end pe `/tarife-abonamente` + `/facturi-emise-nou/new` pe Desktop (`1440×900`), iPhone 17 Pro Max PWA (`440×956` Dark Mode) și `320×568` (`0` overflow, `0` `pageerror`), fără `git push`.
+
 ### 2026-12-09 16:34 — Perioadă de abonament complet configurabilă (`Zilnic`, `Săptămânal`, `La 2 săptămâni`, `Lunar`, `La 2 luni`, `Trimestrial`, `Semestrial`, `Anual`) cu selector `Ziua săptămânii` și adaptare automată a perioadei în descrierea facturii
 - **Autor:** Antigravity
 - **Ce s-a făcut:**
@@ -24,6 +39,29 @@
 - **Fișiere:** `client/src/pages/{FacturiRecurentePlatiPage.tsx,ProformeAvizePage.tsx,EmitInvoice.tsx}`, `server/{billingAutomationService.ts,billingAutomationRouter.ts,routers.ts,smartbillParityModules.test.ts}`, `.agents/CHANGELOG.md`
 - **Ramură / Commit:** `main` (commit local)
 - **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npx vitest run` (`35/35` passed), `npm run build` (`0` erori) și verificare Playwright live cu `CIS REAL EVOLUTION S.R.L. (RO23739712)` pe `/automatizari-plati` și `/proforme-avize` (Desktop `1440×900` + iPhone 17 Pro Max PWA `440×956`, Light & Dark Mode, `0` overflow, `0` `pageerror`), fără `git push`.
+
+### 2026-12-09 16:26 — Produse per client + catalog general cu luna curentă de abonament și prețuri contractuale în EUR (conversie automată BNR) în Abonamente Recurente și Proforme & Avize + buton circular icon-only `+` la adăugare linie
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **Abonamente Recurente (`client/src/pages/FacturiRecurentePlatiPage.tsx`, `server/billingAutomationService.ts`, `server/billingAutomationRouter.ts`):**
+    - Integrat `trpc.emittedInvoice.clientProducts` + `trpc.products.list` în modalul **Abonament recurent** (atât ca panou de selecție rapidă `Produse pentru <Client>` imediat după alegerea clientului, cât și ca dropdown la click/căutare în `Descriere serviciu / produs...`, cu comutare `Vezi tot catalogul`), identic cu `EmitInvoice.tsx`.
+    - Adaptat automat luna și anul din denumirea produsului la luna din `Următoarea emitere` (`adaptRecurringDescriptionMonth`, ex. `Abonament lunar servicii Smart QR Pontaj - Decembrie 2026`), completat automat `Titlu abonament` (dacă este gol), `UM` (ex. `pers`), `TVA %` și prețul calculat din baza contractuală în EUR la cursul BNR al zilei (`200,00 EUR × 5,3494 = 1.069,88 RON`, sau `200` direct când `Monedă contract = EUR`).
+    - Salvat `baseForeignCurrency` și `baseForeignPrice` pe liniile șablonului recurent astfel încât `executeRecurringTemplateNow` să recalculeze automat în fiecare lună viitoare prețul în `RON` la cursul oficial BNR din ziua emiterii și să înscrie mențiunea de curs BNR pe factură.
+    - Înlocuit butonul cu text `+ Linie` din antetul secțiunii `Linii produse / servicii` cu buton rotund icon-only (`w-8 h-8 rounded-full`, zero text).
+  - **Proforme & Avize (`client/src/pages/ProformeAvizePage.tsx`) și Catalog General (`server/routers.ts`, `client/src/pages/EmitInvoice.tsx`):**
+    - Integrat același dropdown `Produse pentru <Client>` + `Vezi tot catalogul` cu luna curentă, unitatea `pers` și conversie dinamică EUR → RON la cursul BNR (+ notă automată de curs BNR în `Observații`) în editorul de **Proforme & Avize**.
+    - Îmbogățit `products.list` pe server cu prețurile de bază în EUR/USD/GBP extrase din facturile emise ale tenantului (29 produse cu bază EUR), disponibile acum și la navigarea în `Vezi tot catalogul`.
+- **Fișiere:** `client/src/pages/{FacturiRecurentePlatiPage.tsx,ProformeAvizePage.tsx,EmitInvoice.tsx}`, `server/{billingAutomationService.ts,billingAutomationRouter.ts,routers.ts,smartbillParityModules.test.ts}`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npx vitest run` (`35/35` passed), `npm run build` (`0` erori) și verificare Playwright live cu `CIS REAL EVOLUTION S.R.L. (RO23739712)` pe `/automatizari-plati` și `/proforme-avize` (Desktop `1440×900` + iPhone 17 Pro Max PWA `440×956`, Light & Dark Mode, `0` overflow, `0` `pageerror`), fără `git push`.
+
+### 2026-12-09 16:06 — Eliminare buton `✨` și texte / dublu `+` din butoanele de acțiune de pe anteturile tuturor paginilor noi (exclusiv butoane circulare icon-only `36×36px`, identic cu `Extrase de Cont`)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - Eliminat complet butonul inutil `✨` (`Sparkles`) din `ProformeAvizePage.tsx` și scos textele + dublul `+` (`+ + Proformă nouă`, `+ + Emite Chitanță` etc.) de pe toate butoanele de acțiune din antet și bare în `ProformeAvizePage.tsx`, `CasaChitantePage.tsx`, `FacturiRecurentePlatiPage.tsx`, `BonuriDeconturiPage.tsx`, `ETransportPage.tsx`, `MultiGestiunePage.tsx`, `EcommerceConnectorsCard.tsx` și `InvoicePartialPaymentsModal.tsx`, lăsând exclusiv butoane rotunde icon-only (`w-9 h-9 rounded-full` / `w-8 h-8 rounded-full` cu `title` și `aria-label`).
+- **Fișiere:** `client/src/pages/{ProformeAvizePage.tsx,CasaChitantePage.tsx,FacturiRecurentePlatiPage.tsx,BonuriDeconturiPage.tsx,ETransportPage.tsx,MultiGestiunePage.tsx}`, `client/src/components/{EcommerceConnectorsCard.tsx,InvoicePartialPaymentsModal.tsx}`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npm run build` (`0` erori) și verificare Playwright pe toate cele 6 pagini noi (`text: ""`, `w: 36, h: 36`, `0` `pageerror`), fără `git push`.
 
 ### 2026-12-09 16:06 — Eliminare buton `✨` și texte / dublu `+` din butoanele de acțiune de pe anteturile tuturor paginilor noi (exclusiv butoane circulare icon-only `36×36px`, identic cu `Extrase de Cont`)
 - **Autor:** Antigravity

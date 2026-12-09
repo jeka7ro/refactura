@@ -14,6 +14,7 @@ import { openBankingRouter } from "./openBankingRouter";
 import { commercialDocsRouter } from "./commercialDocsRouter";
 import { billingAutomationRouter } from "./billingAutomationRouter";
 import { fiscalAndTransportRouter } from "./fiscalReceiptsAndETransportRouter";
+import { subscriptionTariffsRouter } from "./subscriptionTariffsRouter";
 import { z } from "zod";
 import { generateReInvoicePDF } from "./pdf";
 import {
@@ -3844,6 +3845,36 @@ export const appRouter = router({
           }
         >();
 
+        // Authoritative source 1: Tarife Abonamente (clientSubscriptionTariffs)
+        try {
+          const { listTenantSubscriptionTariffs, formatTariffInvoiceDescription } =
+            await import("./subscriptionTariffsService");
+          const activeTariffs = await listTenantSubscriptionTariffs(db, tenantId);
+          for (const t of activeTariffs) {
+            if (!t.isActive) continue;
+            if (
+              t.tariffCurrency === "EUR" ||
+              t.tariffCurrency === "USD" ||
+              t.tariffCurrency === "GBP"
+            ) {
+              const tKey = canonicalizeRecurringProductKey(
+                formatTariffInvoiceDescription(t)
+              );
+              const sKey = canonicalizeRecurringProductKey(t.serviceName);
+              const entry = {
+                baseForeignCurrency: t.tariffCurrency,
+                baseForeignPrice: t.unitPrice,
+                historicalRate: null,
+                lastInvoiceNumber: "Tarif abonament",
+              };
+              if (tKey && !foreignByKey.has(tKey)) foreignByKey.set(tKey, entry);
+              if (sKey && !foreignByKey.has(sKey)) foreignByKey.set(sKey, entry);
+            }
+          }
+        } catch {
+          // non-blocking fallback to historical invoices
+        }
+
         for (const inv of validInvs) {
           const bnrInfo = extractHistoricalBnrRateFromNotes(inv.notes);
           const invCur = String(inv.currency || "RON").toUpperCase();
@@ -4290,6 +4321,19 @@ export const appRouter = router({
 
         if (!input.clientId && !normCui && !normName) {
           return { products: [], latestInvoice: null };
+        }
+
+        // Primary Single Source of Truth: Tarife Abonamente (clientSubscriptionTariffs)
+        const { getConfiguredClientTariffsAsProducts } = await import(
+          "./subscriptionTariffsService"
+        );
+        const configuredTariffs = await getConfiguredClientTariffsAsProducts(
+          db,
+          tenantId,
+          input
+        );
+        if (configuredTariffs && configuredTariffs.products.length > 0) {
+          return configuredTariffs;
         }
 
         const allTenantInvoices = await db
@@ -8848,6 +8892,7 @@ export const appRouter = router({
   commercialDocs: commercialDocsRouter,
   billingAutomation: billingAutomationRouter,
   fiscalAndTransport: fiscalAndTransportRouter,
+  subscriptionTariffs: subscriptionTariffsRouter,
 
 });
 

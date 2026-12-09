@@ -28,6 +28,11 @@ import {
   verifyShopifyHmac,
   verifyWooCommerceHmac,
 } from "./fiscalReceiptsAndETransportService";
+import {
+  decomposeInvoiceDescriptionToTariff,
+  formatTariffInvoiceDescription,
+  mapTariffToClientProductCandidate,
+} from "./subscriptionTariffsService";
 
 describe("SmartBill-Parity Fiscal, Automation, e-Transport & Multi-Tenant Modules", () => {
   it("allocates isolated per-series document numbers cleanly", () => {
@@ -146,6 +151,82 @@ describe("SmartBill-Parity Fiscal, Automation, e-Transport & Multi-Tenant Module
       adaptRecurringDescriptionPeriod(weeklyContract, "2026-12-09", "monthly")
         .updatedDescription
     ).toBe(withContract);
+  });
+
+  it("decomposes historical invoice descriptions into clean subscription tariffs and formats invoice lines as single source of truth", () => {
+    const hangan = decomposeInvoiceDescriptionToTariff(
+      "Servicii ecrane digitale - Decembrie 2026 - Contract Nr. 10 din data de 10.10.2026"
+    );
+    expect(hangan.serviceName).toBe("Servicii ecrane digitale");
+    expect(hangan.contractRef).toBe("Contract Nr. 10 din data de 10.10.2026");
+    expect(hangan.autoAppendPeriod).toBe(true);
+
+    const formattedJan = formatTariffInvoiceDescription(
+      {
+        serviceName: hangan.serviceName,
+        contractRef: hangan.contractRef,
+        frequency: "monthly",
+        autoAppendPeriod: true,
+        periodStyle: hangan.periodStyle,
+        periodLanguage: hangan.periodLanguage,
+      },
+      "2027-01-07"
+    );
+    expect(formattedJan).toBe(
+      "Servicii ecrane digitale - Ianuarie 2027 - Contract Nr. 10 din data de 10.10.2026"
+    );
+
+    const davide = decomposeInvoiceDescriptionToTariff(
+      "ERP Software Subscription – December 2026"
+    );
+    expect(davide.serviceName).toBe("ERP Software Subscription");
+    expect(davide.periodLanguage).toBe("en");
+    expect(
+      formatTariffInvoiceDescription(
+        {
+          serviceName: davide.serviceName,
+          contractRef: null,
+          frequency: "monthly",
+          autoAppendPeriod: true,
+          periodStyle: davide.periodStyle,
+          periodLanguage: "en",
+        },
+        "2027-02-07"
+      )
+    ).toBe("ERP Software Subscription - February 2027");
+
+    const candidate = mapTariffToClientProductCandidate(
+      {
+        id: 1,
+        tenantId: 1,
+        clientId: 451,
+        clientName: "CIS REAL EVOLUTION S.R.L.",
+        clientCUI: "RO23739712",
+        serviceName: "Abonament lunar servicii Smart QR Pontaj",
+        contractRef: null,
+        quantity: 1,
+        unit: "pers",
+        unitPrice: 200,
+        tariffCurrency: "EUR",
+        billingCurrency: "RON",
+        vatRate: 21,
+        frequency: "monthly",
+        billingDay: 7,
+        autoAppendPeriod: true,
+        periodStyle: "dash_period",
+        periodLanguage: "ro",
+        isActive: true,
+        sourceInvoiceNumber: "FACT-0024",
+        notes: null,
+        sortOrder: 1,
+      },
+      "2026-12-09",
+      5.3494
+    );
+    expect(candidate.baseForeignCurrency).toBe("EUR");
+    expect(candidate.baseForeignPrice).toBe(200);
+    expect(candidate.lastUnitPrice).toBe(1069.88);
+    expect(candidate.unit).toBe("pers");
   });
 
   it("preserves EUR contractual base prices on recurring template lines and adapts subscription month dynamically", () => {

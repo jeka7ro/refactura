@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { Link, useLocation } from "wouter";
 import {
   Banknote,
   BellRing,
@@ -63,6 +64,7 @@ type AutomationTab = "recurring" | "reminders" | "suppliers";
 
 interface RecurringLineDraft {
   uid: string;
+  tariffId?: number | null;
   description: string;
   quantity: string;
   unit: string;
@@ -268,6 +270,7 @@ function triggerBrowserFileDownload(
 }
 
 export default function FacturiRecurentePlatiPage() {
+  const [, navigate] = useLocation();
   const billingApi = (trpc as any).billingAutomation;
   const utils = trpc.useUtils();
 
@@ -740,18 +743,51 @@ export default function FacturiRecurentePlatiPage() {
     setRecurringForm((prev) => {
       const autoTitle = prev.title.trim()
         ? prev.title
-        : deriveSubscriptionTitleFromDescription(item.adaptedDescription);
+        : deriveSubscriptionTitleFromDescription(
+            item.serviceName || item.adaptedDescription
+          );
+      const adoptFreq =
+        item.frequency && !prev.id ? item.frequency : prev.frequency;
+      const adoptDay =
+        item.billingDay && !prev.id ? Number(item.billingDay) : prev.dayOfMonth;
+      const adoptCur =
+        item.billingCurrency &&
+        ["RON", "EUR", "USD"].includes(item.billingCurrency) &&
+        prev.lines.every((l) => l.uid === lineUid || !l.description.trim())
+          ? item.billingCurrency
+          : prev.currency;
+      const effectiveDyn =
+        adoptCur !== prev.currency
+          ? computeDynamicClientProductPrice({
+              candidate: item,
+              targetCurrency: adoptCur,
+              ratesToRon: bnrRatesForNextRun,
+            })
+          : item.dynamicPrice;
+      const effectiveDesc =
+        adoptFreq !== prev.frequency
+          ? adaptRecurringDescriptionPeriod(
+              item.rawDescription,
+              prev.nextRunDate,
+              adoptFreq
+            ).updatedDescription
+          : item.adaptedDescription;
+
       return {
         ...prev,
         title: autoTitle,
+        frequency: adoptFreq,
+        dayOfMonth: adoptDay,
+        currency: adoptCur,
         lines: prev.lines.map((l) =>
           l.uid === lineUid
             ? {
                 ...l,
-                description: item.adaptedDescription,
+                tariffId: item.tariffId || null,
+                description: effectiveDesc,
                 quantity: String(item.defaultQuantity || 1),
                 unit: item.unit || "buc",
-                unitPrice: String(item.dynamicPrice.unitPrice),
+                unitPrice: String(effectiveDyn.unitPrice),
                 vatRate: chosenVat,
                 baseForeignCurrency: item.baseForeignCurrency || null,
                 baseForeignPrice: item.baseForeignPrice || null,
@@ -1104,6 +1140,7 @@ export default function FacturiRecurentePlatiPage() {
         Array.isArray(tpl.lines) && tpl.lines.length > 0
           ? tpl.lines.map((l: any, idx: number) => ({
               uid: `edit-${tpl.id}-${idx}`,
+              tariffId: Number(l.tariffId) > 0 ? Number(l.tariffId) : null,
               description: String(l.description || ""),
               quantity: String(l.quantity ?? 1),
               unit: String(l.unit || "buc"),
@@ -1178,6 +1215,7 @@ export default function FacturiRecurentePlatiPage() {
 
     const parsedLines = recurringForm.lines
       .map((l) => ({
+        tariffId: l.tariffId && l.tariffId > 0 ? l.tariffId : null,
         description: l.description.trim(),
         quantity: parseFloat(String(l.quantity).replace(",", ".")) || 0,
         unit: l.unit.trim() || "buc",
@@ -1344,6 +1382,16 @@ export default function FacturiRecurentePlatiPage() {
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => navigate("/tarife-abonamente")}
+            title="Tarife & Setări Abonamente per Client"
+            aria-label="Tarife & Setări Abonamente per Client"
+            className="apple-btn-glass w-9 h-9 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer touch-manipulation"
+          >
+            <Banknote className="w-4 h-4" />
+          </button>
+
           <button
             type="button"
             onClick={() => setShowSettingsModal(true)}
@@ -3305,20 +3353,27 @@ export default function FacturiRecurentePlatiPage() {
                 <div className="rounded-xl bg-[#0071e3]/[0.06] dark:bg-[#0a84ff]/[0.12] border border-[#0071e3]/15 dark:border-[#0a84ff]/25 p-2.5 space-y-1.5">
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <span className="text-[11.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">
-                      Produse pentru {recurringForm.clientName || "client"} (
+                      Tarife abonament pentru {recurringForm.clientName || "client"} (
                       {enrichedClientProducts.length})
                     </span>
-                    {(clientProductsQuery.data?.latestInvoice?.lines?.length ??
-                      0) > 1 && (
-                      <button
-                        type="button"
-                        onClick={handleApplyAllLatestClientLinesToRecurring}
-                        className="text-[11px] font-semibold text-[#0071e3] dark:text-[#409cff] hover:underline cursor-pointer"
+                    <div className="flex items-center gap-3">
+                      {(clientProductsQuery.data?.latestInvoice?.lines?.length ??
+                        0) > 1 && (
+                        <button
+                          type="button"
+                          onClick={handleApplyAllLatestClientLinesToRecurring}
+                          className="text-[11px] font-semibold text-[#0071e3] dark:text-[#409cff] hover:underline cursor-pointer"
+                        >
+                          Preia toate ({enrichedClientProducts.length})
+                        </button>
+                      )}
+                      <Link
+                        href="/tarife-abonamente"
+                        className="text-[11px] font-semibold text-[#0071e3] dark:text-[#409cff] hover:underline"
                       >
-                        Preia toate din{" "}
-                        {clientProductsQuery.data?.latestInvoice?.invoiceNumber}
-                      </button>
-                    )}
+                        Editează tarife &rarr;
+                      </Link>
+                    </div>
                   </div>
                   <div className="flex flex-wrap gap-1.5">
                     {enrichedClientProducts.map((cp: any) => {

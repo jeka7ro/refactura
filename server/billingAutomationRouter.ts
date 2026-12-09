@@ -104,6 +104,7 @@ function computeTemplateAmounts(lines: Array<{
 }
 
 const recurringLineSchema = z.object({
+  tariffId: z.number().int().positive().nullable().optional(),
   description: z.string().min(1, "Descrierea liniei este obligatorie."),
   quantity: z.number().positive(),
   unitPrice: z.number().nonnegative(),

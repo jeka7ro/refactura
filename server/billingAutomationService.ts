@@ -39,6 +39,7 @@ export type InvoicePaymentMethod =
   | "compensare";
 
 export interface RecurringTemplateLine {
+  tariffId?: number | null;
   description: string;
   quantity: number;
   unitPrice: number;
@@ -1438,7 +1439,12 @@ export function parseRecurringTemplateLines(rawJson: unknown): RecurringTemplate
           baseForeignCurrency && Number.isFinite(rawBasePrice) && rawBasePrice > 0
             ? rawBasePrice
             : null;
+        const rawTariffId = Number(item?.tariffId ?? 0);
         return {
+          tariffId:
+            Number.isFinite(rawTariffId) && rawTariffId > 0
+              ? Math.floor(rawTariffId)
+              : null,
           description: String(item?.description || "").trim(),
           quantity: Number(item?.quantity ?? 1) || 1,
           unitPrice: Number(item?.unitPrice ?? 0) || 0,
@@ -1636,8 +1642,8 @@ export async function executeRecurringTemplateNow(
     });
   }
 
-  const baseLines = parseRecurringTemplateLines(tpl.linesJson);
-  if (baseLines.length === 0) {
+  const rawBaseLines = parseRecurringTemplateLines(tpl.linesJson);
+  if (rawBaseLines.length === 0) {
     throw new TRPCError({
       code: "BAD_REQUEST",
       message: "Abonamentul recurent nu conține nicio linie de produs sau serviciu.",
@@ -1648,6 +1654,79 @@ export async function executeRecurringTemplateNow(
   const dueDate = addDaysIso(issueDate, Number(tpl.dueDays ?? 15));
   const tplCurrency = String(tpl.currency || "RON").trim().toUpperCase();
   const billInRonAtBnr = Number(tpl.billInRonAtBnr) === 1;
+  const tplFrequency = (String(tpl.frequency || "monthly")
+    .trim()
+    .toLowerCase() || "monthly") as RecurringFrequency;
+
+  // Resolve live tariffs from `clientSubscriptionTariffs` (Single Source of Truth per client)
+  let baseLines = rawBaseLines;
+  try {
+    const {
+      decomposeInvoiceDescriptionToTariff,
+      doesTariffMatchClient,
+      formatTariffInvoiceDescription,
+      listTenantSubscriptionTariffs,
+    } = await import("./subscriptionTariffsService");
+    const tenantTariffs = await listTenantSubscriptionTariffs(db, tenantId);
+    const clientTariffs = tenantTariffs.filter(
+      (t) =>
+        t.isActive &&
+        doesTariffMatchClient(t, {
+          clientId: tpl.clientId ? Number(tpl.clientId) : null,
+          clientCUI: tpl.clientCUI || null,
+          clientName: tpl.clientName || "",
+        })
+    );
+    if (clientTariffs.length > 0) {
+      baseLines = rawBaseLines.map((line) => {
+        const lineKey = decomposeInvoiceDescriptionToTariff(
+          line.description
+        ).normalizedServiceKey;
+        const liveTariff =
+          (line.tariffId
+            ? clientTariffs.find((t) => t.id === line.tariffId)
+            : undefined) ||
+          (lineKey
+            ? clientTariffs.find(
+                (t) =>
+                  decomposeInvoiceDescriptionToTariff(t.serviceName)
+                    .normalizedServiceKey === lineKey
+              )
+            : undefined);
+        if (!liveTariff) return line;
+        const isForeign =
+          liveTariff.tariffCurrency === "EUR" ||
+          liveTariff.tariffCurrency === "USD" ||
+          liveTariff.tariffCurrency === "GBP";
+        return {
+          ...line,
+          tariffId: liveTariff.id,
+          description: formatTariffInvoiceDescription(
+            liveTariff,
+            issueDate,
+            tplFrequency
+          ),
+          quantity: liveTariff.quantity,
+          unit: liveTariff.unit,
+          vatRate: liveTariff.vatRate,
+          unitPrice:
+            isForeign && tplCurrency === liveTariff.tariffCurrency
+              ? liveTariff.unitPrice
+              : !isForeign
+                ? liveTariff.unitPrice
+                : line.unitPrice,
+          baseForeignCurrency:
+            isForeign && tplCurrency === "RON"
+              ? (liveTariff.tariffCurrency as "EUR" | "USD" | "GBP")
+              : null,
+          baseForeignPrice:
+            isForeign && tplCurrency === "RON" ? liveTariff.unitPrice : null,
+        };
+      });
+    }
+  } catch {
+    // Fallback cleanly to stored template lines if tariff sync fails
+  }
 
   let bnrRate = 1;
   let bnrRateDate = issueDate;
@@ -1687,10 +1766,6 @@ export async function executeRecurringTemplateNow(
   let totalVAT = 0;
   let appliedLineForeignNote: { cur: string; rate: number; date: string } | null =
     null;
-
-  const tplFrequency = (String(tpl.frequency || "monthly")
-    .trim()
-    .toLowerCase() || "monthly") as RecurringFrequency;
 
   const computedLines = baseLines.map((line, index) => {
     const { updatedDescription } = adaptRecurringDescriptionPeriod(

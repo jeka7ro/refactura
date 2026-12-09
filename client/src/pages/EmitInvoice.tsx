@@ -547,35 +547,43 @@ export default function EmitInvoice() {
     }
   }, [currency, seriesListData, editId, series]);
 
-  // Support ?clientId= in query string
+  // Support ?clientId= and ?prefillTariffs=1 / ?tariffId= in query string
+  const prefilledTariffKeyRef = useRef<string | null>(null);
   useEffect(() => {
     const searchParams = new URLSearchParams(window.location.search);
     const cId = searchParams.get("clientId");
-    if (cId && clientsData && clientsData.length > 0 && !editId && !stornoId && !selectedClientId) {
-      const match = clientsData.find((c: any) => String(c.id) === cId);
-      if (match) {
-        setSelectedClientId(String(match.id));
-        setClientName(match.name || "");
-        setClientCode((match as any).sagaCode || "");
-        setClientCUI(match.cui || "");
-        setClientRegCom(match.regCom || "");
-        setClientAddress(match.address || "");
-        setClientCity(match.city || "");
-        const invCountry =
-          match.country ||
-          (match.cui?.trim().match(/^([A-Za-z]{2})/)?.[1]?.toUpperCase() || "RO");
-        setClientCountry(invCountry);
-        setClientEmail(match.email || "");
-        setClientPhone(match.phone || "");
-        if (match.currency && (match.currency === "RON" || match.currency === "EUR" || match.currency === "USD")) {
-          setCurrency(match.currency as Currency);
+    const cNameParam = searchParams.get("clientName");
+    const cCuiParam = searchParams.get("clientCUI");
+    if (!editId && !stornoId && !selectedClientId) {
+      if (cId && clientsData && clientsData.length > 0) {
+        const match = clientsData.find((c: any) => String(c.id) === cId);
+        if (match) {
+          setSelectedClientId(String(match.id));
+          setClientName(match.name || "");
+          setClientCode((match as any).sagaCode || "");
+          setClientCUI(match.cui || "");
+          setClientRegCom(match.regCom || "");
+          setClientAddress(match.address || "");
+          setClientCity(match.city || "");
+          const invCountry =
+            match.country ||
+            (match.cui?.trim().match(/^([A-Za-z]{2})/)?.[1]?.toUpperCase() || "RO");
+          setClientCountry(invCountry);
+          setClientEmail(match.email || "");
+          setClientPhone(match.phone || "");
+          if (match.currency && (match.currency === "RON" || match.currency === "EUR" || match.currency === "USD")) {
+            setCurrency(match.currency as Currency);
+          }
+          if (match.address || match.city || (match as any).sagaCode || (invCountry && invCountry !== "RO")) {
+            setShowAdvancedClientInfo(true);
+          }
         }
-        if (match.address || match.city || (match as any).sagaCode || (invCountry && invCountry !== "RO")) {
-          setShowAdvancedClientInfo(true);
-        }
+      } else if (cNameParam && !clientName) {
+        setClientName(cNameParam);
+        if (cCuiParam) setClientCUI(cCuiParam);
       }
     }
-  }, [clientsData, editId, stornoId, selectedClientId]);
+  }, [clientsData, editId, stornoId, selectedClientId, clientName]);
 
   // Pre-fill Edit or Storno data (only once per sourceId + deviz load so window-focus refetches never overwrite user-added lines)
   useEffect(() => {
@@ -1197,6 +1205,92 @@ export default function EmitInvoice() {
     [currency, issueDate]
   );
 
+  // Auto-apply client tariffs when navigated from /tarife-abonamente (?prefillTariffs=1)
+  useEffect(() => {
+    if (editId || stornoId) return;
+    const searchParams = new URLSearchParams(window.location.search);
+    if (searchParams.get("prefillTariffs") !== "1") return;
+    const items = clientProductsData?.products || [];
+    if (items.length === 0) return;
+
+    const specificTariffId = searchParams.get("tariffId");
+    const chosen = specificTariffId
+      ? items.filter((p: any) => String(p.tariffId) === specificTariffId)
+      : items;
+    if (chosen.length === 0) return;
+
+    const key = `${selectedClientId || clientName}:${specificTariffId || "all"}:${chosen.length}`;
+    if (prefilledTariffKeyRef.current === key) return;
+    prefilledTariffKeyRef.current = key;
+
+    const targetCur: Currency =
+      chosen[0].billingCurrency &&
+      ["RON", "EUR", "USD", "GBP"].includes(chosen[0].billingCurrency)
+        ? (chosen[0].billingCurrency as Currency)
+        : currency;
+    if (targetCur !== currency) {
+      setCurrency(targetCur);
+    }
+
+    let firstForeignRate: { cur: string; rate: number } | null = null;
+    const builtLines: Line[] = chosen.map((item: any, idx: number) => {
+      const adapted = adaptRecurringDescriptionMonth(
+        item.rawDescription,
+        issueDate
+      );
+      const dyn = computeDynamicClientProductPrice({
+        candidate: item,
+        targetCurrency: targetCur,
+        ratesToRon: bnrRatesForIssueDate,
+      });
+      if (
+        !firstForeignRate &&
+        dyn.recalculatedFromForeign &&
+        dyn.foreignCurrency &&
+        dyn.appliedRate
+      ) {
+        firstForeignRate = {
+          cur: dyn.foreignCurrency,
+          rate: dyn.appliedRate,
+        };
+      }
+      return {
+        id: crypto.randomUUID(),
+        description: adapted.updatedDescription,
+        quantity: item.defaultQuantity || 1,
+        unit: item.unit || "buc",
+        unitPrice: dyn.unitPrice,
+        vatRate: isReverseCharge
+          ? 0
+          : Number.isFinite(Number(item.vatRate))
+            ? Number(item.vatRate)
+            : 21,
+        lineOrder: idx,
+        baseForeignCurrency: item.baseForeignCurrency || null,
+        baseForeignPrice: item.baseForeignPrice || null,
+      };
+    });
+
+    setLines(builtLines);
+    if (firstForeignRate && targetCur === "RON") {
+      ensureBnrRateNoteInMentiuni(
+        (firstForeignRate as { cur: string; rate: number }).cur,
+        (firstForeignRate as { cur: string; rate: number }).rate
+      );
+    }
+  }, [
+    clientProductsData,
+    editId,
+    stornoId,
+    selectedClientId,
+    clientName,
+    issueDate,
+    currency,
+    bnrRatesForIssueDate,
+    isReverseCharge,
+    ensureBnrRateNoteInMentiuni,
+  ]);
+
   const enrichedClientProducts = useMemo(() => {
     const raw = clientProductsData?.products || [];
     return raw.map((item: any) => {
@@ -1227,6 +1321,26 @@ export default function EmitInvoice() {
   }, [enrichedClientProducts, catalogQuery]);
 
   const handleSelectClientProduct = (lineId: string, item: any) => {
+    let targetCur = currency;
+    if (
+      item.billingCurrency &&
+      ["RON", "EUR", "USD", "GBP"].includes(item.billingCurrency) &&
+      lines.every((l) => l.id === lineId || !l.description.trim())
+    ) {
+      targetCur = item.billingCurrency as Currency;
+      if (targetCur !== currency) {
+        setCurrency(targetCur);
+      }
+    }
+    const effectiveDyn =
+      targetCur !== currency
+        ? computeDynamicClientProductPrice({
+            candidate: item,
+            targetCurrency: targetCur,
+            ratesToRon: bnrRatesForIssueDate,
+          })
+        : item.dynamicPrice;
+
     setLines(prev =>
       prev.map(l => {
         if (l.id !== lineId) return l;
@@ -1240,7 +1354,7 @@ export default function EmitInvoice() {
           description: item.adaptedDescription,
           unit: item.unit || "buc",
           quantity: item.defaultQuantity || 1,
-          unitPrice: item.dynamicPrice.unitPrice,
+          unitPrice: effectiveDyn.unitPrice,
           vatRate: chosenVat,
           devizCode: item.devizCode || l.devizCode,
           devizType: item.devizType || l.devizType,
@@ -1250,13 +1364,14 @@ export default function EmitInvoice() {
       })
     );
     if (
-      item.dynamicPrice?.recalculatedFromForeign &&
-      item.dynamicPrice?.foreignCurrency &&
-      item.dynamicPrice?.appliedRate
+      targetCur === "RON" &&
+      effectiveDyn?.recalculatedFromForeign &&
+      effectiveDyn?.foreignCurrency &&
+      effectiveDyn?.appliedRate
     ) {
       ensureBnrRateNoteInMentiuni(
-        item.dynamicPrice.foreignCurrency,
-        item.dynamicPrice.appliedRate
+        effectiveDyn.foreignCurrency,
+        effectiveDyn.appliedRate
       );
     }
     setFocusedLineId(null);

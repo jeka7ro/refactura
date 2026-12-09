@@ -50,6 +50,10 @@ _Avoid_: Extras de cont, ordin de plată
 Evidența cronologică zilnică și lunară a încasărilor și plăților în numerar ale unui **Tenant**, pe fiecare monedă, pornind de la soldul inițial până la soldul final.
 _Avoid_: Evidență bancă
 
+**Tarif Abonament**:
+Configurația contractuală per **Partener** și serviciu (denumire serviciu, cantitate, U.M., tarif unitar în `EUR`/`RON`/`USD`, monedă de facturare, cotă TVA și perioadă de facturare) păstrată în pagina **Tarife Abonamente**, care constituie baza unică de calcul la emiterea **Facturilor Emise**, a **Abonamentelor Recurente** și a **Facturilor Proforme**.
+_Avoid_: Preț hardcodat, tarif ghicit din istoric
+
 **Abonament Recurent**:
 Șablon activ de facturare periodică prin care un **Tenant** generează automat, la scadența stabilită, o **Factură Emisă** sau o **Factură Proformă** către un **Partener**, cu conversie opțională la **Echivalent RON BNR** al zilei.
 _Avoid_: Linie salvată
