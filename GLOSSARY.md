@@ -134,3 +134,28 @@ _Avoid_: Mesaj nesecurizat fără link de descărcare/plată
 Documentul contractual oficial (`type = act_aditional` în **Biblioteca de Contracte**) generat în 1 click la modificarea cantității sau prețului unui **Tarif Abonament**, pre-completat comparativ (valori anterioare vs. valori noi) și randat ca PDF A4 gata de semnare.
 _Avoid_: Modificare verbală fără act adițional
 
+**Închidere de Lună & Dosar Contabil**:
+Procesul automatizat de verificare pe 5 axe a unei luni contabile (`YYYY-MM`) — continuitatea soldurilor din **Extrasele de Cont**, plățile fără document din **Detector Documente Lipsă Bancă**, validarea în SPV a **Facturilor Emise**, cursurile BNR pe **Facturile Externe** și rezumatul SAGA — finalizat prin exportul 1-click al arhivei ZIP structurate pe foldere și al borderoului Excel multi-foaie.
+_Avoid_: Predare manuală fragmentată pe email
+
+**Watchdog Termen Legal 5 Zile e-Factura SPV**:
+Monitorul de conformitate care urmărește termenul legal de `5` zile calendaristice de la emitere pentru transmiterea în ANAF SPV a **Facturilor Emise** către parteneri din România, semnalând în clopoțel documentele cu eroare, care expiră azi sau au termenul depășit și permițând transmiterea lor în lot.
+_Avoid_: Verificare manuală a statusului SPV
+
+**Recuperare Creanțe, Confirmare Sold & Somație de Plată**:
+Fluxul comercial B2B corelat live cu încasările din **Extrasele de Cont** PSD2, care clasifică soldurile neîncasate pe trepte de întârziere și generează PDF-urile comerciale ale firmei (**Extras / Confirmare de Sold Client** și **Notificare / Somație Comercială de Plată** cu cod QR EPC / RoPay și referință la contractul din **Biblioteca de Contracte**).
+_Avoid_: Somație trimisă unui client care a achitat deja în bancă
+
+**P&L Managerial Live (Mini-CFO)**:
+Tabloul financiar în timp real care consolidează în **Echivalent RON BNR** veniturile nete din **Facturi Emise**, **MRR / ARR** din **Tarifele Abonament** active și cheltuielile operaționale (**Facturi SPV**, **Facturi Externe**, **Bonuri Fiscale cu CUI** și comisioane bancare), alături de **Scorul Vitezei de Plată per Client** și **Detectorul de Scumpiri Furnizori**.
+_Avoid_: Balanță contabilă statică întârziată
+
+**Inbox Email Facturi Externe (IMAP → PSD2)**:
+Conectorul securizat `IMAP4rev1` peste TLS (și parserul MIME `.eml` / `.pdf`) care preia automat **Facturile Externe** din căsuța de email dedicată, calculează **Echivalentul RON BNR** și le cuplează automat cu tranzacțiile de card din **Extrasele de Cont** PSD2.
+_Avoid_: Descărcare și atașare manuală pentru fiecare abonament SaaS extern
+
+**Lot Plăți Furnizori & Scut Anti-Fraudă IBAN**:
+Generatorul de fișiere de plăți multiple (`ISO 20022 pain.001.001.03 XML` și `CSV` optimizat pentru **UniCredit BusinessNet** și băncile din România) protejat prin validare `ISO 13616 Mod-97` și prin compararea IBAN-ului de pe **Factura SPV** cu contul IBAN istoric în care furnizorul a fost plătit anterior în bancă (**IBAN Spoofing Guard**).
+_Avoid_: Copiere manuală a IBAN-urilor în internet banking fără verificarea schimbării contului
+
+

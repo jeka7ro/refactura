@@ -136,6 +136,8 @@ const navItems: NavItem[] = [
       { href: "/proforme-avize", label: "Proforme & Avize", icon: FileSignature },
       { href: "/automatizari-plati", label: "Recurente & Scadențar", icon: RefreshCcw },
       { href: "/facturi-externe", label: "Facturi Externe", icon: Globe },
+      { href: "/lot-plati-si-inbox-extern?tab=imap", label: "Inbox Email Externe", icon: Mail },
+      { href: "/inchidere-luna-spv?tab=watchdog", label: "Watchdog 5 Zile SPV", icon: ShieldCheck },
       { href: "/bonuri-deconturi", label: "Bonuri & Deconturi", icon: Receipt },
       { href: "/devize", label: "Devize de Lucrări", icon: FileText },
       { href: "/re-facturi", label: "Re-Facturi", icon: FileOutput },
@@ -154,6 +156,7 @@ const navItems: NavItem[] = [
       { href: "/evidenta-banca", label: "Evidență Bancă", icon: Coins },
       { href: "/documente-lipsa-banca", label: "Facturi & Bonuri Lipsă", icon: AlertCircle },
       { href: "/casa-chitante", label: "Casă & Chitanțe", icon: Receipt },
+      { href: "/lot-plati-si-inbox-extern", label: "Lot Plăți & Scut IBAN", icon: ShieldCheck },
       { href: "/automatizari-plati?tab=suppliers", label: "Plăți Furnizori", icon: Coins },
     ],
   },
@@ -191,6 +194,18 @@ const navItems: NavItem[] = [
         icon: PackageOpen,
       },
     ],
+  },
+  {
+    href: "/inchidere-luna-spv",
+    label: "Închidere Lună & Dosar",
+    icon: ClipboardCheck,
+    section: "analize",
+  },
+  {
+    href: "/pnl-si-creante",
+    label: "P&L Live & Creanțe",
+    icon: TrendingUp,
+    section: "analize",
   },
   {
     href: "/radar-tva-cashflow",
@@ -992,6 +1007,20 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
     if (subHref === "/nir") {
       return location === "/nir" || location.startsWith("/nir/");
     }
+    if (subHref.includes("?")) {
+      const [basePath, qs] = subHref.split("?");
+      if (location !== basePath) return false;
+      const targetParams = new URLSearchParams(qs);
+      const currentParams = new URLSearchParams(cleanSearch);
+      return Array.from(targetParams.entries()).every(
+        ([k, v]) => currentParams.get(k) === v
+      );
+    }
+    if (subHref === "/lot-plati-si-inbox-extern") {
+      return (
+        location === "/lot-plati-si-inbox-extern" && activeTabParam !== "imap"
+      );
+    }
     return location === subHref || location.startsWith(subHref + "/");
   };
 
@@ -1003,6 +1032,11 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
       const currentParams = new URLSearchParams(cleanSearch);
       return Array.from(targetParams.entries()).every(
         ([k, v]) => currentParams.get(k) === v
+      );
+    }
+    if (href === "/inchidere-luna-spv") {
+      return (
+        location === "/inchidere-luna-spv" && activeTabParam !== "watchdog"
       );
     }
     if (href === "/setari") {

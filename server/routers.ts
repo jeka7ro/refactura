@@ -28,6 +28,9 @@ import {
   smartAlertsRouter,
   tariffAddendumsRouter,
 } from "./partnerRiskAndAddendumRouter";
+import { monthEndAndSpvWatchdogRouter } from "./monthEndAndSpvWatchdogRouter";
+import { receivablesAndPnlRouter } from "./receivablesAndPnlRouter";
+import { imapAndBatchPayRouter } from "./imapAndBatchPayRouter";
 import { z } from "zod";
 import { generateReInvoicePDF } from "./pdf";
 import {
@@ -8913,6 +8916,9 @@ export const appRouter = router({
   partnerRisk: partnerRiskRouter,
   smartAlerts: smartAlertsRouter,
   tariffAddendums: tariffAddendumsRouter,
+  monthEndAndSpvWatchdog: monthEndAndSpvWatchdogRouter,
+  receivablesAndPnl: receivablesAndPnlRouter,
+  imapAndBatchPay: imapAndBatchPayRouter,
 
 });
 

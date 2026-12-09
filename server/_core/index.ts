@@ -83,6 +83,16 @@ async function startServer() {
   );
   registerClientPortalPublicRoutes(app);
 
+  const { registerMonthEndZipRoutes } = await import(
+    "../monthEndAndSpvWatchdogRouter"
+  );
+  registerMonthEndZipRoutes(app);
+
+  const { registerReceivablesPdfRoutes } = await import(
+    "../receivablesAndPnlRouter"
+  );
+  registerReceivablesPdfRoutes(app);
+
   const { startBillingAutomationCron } = await import("../billingAutomationService");
   startBillingAutomationCron();
 

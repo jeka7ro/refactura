@@ -86,6 +86,9 @@ import DocumenteLipsaBancaPage from "@/pages/DocumenteLipsaBancaPage";
 import RadarTvaCashFlowPage from "@/pages/RadarTvaCashFlowPage";
 import RiscFiscalParteneriPage from "@/pages/RiscFiscalParteneriPage";
 import ClientSelfServicePortal from "@/pages/ClientSelfServicePortal";
+import InchidereLunaSiWatchdogPage from "@/pages/InchidereLunaSiWatchdogPage";
+import PnlSiCreantePage from "@/pages/PnlSiCreantePage";
+import LotPlatiSiInboxExternPage from "@/pages/LotPlatiSiInboxExternPage";
 
 import CookieBanner from "@/components/CookieBanner";
 import Terms from "@/pages/legal/Terms";
@@ -509,6 +512,21 @@ function Router() {
       <Route path="/risc-fiscal-parteneri">
         <DashboardLayout>
           <RiscFiscalParteneriPage />
+        </DashboardLayout>
+      </Route>
+      <Route path="/inchidere-luna-spv">
+        <DashboardLayout>
+          <InchidereLunaSiWatchdogPage />
+        </DashboardLayout>
+      </Route>
+      <Route path="/pnl-si-creante">
+        <DashboardLayout>
+          <PnlSiCreantePage />
+        </DashboardLayout>
+      </Route>
+      <Route path="/lot-plati-si-inbox-extern">
+        <DashboardLayout>
+          <LotPlatiSiInboxExternPage />
         </DashboardLayout>
       </Route>
       {/* ── KIOSK MODULE ──────────────────────────────────────── */}

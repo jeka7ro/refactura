@@ -9,7 +9,12 @@ import {
 import { getBnrRateForDate } from "./bnrService";
 
 export type PartnerRiskLevel = "critical" | "warning" | "info" | "ok";
-export type SmartAlertCategory = "anaf_risk" | "contract_expiry";
+export type SmartAlertCategory =
+  | "anaf_risk"
+  | "contract_expiry"
+  | "spv_deadline"
+  | "supplier_hike"
+  | "iban_guard";
 export type SmartAlertSeverity = "critical" | "warning" | "info";
 
 export interface PartnerFiscalRiskRow {
@@ -1177,7 +1182,12 @@ export async function syncTenantContractExpiryAlerts(
 function mapRawSmartAlertRow(row: any): TenantSmartAlertRow {
   const rawCat = String(row.category || "anaf_risk");
   const category: SmartAlertCategory =
-    rawCat === "contract_expiry" ? "contract_expiry" : "anaf_risk";
+    rawCat === "contract_expiry" ||
+    rawCat === "spv_deadline" ||
+    rawCat === "supplier_hike" ||
+    rawCat === "iban_guard"
+      ? rawCat
+      : "anaf_risk";
   const rawSev = String(row.severity || "warning");
   const severity: SmartAlertSeverity =
     rawSev === "critical" || rawSev === "info" ? rawSev : "warning";
