@@ -1,5 +1,13 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-09 10:15 — Logo-uri originale colorate ale băncilor în lista PSD2 și băncile conectate (`OpenBankingModal`)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - Adăugat componenta `BankBrandLogo` în `client/src/components/OpenBankingModal.tsx`, care afișează logo-urile oficiale colorate ale tuturor băncilor din lista PSD2 (`UniCredit Bank`, `Banca Transilvania`, `ING`, `BCR`, `Raiffeisen`, `BRD`, `CEC Bank`, `Revolut`, `Libra`, `Wise` etc.) și pe cardurile `Bănci Conectate`, pe un ecuson alb rotunjit cu proporție optimă pentru siglele orizontale și contrast curat în Light + Dark Mode (cu fallback automat la iconița `Landmark` și buton circular icon-only pe dreapta).
+- **Fișiere:** `client/src/components/OpenBankingModal.tsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npm run build` (`0` erori) și verificare Playwright cu încărcarea reală a imaginilor (`naturalWidth > 0`) pe Desktop și Mobil (`320–430px`), Light + Dark Mode (`0` erori, `0` overflow), fără `git push`.
+
 ### 2026-12-09 10:12 — Recalculare dinamică a tuturor cardurilor de sume și conturi la căutare și filtrare în `Evidență Bancă` și `Extrase de Cont`
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

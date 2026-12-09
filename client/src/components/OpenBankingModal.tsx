@@ -53,6 +53,54 @@ const EU_COUNTRIES: Array<{ code: string; label: string }> = [
   { code: "IE", label: "Irlanda (IE)" },
 ];
 
+function BankBrandLogo({
+  name,
+  country,
+  logoUrl,
+}: {
+  name: string;
+  country?: string | null;
+  logoUrl?: string | null;
+}) {
+  const [failed, setFailed] = useState(false);
+  const resolvedSrc = useMemo(() => {
+    if (logoUrl && logoUrl.trim()) return logoUrl.trim();
+    if (!name) return "";
+    const cc = String(country || "RO").trim().toUpperCase() || "RO";
+    return `https://enablebanking.com/brands/${encodeURIComponent(cc)}/${encodeURIComponent(
+      name.trim()
+    )}/`;
+  }, [name, country, logoUrl]);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [resolvedSrc]);
+
+  if (!resolvedSrc || failed) {
+    return (
+      <span className="w-9 h-9 rounded-[10px] bg-white dark:bg-[#1c1c1e] border border-black/[0.06] dark:border-white/[0.10] flex items-center justify-center shrink-0">
+        <Landmark
+          className="w-4 h-4 text-[#1d1d1f] dark:text-[#f5f5f7]"
+          aria-hidden="true"
+        />
+      </span>
+    );
+  }
+
+  return (
+    <span className="h-9 w-[86px] sm:w-[96px] rounded-[10px] bg-white border border-black/[0.07] dark:border-white/[0.14] px-2 py-1 flex items-center justify-center shrink-0 shadow-[0_1px_2px_rgba(0,0,0,0.03)] overflow-hidden">
+      <img
+        src={resolvedSrc}
+        alt={name}
+        loading="lazy"
+        decoding="async"
+        onError={() => setFailed(true)}
+        className="max-h-[22px] max-w-full w-auto h-auto object-contain select-none"
+      />
+    </span>
+  );
+}
+
 function formatMoney(val: number | null | undefined, currency = "RON"): string {
   if (val === null || val === undefined || isNaN(Number(val))) return "—";
   return `${Number(val).toLocaleString("ro-RO", {
@@ -554,13 +602,25 @@ export default function OpenBankingModal({
                     </div>
 
                     <div className="space-y-2.5">
-                      {connections.map((conn: any) => (
+                      {connections.map((conn: any) => {
+                        const matchedBankMeta = (banksQuery.data?.banks || []).find(
+                          (b: any) =>
+                            String(b.name || "").trim().toLowerCase() ===
+                            String(conn.aspspName || "").trim().toLowerCase()
+                        );
+                        return (
                         <div
                           key={conn.id}
                           className="rounded-[16px] border border-black/[0.07] dark:border-white/[0.09] bg-[#fafafa] dark:bg-[#242426] p-3.5 space-y-2.5"
                         >
                           <div className="flex items-start justify-between gap-3 flex-wrap">
-                            <div className="min-w-0">
+                            <div className="flex items-center gap-3 min-w-0">
+                              <BankBrandLogo
+                                name={conn.aspspName}
+                                country={conn.aspspCountry}
+                                logoUrl={matchedBankMeta?.logo}
+                              />
+                              <div className="min-w-0">
                               <div className="flex items-center gap-2 flex-wrap">
                                 <span className="text-[14px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7]">
                                   {conn.aspspName}
@@ -592,6 +652,7 @@ export default function OpenBankingModal({
                                   Detaliu: {conn.lastError}
                                 </div>
                               )}
+                              </div>
                             </div>
 
                             <div className="flex items-center gap-1.5 shrink-0">
@@ -678,7 +739,8 @@ export default function OpenBankingModal({
                             </div>
                           )}
                         </div>
-                      ))}
+                      );
+                      })}
                     </div>
                   </div>
                 )}
@@ -778,16 +840,17 @@ export default function OpenBankingModal({
                               key={`${bank.country}-${bank.name}`}
                               type="button"
                               disabled={Boolean(authorizingBank)}
+                              title={`Conectează ${bank.name}`}
+                              aria-label={`Conectează ${bank.name}`}
                               onClick={() => handleConnectBank(bank.name, bank.country)}
-                              className="rounded-[14px] border border-black/[0.07] dark:border-white/[0.09] bg-[#fafafa] hover:bg-[#f0f0f3] dark:bg-[#242426] dark:hover:bg-[#2c2c2e] px-3.5 py-2.5 flex items-center justify-between gap-2.5 text-left transition-colors cursor-pointer disabled:opacity-50 min-w-0"
+                              className="group rounded-[14px] border border-black/[0.07] dark:border-white/[0.09] bg-[#fafafa] hover:bg-[#f0f0f3] dark:bg-[#242426] dark:hover:bg-[#2c2c2e] px-3 py-2.5 flex items-center justify-between gap-2.5 text-left transition-colors cursor-pointer disabled:opacity-50 min-w-0"
                             >
                               <div className="flex items-center gap-2.5 min-w-0">
-                                <span className="w-8 h-8 rounded-full bg-white dark:bg-[#1c1c1e] border border-black/[0.06] dark:border-white/[0.08] flex items-center justify-center shrink-0">
-                                  <Landmark
-                                    className="w-3.5 h-3.5 text-[#1d1d1f] dark:text-[#f5f5f7]"
-                                    aria-hidden="true"
-                                  />
-                                </span>
+                                <BankBrandLogo
+                                  name={bank.name}
+                                  country={bank.country}
+                                  logoUrl={bank.logo}
+                                />
                                 <div className="min-w-0">
                                   <div className="text-[13px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] truncate">
                                     {bank.name}
@@ -799,11 +862,11 @@ export default function OpenBankingModal({
                                 </div>
                               </div>
 
-                              <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-white dark:bg-[#1c1c1e] border border-black/[0.08] dark:border-white/[0.10] text-[#1d1d1f] dark:text-[#f5f5f7] shrink-0 inline-flex items-center gap-1">
+                              <span className="w-7 h-7 rounded-full bg-white dark:bg-[#1c1c1e] border border-black/[0.08] dark:border-white/[0.10] text-[#1d1d1f] dark:text-[#f5f5f7] shrink-0 inline-flex items-center justify-center group-hover:bg-black/[0.04] dark:group-hover:bg-white/[0.08] transition-colors">
                                 {isBusy ? (
-                                  <Loader2 className="w-3 h-3 animate-spin" />
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
                                 ) : (
-                                  <span>Conectează</span>
+                                  <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
                                 )}
                               </span>
                             </button>
