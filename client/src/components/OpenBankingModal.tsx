@@ -595,7 +595,7 @@ export default function OpenBankingModal({
                             onChange={(e) => setAutoSyncEnabled(e.target.checked)}
                             className="w-4 h-4 rounded border-black/20 dark:border-white/25 cursor-pointer"
                           />
-                          <span>Sincronizare automată din oră în oră (08:00–20:00) + bifare automată facturi</span>
+                          <span>Sincronizare automată orară în aplicație (08:00–20:00) + 4 verificări de fundal PSD2 (08, 12, 16, 20)</span>
                         </label>
 
                         <button
@@ -680,7 +680,7 @@ export default function OpenBankingModal({
                                   ? ` · Ultima sincronizare: ${formatDateTimeRo(conn.lastSyncedAt)}`
                                   : ""}
                                 {autoSyncEnabled && conn.status === "active"
-                                  ? " · Verificare automată orară (08:00–20:00)"
+                                  ? " · Auto-sync PSD2 (08:00 · 12:00 · 16:00 · 20:00 + orar în sesiune)"
                                   : ""}
                               </div>
                               {conn.lastError && (

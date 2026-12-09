@@ -654,6 +654,8 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
     (i: any) => i.status === "pending"
   ).length;
 
+  const trpcUtils = trpc.useUtils();
+
   const obNotifsQuery = trpc.openBanking.listNotifications.useQuery(undefined, {
     enabled: !!user,
     refetchOnWindowFocus: true,
@@ -668,6 +670,89 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
       obNotifsQuery.refetch();
     },
   });
+
+  // Sincronizare automată orară din sesiunea activă a utilizatorului (08:00–20:59, canal PSU-IP nelimitat PSD2)
+  const canAutoSyncOb =
+    !!user &&
+    (user as any)?.role !== "viewer" &&
+    isPinStatusFetched &&
+    (!pinStatus?.pinEnabled || isPinUnlocked);
+  const obAutoStatusQuery = trpc.openBanking.getStatus.useQuery(undefined, {
+    enabled: canAutoSyncOb,
+    staleTime: 60 * 1000,
+    refetchOnWindowFocus: true,
+    refetchInterval: 5 * 60 * 1000,
+  });
+  const silentObSyncMutation = trpc.openBanking.syncNow.useMutation({
+    onSuccess: async () => {
+      await Promise.all([
+        trpcUtils.bankStatements.accountBalances.invalidate(),
+        trpcUtils.bankStatements.list.invalidate(),
+        trpcUtils.bankStatements.listTransactions.invalidate(),
+        trpcUtils.openBanking.getStatus.invalidate(),
+        trpcUtils.openBanking.listNotifications.invalidate(),
+        trpcUtils.emittedInvoice.list.invalidate(),
+        trpcUtils.invoiceArchive.list.invalidate(),
+      ]);
+    },
+    onError: () => {
+      // Silențios în auto-sync de sesiune; erorile explicite se afișează doar la click manual pe Refresh
+    },
+  });
+
+  useEffect(() => {
+    if (!canAutoSyncOb || !obAutoStatusQuery.data?.autoSyncEnabled) return;
+    const activeConns = (obAutoStatusQuery.data.connections || []).filter(
+      (c: any) => c.status === "active"
+    );
+    if (activeConns.length === 0) return;
+
+    const maybeTriggerActivePsuSync = () => {
+      if (typeof document !== "undefined" && document.visibilityState !== "visible") {
+        return;
+      }
+      if (silentObSyncMutation.isPending) return;
+
+      const roHourStr = new Intl.DateTimeFormat("en-GB", {
+        timeZone: "Europe/Bucharest",
+        hour: "2-digit",
+        hour12: false,
+      }).format(new Date());
+      const roHour = parseInt(roHourStr, 10);
+      if (!Number.isFinite(roHour) || roHour < 8 || roHour > 20) return;
+
+      const FIFTY_FIVE_MIN_MS = 55 * 60 * 1000;
+      const needsSync = activeConns.some((c: any) => {
+        if (!c.lastSyncedAt) return true;
+        const ts = new Date(c.lastSyncedAt).getTime();
+        return !Number.isFinite(ts) || Date.now() - ts >= FIFTY_FIVE_MIN_MS;
+      });
+      if (!needsSync) return;
+
+      const lockKey = `ob_active_psu_sync_lock_${effectiveTenantId || 0}`;
+      const lastAttempt = Number(localStorage.getItem(lockKey) || 0);
+      if (Date.now() - lastAttempt < 3 * 60 * 1000) return;
+      localStorage.setItem(lockKey, String(Date.now()));
+
+      silentObSyncMutation.mutate({ daysBack: 30 });
+    };
+
+    maybeTriggerActivePsuSync();
+    const intervalId = window.setInterval(maybeTriggerActivePsuSync, 60 * 1000);
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") maybeTriggerActivePsuSync();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [
+    canAutoSyncOb,
+    effectiveTenantId,
+    obAutoStatusQuery.data,
+    silentObSyncMutation.isPending,
+  ]);
 
   // Redirect direct la login dacă nu e autentificat
   useEffect(() => {

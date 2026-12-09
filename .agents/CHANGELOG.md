@@ -1,5 +1,18 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-09 15:05 — Arhitectură PSD2 în 2 canale fără blocaj `429 RateLimitException`: 4 verificări de fundal distribuite pe toată ziua (`08:00 · 12:00 · 16:00 · 20:00`) + auto-sync orar automat cu `PSU-IP` din sesiunea activă (`08:00–20:00`, nelimitat)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **Cron de fundal încadrat în cota legală PSD2 de 4/zi + protecție DB anti-dublare (`server/openBankingService.ts`):**
+    - Schimbat cron-ul headless `startOpenBankingCron()` de la `0 8-20 * * *` (13 apeluri fără utilizator prezent care epuizau limita de 4/zi până la 12:00) la **`0 8,12,16,20 * * *`** (`08:00`, `12:00`, `16:00`, `20:00` `Europe/Bucharest`), acoperind uniform toată ziua atunci când aplicația este închisă.
+    - Adăugat gardă DB pe `TIMESTAMPDIFF(MINUTE, lastSyncedAt, NOW()) < 170` în modul `isBackgroundCron`, astfel încât două instanțe de server (ex. producție + local) să nu mai poată consuma dublu cota de fundal, iar dacă sesiunea activă a utilizatorului a sincronizat deja recent pe canalul nelimitat, slotul de fundal este economisit.
+    - Oprit apelul redundant `/transactions` în `isBackgroundCron` atunci când `/balances` întoarce deja `429 RateLimitException`.
+  - **Sincronizare automată orară (`08:00–20:00`) din sesiunea activă a utilizatorului pe canalul nelimitat `PSU-IP` (`client/src/components/DashboardLayout.tsx`, `client/src/components/OpenBankingModal.tsx`):**
+    - Când aplicația (web sau PWA pe telefon) este deschisă între `08:00` și `20:59` și au trecut `>= 55` minute de la `lastSyncedAt`, declanșează automat în fundal din browser `openBanking.syncNow({ daysBack: 30 })` (cu IP-ul și User-Agent-ul real al utilizatorului în `Psu-Ip-Address` / `Psu-User-Agent`, canal PSD2 cu utilizator prezent = **nelimitat** și fără eroare `429`), actualizând automat soldurile, ora `Sold PSD2`, extrasele, facturile reconciliate și notificările din clopoțel.
+- **Fișiere:** `server/openBankingService.ts`, `client/src/components/{DashboardLayout.tsx,OpenBankingModal.tsx}`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npx vitest run` (`25/25` passed), `npm run build` (`0` erori) și test end-to-end Playwright live cu UniCredit Bank (`200 OK`, ecusoanele ambelor conturi `RON` și `EUR` actualizate automat de la `Sold PSD2 · 09.12, 12:00` la `Sold PSD2 · 09.12, 15:05`, `0` `pageerror`), fără `git push`.
+
 ### 2026-12-09 14:58 — Eliminare completă (Desktop + Mobil) a subtitlurilor redundante cu numărul de documente/extrase de sub titlul paginii (`85 documente`)
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

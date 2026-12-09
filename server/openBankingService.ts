@@ -1270,10 +1270,10 @@ export async function syncOpenBankingConnection(
 
   const [connRows]: any = connectionId
     ? await db.execute(
-        sql`SELECT * FROM openBankingConnections WHERE tenantId = ${tenantId} AND id = ${connectionId} AND status = 'active'`
+        sql`SELECT *, TIMESTAMPDIFF(MINUTE, lastSyncedAt, NOW()) AS minsSinceLastSync FROM openBankingConnections WHERE tenantId = ${tenantId} AND id = ${connectionId} AND status = 'active'`
       )
     : await db.execute(
-        sql`SELECT * FROM openBankingConnections WHERE tenantId = ${tenantId} AND status = 'active'`
+        sql`SELECT *, TIMESTAMPDIFF(MINUTE, lastSyncedAt, NOW()) AS minsSinceLastSync FROM openBankingConnections WHERE tenantId = ${tenantId} AND status = 'active'`
       );
 
   const connections: any[] = connRows || [];
@@ -1337,6 +1337,20 @@ export async function syncOpenBankingConnection(
   let skippedManualDuplicates = 0;
 
   for (const conn of connections) {
+    if (
+      options?.isBackgroundCron &&
+      conn.lastSyncedAt &&
+      conn.minsSinceLastSync !== null &&
+      conn.minsSinceLastSync !== undefined &&
+      Number(conn.minsSinceLastSync) >= 0 &&
+      Number(conn.minsSinceLastSync) < 170
+    ) {
+      console.info(
+        `[OpenBanking Cron] Connection ${conn.id} (${conn.aspspName}) already synced ${conn.minsSinceLastSync}m ago; skipping headless call to preserve 4/day PSD2 background quota.`
+      );
+      continue;
+    }
+
     const [accRows]: any = await db.execute(
       sql`SELECT * FROM openBankingAccounts WHERE tenantId = ${tenantId} AND connectionId = ${conn.id}`
     );
@@ -1399,9 +1413,16 @@ export async function syncOpenBankingConnection(
             }
           }
         } catch (balErr: any) {
+          const balMsg = String(balErr?.message || balErr || "");
+          if (
+            options?.isBackgroundCron &&
+            /429|too many|rate.?limit|quota|frequency/i.test(balMsg)
+          ) {
+            throw balErr;
+          }
           console.warn(
             `[OpenBanking] Balance fetch warning for ${uid}:`,
-            balErr?.message || balErr
+            balMsg
           );
         }
 
@@ -1816,7 +1837,7 @@ export async function disconnectOpenBankingConnection(
   );
 }
 
-// ─── PSD2 Hourly Auto-Sync (08:00–20:00 Europe/Bucharest) ────────────────────
+// ─── PSD2 Background Auto-Sync (4/day PSD2 RTS quota: 08:00, 12:00, 16:00, 20:00) ─
 
 let _obCronStarted = false;
 
@@ -1826,7 +1847,7 @@ export function startOpenBankingCron(): void {
 
   const runScheduledSync = async () => {
     try {
-      console.log("[OpenBanking Cron] Starting hourly (08:00–20:00) bank & cash verification...");
+      console.log("[OpenBanking Cron] Starting scheduled PSD2 background verification (08:00/12:00/16:00/20:00)...");
       const db = await getDb();
       if (!db) return;
       await ensureOpenBankingTables(db);
@@ -1849,7 +1870,7 @@ export function startOpenBankingCron(): void {
         });
         if (res) {
           console.log(
-            `[OpenBanking Cron] Tenant ${tid} hourly sync done: accounts=${res.syncedAccounts}, newTx=${res.newTransactions}, autoReconciled=${res.autoReconciledInvoices}`
+            `[OpenBanking Cron] Tenant ${tid} scheduled sync done: accounts=${res.syncedAccounts}, newTx=${res.newTransactions}, autoReconciled=${res.autoReconciledInvoices}`
           );
         }
       }
@@ -1858,8 +1879,9 @@ export function startOpenBankingCron(): void {
     }
   };
 
-  // Rulare din oră în oră între 08:00 și 20:00 inclusiv (ora României — Europe/Bucharest)
-  cron.schedule("0 8-20 * * *", runScheduledSync, {
+  // Exact 4 verificări de fundal / 24h conform limitei PSD2 RTS Art. 36(5)(b): 08:00, 12:00, 16:00, 20:00 (Europe/Bucharest)
+  // Când utilizatorul are aplicația deschisă, browserul sincronizează suplimentar din oră în oră cu PSU-IP (canal nelimitat).
+  cron.schedule("0 8,12,16,20 * * *", runScheduledSync, {
     timezone: "Europe/Bucharest",
   });
 }
