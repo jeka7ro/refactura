@@ -156,6 +156,238 @@ export function adaptRecurringDescriptionMonth(
   return { updatedDescription: out, hadMonthPattern };
 }
 
+export type RecurringBillingFrequency =
+  | "daily"
+  | "weekly"
+  | "biweekly"
+  | "monthly"
+  | "bimonthly"
+  | "quarterly"
+  | "semiannual"
+  | "yearly";
+
+const RO_PERIOD_ADJECTIVES: Record<RecurringBillingFrequency, string> = {
+  daily: "zilnic",
+  weekly: "săptămânal",
+  biweekly: "bilunar",
+  monthly: "lunar",
+  bimonthly: "la 2 luni",
+  quarterly: "trimestrial",
+  semiannual: "semestrial",
+  yearly: "anual",
+};
+
+const EN_PERIOD_ADJECTIVES: Record<RecurringBillingFrequency, string> = {
+  daily: "daily",
+  weekly: "weekly",
+  biweekly: "biweekly",
+  monthly: "monthly",
+  bimonthly: "bimonthly",
+  quarterly: "quarterly",
+  semiannual: "semiannual",
+  yearly: "annual",
+};
+
+function parseIsoDateParts(issueDate?: string | null): {
+  year: number;
+  monthIdx: number; // 0..11
+  day: number;
+} {
+  const now = new Date();
+  if (issueDate) {
+    const m = String(issueDate).trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (m) {
+      const yr = parseInt(m[1], 10);
+      const mo = parseInt(m[2], 10);
+      const dy = parseInt(m[3], 10);
+      if (yr >= 2000 && yr <= 2100 && mo >= 1 && mo <= 12 && dy >= 1 && dy <= 31) {
+        return { year: yr, monthIdx: mo - 1, day: dy };
+      }
+    }
+  }
+  const ym = parseIssueDateYearMonth(issueDate);
+  return { year: ym.year, monthIdx: ym.monthIdx, day: now.getDate() };
+}
+
+function formatRoDateDots(year: number, monthIdx: number, day: number): string {
+  const dt = new Date(Date.UTC(year, monthIdx, day));
+  const dd = String(dt.getUTCDate()).padStart(2, "0");
+  const mm = String(dt.getUTCMonth() + 1).padStart(2, "0");
+  const yyyy = dt.getUTCFullYear();
+  return `${dd}.${mm}.${yyyy}`;
+}
+
+function addMonthsLabel(
+  year: number,
+  monthIdx: number,
+  offsetMonths: number,
+  useEnglish: boolean,
+  sampleCapitalization: string
+): string {
+  const total = year * 12 + monthIdx + offsetMonths;
+  const targetYear = Math.floor(total / 12);
+  const targetMonthIdx = ((total % 12) + 12) % 12;
+  const baseWord = useEnglish
+    ? EN_MONTHS_LOWER[targetMonthIdx]
+    : RO_MONTHS_LOWER[targetMonthIdx];
+  return `${matchCapitalization(sampleCapitalization, baseWord)} ${targetYear}`;
+}
+
+/**
+ * Updates both the subscription period adjective ("Abonament lunar" <-> "Abonament săptămânal" / "trimestrial" / "anual")
+ * and the period token ("Decembrie 2026" <-> "09.12.2026 – 15.12.2026" <-> "Decembrie 2026 – Februarie 2027")
+ * according to `issueDate` and `frequency`, while NEVER altering contract dates ("din data de 10.10.2026").
+ */
+export function adaptRecurringDescriptionPeriod(
+  description: string,
+  issueDate?: string | null,
+  frequency: RecurringBillingFrequency = "monthly"
+): { updatedDescription: string; hadMonthPattern: boolean } {
+  const raw = String(description || "");
+  if (!raw.trim()) {
+    return { updatedDescription: raw, hadMonthPattern: false };
+  }
+
+  let out = raw;
+  let hadPattern = false;
+
+  // 1. Adapt explicit Romanian period qualifier after "abonament"
+  const roAdjRe =
+    /\b(abonament(?:ul)?)\s+(zilnic|s[ăa]pt[ăa]m[âa]nal|bilunar|la\s+2\s+s[ăa]pt[ăa]m[âa]ni|lunar|la\s+2\s+luni|trimestrial|semestrial|anual)\b/gi;
+  out = out.replace(roAdjRe, (_full, noun: string, oldAdj: string) => {
+    hadPattern = true;
+    const targetAdj = matchCapitalization(
+      oldAdj,
+      RO_PERIOD_ADJECTIVES[frequency] || "lunar"
+    );
+    return `${noun} ${targetAdj}`;
+  });
+
+  // 2. Adapt explicit English period qualifier before "subscription"
+  const enAdjRe =
+    /\b(daily|weekly|biweekly|monthly|bimonthly|quarterly|semiannual|annual|yearly)\s+(subscription)\b/gi;
+  out = out.replace(enAdjRe, (_full, oldAdj: string, noun: string) => {
+    hadPattern = true;
+    const targetAdj = matchCapitalization(
+      oldAdj,
+      EN_PERIOD_ADJECTIVES[frequency] || "monthly"
+    );
+    return `${targetAdj} ${noun}`;
+  });
+
+  const { year, monthIdx, day } = parseIsoDateParts(issueDate);
+  const isEnglishText =
+    new RegExp(`\\b(${MONTH_PATTERNS_EN})\\b`, "i").test(out) &&
+    !new RegExp(`\\b(${MONTH_PATTERNS_RO})\\b`, "i").test(out);
+
+  const buildPeriodToken = (sampleWord = "Decembrie"): string => {
+    if (frequency === "daily") {
+      return formatRoDateDots(year, monthIdx, day);
+    }
+    if (frequency === "weekly") {
+      return `${formatRoDateDots(year, monthIdx, day)} – ${formatRoDateDots(year, monthIdx, day + 6)}`;
+    }
+    if (frequency === "biweekly") {
+      return `${formatRoDateDots(year, monthIdx, day)} – ${formatRoDateDots(year, monthIdx, day + 13)}`;
+    }
+    if (frequency === "bimonthly") {
+      return `${addMonthsLabel(year, monthIdx, 0, isEnglishText, sampleWord)} – ${addMonthsLabel(year, monthIdx, 1, isEnglishText, sampleWord)}`;
+    }
+    if (frequency === "quarterly") {
+      return `${addMonthsLabel(year, monthIdx, 0, isEnglishText, sampleWord)} – ${addMonthsLabel(year, monthIdx, 2, isEnglishText, sampleWord)}`;
+    }
+    if (frequency === "semiannual") {
+      return `${addMonthsLabel(year, monthIdx, 0, isEnglishText, sampleWord)} – ${addMonthsLabel(year, monthIdx, 5, isEnglishText, sampleWord)}`;
+    }
+    if (frequency === "yearly") {
+      return `${addMonthsLabel(year, monthIdx, 0, isEnglishText, sampleWord)} – ${addMonthsLabel(year, monthIdx, 11, isEnglishText, sampleWord)}`;
+    }
+    return addMonthsLabel(year, monthIdx, 0, isEnglishText, sampleWord);
+  };
+
+  let replacedToken = false;
+
+  // 3a. Existing DD.MM.YYYY – DD.MM.YYYY date range (from weekly / biweekly)
+  const dateRangeRe =
+    /\b\d{2}\.\d{2}\.20\d{2}\s*[–—-]\s*\d{2}\.\d{2}\.20\d{2}\b/g;
+  if (dateRangeRe.test(out)) {
+    out = out.replace(dateRangeRe, () => {
+      replacedToken = true;
+      hadPattern = true;
+      return buildPeriodToken("Decembrie");
+    });
+  }
+
+  // 3b. Existing Month [YYYY] – Month YYYY range (from bimonthly / quarterly / semiannual / yearly)
+  if (!replacedToken) {
+    const allMonths = `${MONTH_PATTERNS_RO}|${MONTH_PATTERNS_EN}`;
+    const monthRangeRe = new RegExp(
+      `\\b(${allMonths})(?:\\s+20\\d{2})?\\s*[–—-]\\s*(?:${allMonths})\\s+20\\d{2}\\b`,
+      "gi"
+    );
+    if (monthRangeRe.test(out)) {
+      out = out.replace(monthRangeRe, (_full, firstMonth: string) => {
+        replacedToken = true;
+        hadPattern = true;
+        return buildPeriodToken(firstMonth);
+      });
+    }
+  }
+
+  // 3c. Existing trailing "- DD.MM.YYYY" (from daily mode, NOT preceded by "data de" or "din")
+  if (!replacedToken) {
+    const trailingDailyRe = /([-–—]\s*)(\d{2}\.\d{2}\.20\d{2})(\s*)$/;
+    if (trailingDailyRe.test(out) && !/(?:data\s+de|din)\s+\d{2}\.\d{2}\.20\d{2}\s*$/i.test(out)) {
+      out = out.replace(trailingDailyRe, (_full, prefix: string, _dt: string, suffix: string) => {
+        replacedToken = true;
+        hadPattern = true;
+        return `${prefix}${buildPeriodToken("Decembrie")}${suffix}`;
+      });
+    }
+  }
+
+  // 3d. Standard single month token (monthly or first time switching from monthly to another period)
+  if (!replacedToken) {
+    if (frequency === "monthly") {
+      const mRes = adaptRecurringDescriptionMonth(out, issueDate);
+      out = mRes.updatedDescription;
+      if (mRes.hadMonthPattern) hadPattern = true;
+    } else {
+      const roMonthRe = new RegExp(
+        `\\b(${MONTH_PATTERNS_RO})(?:\\s+(20\\d{2}))?\\b`,
+        "gi"
+      );
+      out = out.replace(roMonthRe, (full, monthWord: string, yearWord?: string) => {
+        if (monthWord.toLowerCase() === "mai" && !yearWord) return full;
+        replacedToken = true;
+        hadPattern = true;
+        return buildPeriodToken(monthWord);
+      });
+
+      if (!replacedToken) {
+        const enMonthRe = new RegExp(
+          `\\b(${MONTH_PATTERNS_EN})(?:\\s+(20\\d{2}))?\\b`,
+          "gi"
+        );
+        out = out.replace(enMonthRe, (full, monthWord: string, yearWord?: string) => {
+          if (
+            monthWord.toLowerCase() === "may" &&
+            !yearWord &&
+            monthWord.charAt(0) !== "M"
+          ) {
+            return full;
+          }
+          replacedToken = true;
+          hadPattern = true;
+          return buildPeriodToken(monthWord);
+        });
+      }
+    }
+  }
+
+  return { updatedDescription: out, hadMonthPattern: hadPattern };
+}
+
 /**
  * Produces a month-independent canonical signature so "Servicii - Octombrie",
  * "Servicii - Noiembrie 2026" and "Servicii - Decembrie 2026" deduplicate cleanly into one item.

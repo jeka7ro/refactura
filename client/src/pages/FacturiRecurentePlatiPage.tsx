@@ -27,9 +27,10 @@ import {
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import {
-  adaptRecurringDescriptionMonth,
+  adaptRecurringDescriptionPeriod,
   canonicalizeRecurringProductKey,
   computeDynamicClientProductPrice,
+  type RecurringBillingFrequency,
 } from "@shared/clientRecurringProducts";
 import InvoicePartialPaymentsModal from "@/components/InvoicePartialPaymentsModal";
 import { Switch } from "@/components/ui/switch";
@@ -86,7 +87,7 @@ interface RecurringFormState {
   clientEmail: string;
   currency: string;
   billInRonAtBnr: boolean;
-  frequency: "weekly" | "monthly" | "quarterly" | "yearly";
+  frequency: RecurringBillingFrequency;
   dayOfMonth: number;
   dueDays: number;
   nextRunDate: string;
@@ -99,11 +100,73 @@ interface RecurringFormState {
 }
 
 const FREQUENCY_LABELS: Record<string, string> = {
+  daily: "Zilnic",
   weekly: "Săptămânal",
+  biweekly: "La 2 săptămâni",
   monthly: "Lunar",
-  quarterly: "Trimestrial",
-  yearly: "Anual",
+  bimonthly: "La 2 luni",
+  quarterly: "Trimestrial (3 luni)",
+  semiannual: "Semestrial (6 luni)",
+  yearly: "Anual (12 luni)",
 };
+
+const FREQUENCY_SHORT_PILLS: Array<{
+  value: RecurringBillingFrequency;
+  label: string;
+}> = [
+  { value: "weekly", label: "Săptămânal" },
+  { value: "biweekly", label: "La 2 săpt." },
+  { value: "monthly", label: "Lunar" },
+  { value: "quarterly", label: "Trimestrial" },
+  { value: "semiannual", label: "Semestrial" },
+  { value: "yearly", label: "Anual" },
+  { value: "daily", label: "Zilnic" },
+];
+
+const WEEKDAY_LABELS: Record<number, string> = {
+  1: "Luni",
+  2: "Marți",
+  3: "Miercuri",
+  4: "Joi",
+  5: "Vineri",
+  6: "Sâmbătă",
+  7: "Duminică",
+};
+
+function getIsoWeekdayFromDateStr(dateIso: string): number {
+  const m = String(dateIso || "").match(/^(\d{4})-(\d{2})-(\d{2})/);
+  const dt = m
+    ? new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])))
+    : new Date();
+  const wd = dt.getUTCDay(); // 0 = Sun, 1..6 = Mon..Sat
+  return wd === 0 ? 7 : wd;
+}
+
+function alignIsoDateToWeekday(baseDateIso: string, targetIsoWeekday: number): string {
+  const m = String(baseDateIso || "").match(/^(\d{4})-(\d{2})-(\d{2})/);
+  const dt = m
+    ? new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])))
+    : new Date();
+  const curWd = dt.getUTCDay() === 0 ? 7 : dt.getUTCDay();
+  const diff = (targetIsoWeekday - curWd + 7) % 7;
+  dt.setUTCDate(dt.getUTCDate() + diff);
+  return dt.toISOString().split("T")[0];
+}
+
+function formatRecurringScheduleSubline(tpl: {
+  frequency: string;
+  dayOfMonth: number;
+  dueDays: number;
+}): string {
+  if (tpl.frequency === "daily") {
+    return `În fiecare zi · Scad. ${tpl.dueDays} zile`;
+  }
+  if (tpl.frequency === "weekly" || tpl.frequency === "biweekly") {
+    const wdName = WEEKDAY_LABELS[tpl.dayOfMonth] || "Luni";
+    return `${wdName} · Scad. ${tpl.dueDays} zile`;
+  }
+  return `Ziua ${tpl.dayOfMonth} · Scad. ${tpl.dueDays} zile`;
+}
 
 function formatMoneyRo(amount: number, currency = "RON"): string {
   const safe = Number.isFinite(amount) ? amount : 0;
@@ -146,7 +209,11 @@ function deriveSubscriptionTitleFromDescription(desc: string): string {
   const cleaned = String(desc || "")
     .trim()
     .replace(
-      /\s*[-–—]\s*(?:abonament\s+|luna\s+)?(?:ianuarie|februarie|martie|aprilie|mai|iunie|iulie|august|septembrie|octombrie|noiembrie|decembrie|january|february|march|april|may|june|july|august|september|octom?ber|november|december)(?:\s+20\d{2})?\s*$/i,
+      /\s*[-–—]\s*\d{2}\.\d{2}\.20\d{2}(?:\s*[–—-]\s*\d{2}\.\d{2}\.20\d{2})?\s*$/i,
+      ""
+    )
+    .replace(
+      /\s*[-–—]\s*(?:abonament\s+|luna\s+)?(?:ianuarie|februarie|martie|aprilie|mai|iunie|iulie|august|septembrie|octombrie|noiembrie|decembrie|january|february|march|april|may|june|july|august|september|octom?ber|november|december)(?:\s+20\d{2})?(?:\s*[–—-]\s*(?:ianuarie|februarie|martie|aprilie|mai|iunie|iulie|august|septembrie|octombrie|noiembrie|decembrie|january|february|march|april|may|june|july|august|september|octom?ber|november|december)\s+20\d{2})?\s*$/i,
       ""
     )
     .trim();
@@ -540,7 +607,7 @@ export default function FacturiRecurentePlatiPage() {
     setRecurringCatalogPage(1);
   }, [recurringCatalogQuery, focusedRecurringLineUid]);
 
-  // Keep recurring line months & EUR/USD/GBP base prices dynamically synced when nextRunDate, currency, or BNR rate changes
+  // Keep recurring line periods & EUR/USD/GBP base prices dynamically synced when nextRunDate, frequency, currency, or BNR rate changes
   useEffect(() => {
     if (!showRecurringModal) return;
     setRecurringForm((prev) => {
@@ -549,9 +616,10 @@ export default function FacturiRecurentePlatiPage() {
         let nextDesc = l.description;
         let nextPrice = l.unitPrice;
         if (l.description && l.description.trim()) {
-          const adapted = adaptRecurringDescriptionMonth(
+          const adapted = adaptRecurringDescriptionPeriod(
             l.description,
-            prev.nextRunDate
+            prev.nextRunDate,
+            prev.frequency
           );
           if (
             adapted.hadMonthPattern &&
@@ -592,6 +660,7 @@ export default function FacturiRecurentePlatiPage() {
   }, [
     showRecurringModal,
     recurringForm.nextRunDate,
+    recurringForm.frequency,
     recurringForm.currency,
     bnrRatesForNextRun,
   ]);
@@ -599,9 +668,10 @@ export default function FacturiRecurentePlatiPage() {
   const enrichedClientProducts = useMemo(() => {
     const raw = clientProductsQuery.data?.products || [];
     return raw.map((item: any) => {
-      const adapted = adaptRecurringDescriptionMonth(
+      const adapted = adaptRecurringDescriptionPeriod(
         item.rawDescription,
-        recurringForm.nextRunDate
+        recurringForm.nextRunDate,
+        recurringForm.frequency
       );
       const dynamicPrice = computeDynamicClientProductPrice({
         candidate: item,
@@ -618,6 +688,7 @@ export default function FacturiRecurentePlatiPage() {
   }, [
     clientProductsQuery.data?.products,
     recurringForm.nextRunDate,
+    recurringForm.frequency,
     recurringForm.currency,
     bnrRatesForNextRun,
   ]);
@@ -707,9 +778,10 @@ export default function FacturiRecurentePlatiPage() {
       return;
     }
 
-    const adaptedName = adaptRecurringDescriptionMonth(
+    const adaptedName = adaptRecurringDescriptionPeriod(
       p.name || "",
-      recurringForm.nextRunDate
+      recurringForm.nextRunDate,
+      recurringForm.frequency
     ).updatedDescription;
     const baseCur = (p.baseForeignCurrency || null) as
       | "EUR"
@@ -779,9 +851,10 @@ export default function FacturiRecurentePlatiPage() {
           : prev.currency;
       const builtLines: RecurringLineDraft[] = latest.lines.map(
         (item: any, idx: number) => {
-          const adapted = adaptRecurringDescriptionMonth(
+          const adapted = adaptRecurringDescriptionPeriod(
             item.rawDescription,
-            prev.nextRunDate
+            prev.nextRunDate,
+            prev.frequency
           );
           const dyn = computeDynamicClientProductPrice({
             candidate: item,
@@ -831,13 +904,21 @@ export default function FacturiRecurentePlatiPage() {
       }
 
       const mult =
-        r.frequency === "weekly"
-          ? 52 / 12
-          : r.frequency === "quarterly"
-            ? 1 / 3
-            : r.frequency === "yearly"
-              ? 1 / 12
-              : 1;
+        r.frequency === "daily"
+          ? 365 / 12
+          : r.frequency === "weekly"
+            ? 52 / 12
+            : r.frequency === "biweekly"
+              ? 26 / 12
+              : r.frequency === "bimonthly"
+                ? 1 / 2
+                : r.frequency === "quarterly"
+                  ? 1 / 3
+                  : r.frequency === "semiannual"
+                    ? 1 / 6
+                    : r.frequency === "yearly"
+                      ? 1 / 12
+                      : 1;
       const fx =
         r.currency === "EUR"
           ? eurRate
@@ -1631,7 +1712,7 @@ export default function FacturiRecurentePlatiPage() {
                               {FREQUENCY_LABELS[tpl.frequency] || tpl.frequency}
                             </div>
                             <div className="text-[11.5px] text-[#6e6e73] dark:text-[#98989d]">
-                              Ziua {tpl.dayOfMonth} · Scad. {tpl.dueDays} zile
+                              {formatRecurringScheduleSubline(tpl)}
                             </div>
                           </td>
                           <td className="py-3 px-3 font-sans tabular-nums">
@@ -2888,45 +2969,189 @@ export default function FacturiRecurentePlatiPage() {
 
             {/* Recurrence Schedule & Currency / BNR Switch */}
             <div className="apple-surface p-3.5 sm:p-4 space-y-3">
+              <div className="space-y-1.5">
+                <span className="block text-[11.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">
+                  Perioadă abonament
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {FREQUENCY_SHORT_PILLS.map((opt) => {
+                    const active = recurringForm.frequency === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() =>
+                          setRecurringForm((p) => {
+                            const wasWeekly =
+                              p.frequency === "weekly" ||
+                              p.frequency === "biweekly";
+                            const nowWeekly =
+                              opt.value === "weekly" ||
+                              opt.value === "biweekly";
+                            let nextDay = p.dayOfMonth;
+                            if (nowWeekly && !wasWeekly) {
+                              nextDay = getIsoWeekdayFromDateStr(p.nextRunDate);
+                            } else if (!nowWeekly && wasWeekly) {
+                              const m = String(p.nextRunDate || "").match(
+                                /^(\d{4})-(\d{2})-(\d{2})/
+                              );
+                              nextDay = m
+                                ? Math.min(31, Math.max(1, Number(m[3])))
+                                : 1;
+                            }
+                            const nextTitle = p.title.trim()
+                              ? adaptRecurringDescriptionPeriod(
+                                  p.title,
+                                  p.nextRunDate,
+                                  opt.value
+                                ).updatedDescription
+                              : p.title;
+                            return {
+                              ...p,
+                              frequency: opt.value,
+                              dayOfMonth: nextDay,
+                              title: nextTitle,
+                            };
+                          })
+                        }
+                        className={`h-7 px-2.5 rounded-full text-[11.5px] font-semibold transition-colors cursor-pointer touch-manipulation ${
+                          active
+                            ? "bg-[var(--tenant-theme-color,#0071e3)] text-white shadow-xs"
+                            : "bg-[#f2f2f7] dark:bg-[#2c2c2e] text-[#1d1d1f] dark:text-[#f5f5f7] hover:bg-black/[0.08] dark:hover:bg-white/[0.12]"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 min-w-0">
                 <div className="min-w-0">
                   <label className="block text-[11.5px] font-medium text-[#6e6e73] dark:text-[#98989d] mb-1">
-                    Frecvență
+                    Perioadă facturare
                   </label>
                   <select
                     value={recurringForm.frequency}
-                    onChange={(e) =>
-                      setRecurringForm((p) => ({
-                        ...p,
-                        frequency: e.target.value as any,
-                      }))
-                    }
+                    onChange={(e) => {
+                      const nextFreq = e.target
+                        .value as RecurringBillingFrequency;
+                      setRecurringForm((p) => {
+                        const wasWeekly =
+                          p.frequency === "weekly" ||
+                          p.frequency === "biweekly";
+                        const nowWeekly =
+                          nextFreq === "weekly" || nextFreq === "biweekly";
+                        let nextDay = p.dayOfMonth;
+                        if (nowWeekly && !wasWeekly) {
+                          nextDay = getIsoWeekdayFromDateStr(p.nextRunDate);
+                        } else if (!nowWeekly && wasWeekly) {
+                          const m = String(p.nextRunDate || "").match(
+                            /^(\d{4})-(\d{2})-(\d{2})/
+                          );
+                          nextDay = m
+                            ? Math.min(31, Math.max(1, Number(m[3])))
+                            : 1;
+                        }
+                        const nextTitle = p.title.trim()
+                          ? adaptRecurringDescriptionPeriod(
+                              p.title,
+                              p.nextRunDate,
+                              nextFreq
+                            ).updatedDescription
+                          : p.title;
+                        return {
+                          ...p,
+                          frequency: nextFreq,
+                          dayOfMonth: nextDay,
+                          title: nextTitle,
+                        };
+                      });
+                    }}
                     className="apple-input w-full min-w-0 h-9 px-2.5 text-[16px] md:text-[13px] touch-manipulation"
                   >
+                    <option value="daily">Zilnic</option>
                     <option value="weekly">Săptămânal</option>
+                    <option value="biweekly">La 2 săptămâni (Bilunar)</option>
                     <option value="monthly">Lunar</option>
-                    <option value="quarterly">Trimestrial</option>
-                    <option value="yearly">Anual</option>
+                    <option value="bimonthly">La 2 luni</option>
+                    <option value="quarterly">Trimestrial (3 luni)</option>
+                    <option value="semiannual">Semestrial (6 luni)</option>
+                    <option value="yearly">Anual (12 luni)</option>
                   </select>
                 </div>
 
                 <div className="min-w-0">
-                  <label className="block text-[11.5px] font-medium text-[#6e6e73] dark:text-[#98989d] mb-1">
-                    Ziua lunii
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={31}
-                    value={recurringForm.dayOfMonth}
-                    onChange={(e) =>
-                      setRecurringForm((p) => ({
-                        ...p,
-                        dayOfMonth: parseInt(e.target.value, 10) || 1,
-                      }))
-                    }
-                    className="apple-input w-full min-w-0 h-9 px-3 text-[16px] md:text-[13px] font-sans tabular-nums touch-manipulation"
-                  />
+                  {recurringForm.frequency === "weekly" ||
+                  recurringForm.frequency === "biweekly" ? (
+                    <>
+                      <label className="block text-[11.5px] font-medium text-[#6e6e73] dark:text-[#98989d] mb-1">
+                        Ziua săptămânii
+                      </label>
+                      <select
+                        value={String(
+                          recurringForm.dayOfMonth >= 1 &&
+                            recurringForm.dayOfMonth <= 7
+                            ? recurringForm.dayOfMonth
+                            : getIsoWeekdayFromDateStr(
+                                recurringForm.nextRunDate
+                              )
+                        )}
+                        onChange={(e) => {
+                          const wd = parseInt(e.target.value, 10) || 1;
+                          setRecurringForm((p) => ({
+                            ...p,
+                            dayOfMonth: wd,
+                            nextRunDate: alignIsoDateToWeekday(
+                              p.nextRunDate,
+                              wd
+                            ),
+                          }));
+                        }}
+                        className="apple-input w-full min-w-0 h-9 px-2.5 text-[16px] md:text-[13px] touch-manipulation"
+                      >
+                        <option value="1">Luni</option>
+                        <option value="2">Marți</option>
+                        <option value="3">Miercuri</option>
+                        <option value="4">Joi</option>
+                        <option value="5">Vineri</option>
+                        <option value="6">Sâmbătă</option>
+                        <option value="7">Duminică</option>
+                      </select>
+                    </>
+                  ) : recurringForm.frequency === "daily" ? (
+                    <>
+                      <label className="block text-[11.5px] font-medium text-[#6e6e73] dark:text-[#98989d] mb-1">
+                        Recurență
+                      </label>
+                      <input
+                        type="text"
+                        readOnly
+                        value="În fiecare zi"
+                        className="apple-input w-full min-w-0 h-9 px-3 text-[16px] md:text-[13px] text-[#6e6e73] dark:text-[#98989d]"
+                      />
+                    </>
+                  ) : (
+                    <>
+                      <label className="block text-[11.5px] font-medium text-[#6e6e73] dark:text-[#98989d] mb-1">
+                        Ziua lunii
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={31}
+                        value={recurringForm.dayOfMonth}
+                        onChange={(e) =>
+                          setRecurringForm((p) => ({
+                            ...p,
+                            dayOfMonth: parseInt(e.target.value, 10) || 1,
+                          }))
+                        }
+                        className="apple-input w-full min-w-0 h-9 px-3 text-[16px] md:text-[13px] font-sans tabular-nums touch-manipulation"
+                      />
+                    </>
+                  )}
                 </div>
 
                 <div className="min-w-0">
@@ -3389,9 +3614,10 @@ export default function FacturiRecurentePlatiPage() {
                                   <div className="divide-y divide-black/[0.045] dark:divide-white/[0.06] max-h-64 overflow-y-auto overscroll-contain">
                                     {paginatedRecurringCatalog.map((p: any) => {
                                       const adaptedCatalogName =
-                                        adaptRecurringDescriptionMonth(
+                                        adaptRecurringDescriptionPeriod(
                                           p.name || "",
-                                          recurringForm.nextRunDate
+                                          recurringForm.nextRunDate,
+                                          recurringForm.frequency
                                         ).updatedDescription;
                                       const catDyn =
                                         p.baseForeignCurrency &&

@@ -12,7 +12,10 @@ import {
   invoiceArchive,
   tenants,
 } from "../drizzle/schema";
-import { adaptRecurringDescriptionMonth } from "../shared/clientRecurringProducts";
+import {
+  adaptRecurringDescriptionPeriod,
+  type RecurringBillingFrequency,
+} from "../shared/clientRecurringProducts";
 import { generateUblXml } from "./anafXmlGenerator";
 import { getBnrRateForDate } from "./bnrService";
 import { getDb } from "./db";
@@ -25,7 +28,7 @@ import { parseSettingsJson } from "./tenant";
 
 // ─── Types & Interfaces ───────────────────────────────────────────────────────
 
-export type RecurringFrequency = "weekly" | "monthly" | "quarterly" | "yearly";
+export type RecurringFrequency = RecurringBillingFrequency;
 export type RecurringDocKind = "invoice" | "proforma";
 export type PaymentTargetType = "emitted" | "received";
 export type InvoicePaymentMethod =
@@ -363,13 +366,29 @@ export function computeNextRecurringDate(
   const clean = normalizeIsoDate(currentDateIso);
   const [year, month, day] = clean.split("-").map((v) => parseInt(v, 10));
 
+  if (frequency === "daily") {
+    const dt = new Date(Date.UTC(year, month - 1, day + 1));
+    return dt.toISOString().split("T")[0];
+  }
   if (frequency === "weekly") {
     const dt = new Date(Date.UTC(year, month - 1, day + 7));
     return dt.toISOString().split("T")[0];
   }
+  if (frequency === "biweekly") {
+    const dt = new Date(Date.UTC(year, month - 1, day + 14));
+    return dt.toISOString().split("T")[0];
+  }
 
   const monthsToAdd =
-    frequency === "monthly" ? 1 : frequency === "quarterly" ? 3 : 12;
+    frequency === "monthly"
+      ? 1
+      : frequency === "bimonthly"
+        ? 2
+        : frequency === "quarterly"
+          ? 3
+          : frequency === "semiannual"
+            ? 6
+            : 12;
 
   const totalMonths = year * 12 + (month - 1) + monthsToAdd;
   const targetYear = Math.floor(totalMonths / 12);
@@ -1669,10 +1688,15 @@ export async function executeRecurringTemplateNow(
   let appliedLineForeignNote: { cur: string; rate: number; date: string } | null =
     null;
 
+  const tplFrequency = (String(tpl.frequency || "monthly")
+    .trim()
+    .toLowerCase() || "monthly") as RecurringFrequency;
+
   const computedLines = baseLines.map((line, index) => {
-    const { updatedDescription } = adaptRecurringDescriptionMonth(
+    const { updatedDescription } = adaptRecurringDescriptionPeriod(
       line.description,
-      issueDate
+      issueDate,
+      tplFrequency
     );
     const qty = Number(line.quantity) || 1;
     let unitPrice = round2(Number(line.unitPrice) || 0);

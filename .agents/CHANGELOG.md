@@ -1,5 +1,15 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-09 16:34 — Perioadă de abonament complet configurabilă (`Zilnic`, `Săptămânal`, `La 2 săptămâni`, `Lunar`, `La 2 luni`, `Trimestrial`, `Semestrial`, `Anual`) cu selector `Ziua săptămânii` și adaptare automată a perioadei în descrierea facturii
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - Extins perioadele de facturare recurentă (`RecurringFrequency`) în frontend și backend la **8 perioade configurabile**: `Zilnic`, `Săptămânal`, `La 2 săptămâni (Bilunar)`, `Lunar`, `La 2 luni`, `Trimestrial (3 luni)`, `Semestrial (6 luni)` și `Anual (12 luni)`.
+  - Adăugat butoane pill 1-click pentru **`Perioadă abonament`** + selector contextual **`Ziua săptămânii`** (`Luni`–`Duminică`, cu alinierea automată a datei `Următoarea emitere`) pentru abonamentele săptămânale/bilunare și **`Ziua lunii`** (`1–31`) pentru cele lunare/trimestriale/semestriale/anuale.
+  - Adăugat `adaptRecurringDescriptionPeriod` în `shared/clientRecurringProducts.ts`, care adaptează reversibil și automat atât tipul abonamentului din text (`Abonament lunar` ↔ `Abonament săptămânal` ↔ `Abonament trimestrial` ↔ `Abonament anual`), cât și intervalul înscris pe factură (`Decembrie 2026` ↔ `09.12.2026 – 15.12.2026` ↔ `Decembrie 2026 – Februarie 2027`), fără a atinge datele de contract (`din data de 10.10.2026`).
+- **Fișiere:** `shared/clientRecurringProducts.ts`, `server/{billingAutomationService.ts,billingAutomationRouter.ts,smartbillParityModules.test.ts}`, `client/src/pages/FacturiRecurentePlatiPage.tsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npx vitest run` (`36/36` passed), `npm run build` (`0` erori) și verificare Playwright pe Desktop (`1440×900`) + iPhone 17 Pro Max PWA (`440×956`) (`0` overflow, `0` `pageerror`), fără `git push`.
+
 ### 2026-12-09 16:26 — Produse per client + catalog general cu luna curentă de abonament și prețuri contractuale în EUR (conversie automată BNR) în Abonamente Recurente și Proforme & Avize + buton circular icon-only `+` la adăugare linie
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

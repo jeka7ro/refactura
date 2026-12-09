@@ -17,6 +17,7 @@ import {
 } from "./billingAutomationService";
 import {
   adaptRecurringDescriptionMonth,
+  adaptRecurringDescriptionPeriod,
   computeDynamicClientProductPrice,
 } from "../shared/clientRecurringProducts";
 import {
@@ -103,10 +104,48 @@ describe("SmartBill-Parity Fiscal, Automation, e-Transport & Multi-Tenant Module
     expect(settled.percent).toBe(100);
   });
 
-  it("advances recurring billing schedules across months, quarters, and years", () => {
+  it("advances recurring billing schedules across daily, weekly, biweekly, monthly, bimonthly, quarterly, semiannual, and yearly periods", () => {
+    expect(computeNextRecurringDate("2026-12-09", "daily")).toBe("2026-12-10");
+    expect(computeNextRecurringDate("2026-12-09", "weekly")).toBe("2026-12-16");
+    expect(computeNextRecurringDate("2026-12-09", "biweekly")).toBe("2026-12-23");
     expect(computeNextRecurringDate("2026-01-15", "monthly", 15)).toBe("2026-02-15");
+    expect(computeNextRecurringDate("2026-01-31", "bimonthly", 31)).toBe("2026-03-31");
     expect(computeNextRecurringDate("2026-03-01", "quarterly", 1)).toBe("2026-06-01");
+    expect(computeNextRecurringDate("2026-06-15", "semiannual", 15)).toBe("2026-12-15");
     expect(computeNextRecurringDate("2026-12-09", "yearly")).toBe("2027-12-09");
+  });
+
+  it("adapts recurring subscription description reversibly across monthly, weekly, biweekly, quarterly, yearly, and daily without touching contract dates", () => {
+    const orig = "Abonament lunar servicii Smart QR Pontaj - Decembrie 2026";
+    const weekly = adaptRecurringDescriptionPeriod(orig, "2026-12-09", "weekly").updatedDescription;
+    expect(weekly).toBe(
+      "Abonament săptămânal servicii Smart QR Pontaj - 09.12.2026 – 15.12.2026"
+    );
+
+    const quarterly = adaptRecurringDescriptionPeriod(weekly, "2026-12-09", "quarterly").updatedDescription;
+    expect(quarterly).toBe(
+      "Abonament trimestrial servicii Smart QR Pontaj - Decembrie 2026 – Februarie 2027"
+    );
+
+    const backToMonthly = adaptRecurringDescriptionPeriod(quarterly, "2027-01-09", "monthly").updatedDescription;
+    expect(backToMonthly).toBe(
+      "Abonament lunar servicii Smart QR Pontaj - Ianuarie 2027"
+    );
+
+    const withContract =
+      "Servicii ecrane digitale - Decembrie 2026 - Contract Nr. 10 din data de 10.10.2026";
+    const weeklyContract = adaptRecurringDescriptionPeriod(
+      withContract,
+      "2026-12-09",
+      "weekly"
+    ).updatedDescription;
+    expect(weeklyContract).toBe(
+      "Servicii ecrane digitale - 09.12.2026 – 15.12.2026 - Contract Nr. 10 din data de 10.10.2026"
+    );
+    expect(
+      adaptRecurringDescriptionPeriod(weeklyContract, "2026-12-09", "monthly")
+        .updatedDescription
+    ).toBe(withContract);
   });
 
   it("preserves EUR contractual base prices on recurring template lines and adapts subscription month dynamically", () => {

@@ -131,7 +131,16 @@ const recurringInputSchema = z.object({
     .array(recurringLineSchema)
     .min(1, "Adaugă cel puțin un produs sau serviciu."),
   frequency: z
-    .enum(["weekly", "monthly", "quarterly", "yearly"])
+    .enum([
+      "daily",
+      "weekly",
+      "biweekly",
+      "monthly",
+      "bimonthly",
+      "quarterly",
+      "semiannual",
+      "yearly",
+    ])
     .default("monthly"),
   dayOfMonth: z.number().int().min(1).max(31).default(1),
   dueDays: z.number().int().min(0).max(365).default(15),
@@ -198,9 +207,13 @@ export const billingAutomationRouter = router({
         totalVAT: amounts.totalVAT,
         total: amounts.total,
         frequency: String(row.frequency || "monthly") as
+          | "daily"
           | "weekly"
+          | "biweekly"
           | "monthly"
+          | "bimonthly"
           | "quarterly"
+          | "semiannual"
           | "yearly",
         dayOfMonth: Number(row.dayOfMonth ?? 1),
         dueDays: Number(row.dueDays ?? 15),
