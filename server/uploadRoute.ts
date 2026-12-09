@@ -1283,10 +1283,15 @@ export function extractBankStatementMetadata(buf: Buffer, originalName: string) 
     UGBI: "Garanti BBVA",
     PIRB: "First Bank",
     LIBR: "Libra Internet Bank",
+    BREL: "Libra Internet Bank",
+    ROIN: "Salt Bank",
     TREZ: "Trezoreria Statului",
     BUCU: "Alpha Bank",
     EGNA: "Vista Bank",
-    BREL: "Salt Bank",
+    BFER: "Exim Banca Românească",
+    EXIM: "Exim Banca Românească",
+    CARP: "Patria Bank",
+    MIND: "ProCredit Bank",
   };
   if (iban) {
     const bic = iban.match(/^RO\d{2}([A-Z]{4})/)?.[1];
@@ -1379,13 +1384,13 @@ export function extractBankStatementMetadata(buf: Buffer, originalName: string) 
   // Opening / Closing balances & Debits / Credits from PDF/CSV text
   if (!openingBalance && text) {
     const obMatch = text.match(
-      /(?:Sold\s+ini[tț]ial|Sold\s+precedent|Opening\s+balance)\s*[:\-]?\s*(-?[0-9]{1,3}(?:[.,][0-9]{3})*[.,][0-9]{2}|-?[0-9]+[.,][0-9]{2})/i
+      /(?:Sold\s+ini[tț]ial|Sold\s+precedent|Opening\s+balance|Initial\s+balance)\s*[:\-]?\s*(?:(?:RON|EUR|USD|GBP|CHF|LEI)\s*)?(-?[0-9]{1,3}(?:[.,][0-9]{3})*[.,][0-9]{2}|-?[0-9]+[.,][0-9]{2})/i
     );
     if (obMatch) openingBalance = parseFlexibleAmount(obMatch[1]);
   }
   if (!closingBalance && text) {
     const cbMatch = text.match(
-      /(?:Sold\s+final|Sold\s+curent|Closing\s+balance|Ending\s+balance)\s*[:\-]?\s*(-?[0-9]{1,3}(?:[.,][0-9]{3})*[.,][0-9]{2}|-?[0-9]+[.,][0-9]{2})/i
+      /(?:Sold\s+final|Sold\s+curent|Sold\s+disponibil|Closing\s+balance|Ending\s+balance|Final\s+balance)\s*[:\-]?\s*(?:(?:RON|EUR|USD|GBP|CHF|LEI)\s*)?(-?[0-9]{1,3}(?:[.,][0-9]{3})*[.,][0-9]{2}|-?[0-9]+[.,][0-9]{2})/i
     );
     if (cbMatch) closingBalance = parseFlexibleAmount(cbMatch[1]);
   }

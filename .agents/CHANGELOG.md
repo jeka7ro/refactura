@@ -1,5 +1,15 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-09 11:44 — Suport complet Salt Bank (`ROINROBU`) pentru Extrase de Cont și cardurile de Solduri Conturi Bancare
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - Adăugat codul BIC real `ROIN` (`ROINROBU` → `Salt Bank`) și corectat `BREL` (`BRELROBU` → `Libra Internet Bank`) în `server/bankStatementsRouter.ts` și `server/uploadRoute.ts`.
+  - Extins parserul de extrase `PDF / CSV / XLSX` din `server/bankStatementTransactions.ts` și `server/uploadRoute.ts` pentru extrasele **Salt Bank / Salt Business** (detecție `Salt Bank` / `ROINROBU` / `ROxxROIN...`, extragere bilingvă RO/EN `Sold inițial` / `Opening balance` / `Sold final` / `Closing balance` cu sau fără prefix valutar și calcul automat `closingBalance` din ultima tranzacție la CSV/XLSX), astfel încât încărcarea unui extras Salt Bank afișează automat cardul de sold **Salt Bank** în **Dashboard**, **Extrase de Cont** și **Evidență Bancă** + bifarea automată a facturilor.
+  - Adăugat ecusonul colorat **Salt Bank** și cardul explicativ dedicat la căutarea `Salt` în `client/src/components/OpenBankingModal.tsx` (întrucât agregatorul Enable Banking nu expune încă un conector PSD2 live pentru `ROINROBU`).
+- **Fișiere:** `server/{bankStatementsRouter.ts,uploadRoute.ts,bankStatementTransactions.ts,externalAndStatements.test.ts}`, `client/src/components/OpenBankingModal.tsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx vitest run server/externalAndStatements.test.ts` (`22/22` passed), `npx tsc --noEmit` (`0` erori), `npm run build` (`0` erori) și verificare Playwright pe `OpenBankingModal` căutare `Salt` (Desktop + Mobil `320–430px`, Light/Dark Mode, `0` overflow), fără `git push`.
+
 ### 2026-12-09 11:39 — Declanșare notificări bancare în clopoțel strict când soldul anterior se modifică (`newBalance !== previousBalance`)
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

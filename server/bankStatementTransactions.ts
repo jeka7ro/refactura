@@ -724,19 +724,23 @@ function parsePdfBankStatement(
   let bankName: string | null = null;
   if (items.some((i) => /UniCredit/i.test(i.text))) bankName = "UniCredit Bank";
   else if (items.some((i) => /Banca\s+Transilvania/i.test(i.text))) bankName = "Banca Transilvania";
-  else if (items.some((i) => /\bING\s+Bank/i.test(i.text))) bankName = "ING Bank";
+  else if (items.some((i) => /\bSalt\s+Bank\b|\bROINROBU\b/i.test(i.text)) || (iban && /^RO\d{2}ROIN/.test(iban))) {
+    bankName = "Salt Bank";
+  } else if (items.some((i) => /\bING\s+Bank/i.test(i.text))) bankName = "ING Bank";
   else if (items.some((i) => /Raiffeisen/i.test(i.text))) bankName = "Raiffeisen Bank";
   else if (items.some((i) => /\bBCR\b|Banca\s+Comercial/i.test(i.text))) {
     bankName = "BCR (Banca Comercială Română)";
+  } else if (items.some((i) => /Libra\s+Internet/i.test(i.text)) || (iban && /^RO\d{2}(?:BREL|LIBR)/.test(iban))) {
+    bankName = "Libra Internet Bank";
   } else if (items.some((i) => /Revolut/i.test(i.text))) bankName = "Revolut Bank";
 
   const openingBalance =
-    findSummaryAmount(/^Sold\s+ini[tț]ial$/i) ??
+    findSummaryAmount(/^(?:Sold\s+ini[tț]ial|Opening\s+balance|Initial\s+balance)$/i) ??
     parseStatementAmount(fallbackMeta?.openingBalance);
-  const totalDebit = findSummaryAmount(/^Sume\s+debitate$/i);
-  const totalCredit = findSummaryAmount(/^Sume\s+creditate$/i);
+  const totalDebit = findSummaryAmount(/^(?:Sume\s+debitate|Total\s+debit)$/i);
+  const totalCredit = findSummaryAmount(/^(?:Sume\s+creditate|Total\s+credit)$/i);
   const closingBalance =
-    findSummaryAmount(/^Sold\s+final$/i) ??
+    findSummaryAmount(/^(?:Sold\s+final|Sold\s+disponibil|Closing\s+balance|Ending\s+balance|Final\s+balance)$/i) ??
     parseStatementAmount(fallbackMeta?.closingBalance);
 
   // Detect transaction table header coordinates
@@ -1177,7 +1181,11 @@ export function parseBankStatementContent(
           openingBalance: fallbackOpen,
           totalDebit: transactions.reduce((s, t) => s + (t.debit || 0), 0),
           totalCredit: transactions.reduce((s, t) => s + (t.credit || 0), 0),
-          closingBalance: fallbackClose,
+          closingBalance:
+            fallbackClose ??
+            (transactions.length > 0
+              ? transactions[transactions.length - 1]?.runningBalance ?? null
+              : null),
         },
         transactions,
       };
@@ -1253,7 +1261,11 @@ export function parseBankStatementContent(
         openingBalance: fallbackOpen,
         totalDebit: Number(transactions.reduce((s, t) => s + (t.debit || 0), 0).toFixed(2)),
         totalCredit: Number(transactions.reduce((s, t) => s + (t.credit || 0), 0).toFixed(2)),
-        closingBalance: fallbackClose,
+        closingBalance:
+          fallbackClose ??
+          (transactions.length > 0
+            ? transactions[transactions.length - 1]?.runningBalance ?? null
+            : null),
       },
       transactions,
     };
@@ -1304,7 +1316,11 @@ export function parseBankStatementContent(
         openingBalance: fallbackOpen,
         totalDebit: Number(transactions.reduce((s, t) => s + (t.debit || 0), 0).toFixed(2)),
         totalCredit: Number(transactions.reduce((s, t) => s + (t.credit || 0), 0).toFixed(2)),
-        closingBalance: fallbackClose,
+        closingBalance:
+          fallbackClose ??
+          (transactions.length > 0
+            ? transactions[transactions.length - 1]?.runningBalance ?? null
+            : null),
       },
       transactions,
     };

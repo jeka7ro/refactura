@@ -63,18 +63,30 @@ function BankBrandLogo({
   logoUrl?: string | null;
 }) {
   const [failed, setFailed] = useState(false);
+  const isSaltBank = /\bsalt\b/i.test(name || "");
   const resolvedSrc = useMemo(() => {
     if (logoUrl && logoUrl.trim()) return logoUrl.trim();
-    if (!name) return "";
+    if (!name || isSaltBank) return "";
     const cc = String(country || "RO").trim().toUpperCase() || "RO";
     return `https://enablebanking.com/brands/${encodeURIComponent(cc)}/${encodeURIComponent(
       name.trim()
     )}/`;
-  }, [name, country, logoUrl]);
+  }, [name, country, logoUrl, isSaltBank]);
 
   useEffect(() => {
     setFailed(false);
   }, [resolvedSrc]);
+
+  if (isSaltBank && (!logoUrl || failed)) {
+    return (
+      <span className="h-9 w-[86px] sm:w-[96px] rounded-[10px] bg-[#00483A] border border-black/[0.08] dark:border-white/[0.14] px-2.5 py-1 flex items-center justify-center gap-1 shrink-0 shadow-[0_1px_2px_rgba(0,0,0,0.06)] overflow-hidden select-none">
+        <span className="w-2 h-2 rounded-full bg-[#56F09F] shrink-0" aria-hidden="true" />
+        <span className="text-[13px] font-extrabold tracking-[-0.03em] text-white leading-none">
+          salt
+        </span>
+      </span>
+    );
+  }
 
   if (!resolvedSrc || failed) {
     return (
@@ -852,9 +864,27 @@ export default function OpenBankingModal({
                         </button>
                       </div>
                     ) : filteredBanks.length === 0 ? (
-                      <div className="py-8 text-center text-[12.5px] text-[#6e6e73] dark:text-[#98989d]">
-                        Nicio bancă găsită pentru filtrul selectat.
-                      </div>
+                      /\bsalt\b|\broin/i.test(bankSearch.trim()) ? (
+                        <div className="rounded-[14px] border border-black/[0.08] dark:border-white/[0.10] bg-[#fafafa] dark:bg-[#242426] p-3.5 flex items-start gap-3 text-left">
+                          <BankBrandLogo name="Salt Bank" country="RO" />
+                          <div className="min-w-0 space-y-1">
+                            <div className="text-[13px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">
+                              Salt Bank (RO · ROINROBU) — prin Extrase PDF / CSV
+                            </div>
+                            <p className="text-[12px] text-[#636366] dark:text-[#98989d] leading-relaxed">
+                              Enable Banking nu oferă încă un conector direct PSD2 pentru Salt Bank. Poți încărca extrasele{" "}
+                              <strong className="font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">PDF, CSV sau Excel</strong>{" "}
+                              din aplicația Salt Bank / Salt Business folosind butonul{" "}
+                              <strong className="font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">+</strong> din Extrase de Cont — aplicația detectează automat contul{" "}
+                              <span className="tabular-nums font-medium">ROxx ROIN…</span>, afișează soldul pe cardurile bancare și bifează automat facturile.
+                            </p>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="py-8 text-center text-[12.5px] text-[#6e6e73] dark:text-[#98989d]">
+                          Nicio bancă găsită pentru filtrul selectat.
+                        </div>
+                      )
                     ) : (
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-[290px] overflow-y-auto pr-0.5">
                         {filteredBanks.map((bank: any) => {

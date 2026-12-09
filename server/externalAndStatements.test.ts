@@ -128,6 +128,8 @@ describe("External Non-SPV Invoice & Bank Statement Parsers", () => {
     expect(detectBankFromIban("RO96BTRL04401202820193XX")).toBe("Banca Transilvania");
     expect(detectBankFromIban("RO49INGB0000999901234567")).toBe("ING Bank");
     expect(detectBankFromIban("RO12BACX0000001234567000")).toBe("UniCredit Bank");
+    expect(detectBankFromIban("RO49ROIN4321000123456789")).toBe("Salt Bank");
+    expect(detectBankFromIban("RO49BREL0002001234560100")).toBe("Libra Internet Bank");
 
     const mt940 = [
       ":20:STMT202611",
