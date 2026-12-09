@@ -18,7 +18,10 @@ import { trpc } from "@/lib/trpc";
 import DocumentModalPreview from "@/components/DocumentModalPreview";
 import BankStatementDetailModal from "@/components/BankStatementDetailModal";
 import OpenBankingModal from "@/components/OpenBankingModal";
-import { BankBalancesStrip } from "@/components/BankBalancesStrip";
+import {
+  BankBalancesStrip,
+  type FilteredAccountCardStat,
+} from "@/components/BankBalancesStrip";
 import { formatStatementMonthLabel } from "@/lib/statementMonthGroups";
 import {
   Select,
@@ -161,6 +164,17 @@ export default function BankLedger() {
   }, [allItems]);
 
   const filteredItems = useMemo(() => {
+    const fold = (s: string) =>
+      s
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/[\u0219\u015f]/gi, "s")
+        .replace(/[\u021b\u0163]/gi, "t")
+        .toLowerCase();
+    const tokens = fold(search.trim())
+      .split(/\s+/)
+      .filter(Boolean);
+
     return allItems.filter((t: any) => {
       if (monthFilter !== "all" && t.statementMonth !== monthFilter) return false;
       if (
@@ -174,26 +188,43 @@ export default function BankLedger() {
       if (typeFilter === "card" && t.operationType !== "card") return false;
       if (typeFilter === "comision" && t.operationType !== "comision") return false;
 
-      if (search.trim()) {
-        const q = search.trim().toLowerCase();
-        const hay = `${t.counterparty || ""} ${t.counterpartyCui || ""} ${
-          t.counterpartyIban || ""
-        } ${t.counterpartyBank || ""} ${t.reference || ""} ${
-          t.rawDescription || ""
-        } ${t.bankName || ""} ${t.accountIban || ""} ${t.txDate || ""}`.toLowerCase();
-        if (!hay.includes(q)) return false;
+      if (tokens.length > 0) {
+        const cur = String(t.currency || "RON").toUpperCase();
+        const opLabel = OP_TYPE_LABELS[t.operationType] || t.operationType || "";
+        const invNum = t.matchedInvoice?.invoiceNumber || "";
+        const invPartner = t.matchedInvoice?.partnerName || "";
+        const dateRo = formatIsoDateRo(t.txDate);
+        const amtPlain = t.amount !== null && t.amount !== undefined ? Number(t.amount).toFixed(2) : "";
+        const amtRo = t.amount !== null && t.amount !== undefined ? formatMoney(t.amount, cur) : "";
+
+        const hay = fold(
+          `${t.counterparty || ""} ${t.counterpartyCui || ""} ${
+            t.counterpartyIban || ""
+          } ${t.counterpartyBank || ""} ${t.reference || ""} ${
+            t.rawDescription || ""
+          } ${t.bankName || ""} ${t.accountIban || ""} ${cur} ${t.txDate || ""} ${dateRo} ${opLabel} ${invNum} ${invPartner} ${amtPlain} ${amtRo}`
+        );
+        for (const tok of tokens) {
+          if (!hay.includes(tok)) return false;
+        }
       }
       return true;
     });
   }, [allItems, monthFilter, currencyFilter, typeFilter, search]);
 
   const totalsByCurrency = useMemo(() => {
-    const map = new Map<string, { currency: string; credit: number; debit: number }>();
+    const map = new Map<
+      string,
+      { currency: string; credit: number; debit: number; net: number }
+    >();
     for (const t of filteredItems) {
       const cur = String(t.currency || "RON").toUpperCase();
-      const entry = map.get(cur) || { currency: cur, credit: 0, debit: 0 };
-      entry.credit += Number(t.credit || 0);
-      entry.debit += Number(t.debit || 0);
+      const entry = map.get(cur) || { currency: cur, credit: 0, debit: 0, net: 0 };
+      const cr = Number(t.credit || 0);
+      const db = Number(t.debit || 0);
+      entry.credit += cr;
+      entry.debit += db;
+      entry.net = Number((entry.credit - entry.debit).toFixed(2));
       map.set(cur, entry);
     }
     return Array.from(map.values()).sort(
@@ -201,6 +232,31 @@ export default function BankLedger() {
         currencyRank(a.currency) - currencyRank(b.currency) ||
         a.currency.localeCompare(b.currency)
     );
+  }, [filteredItems]);
+
+  const filteredByAccount = useMemo<FilteredAccountCardStat[]>(() => {
+    const map = new Map<string, FilteredAccountCardStat>();
+    for (const t of filteredItems) {
+      const cur = String(t.currency || "RON").toUpperCase();
+      const cleanIban = String(t.accountIban || "").replace(/\s+/g, "").toUpperCase();
+      const bName = String(t.bankName || "Bancă").trim();
+      const key = `${cur}|${cleanIban || bName.toLowerCase()}`;
+      const entry = map.get(key) || {
+        iban: cleanIban || null,
+        bankName: bName,
+        currency: cur,
+        credit: 0,
+        debit: 0,
+        net: 0,
+        count: 0,
+      };
+      entry.credit += Number(t.credit || 0);
+      entry.debit += Number(t.debit || 0);
+      entry.net = Number((entry.credit - entry.debit).toFixed(2));
+      entry.count += 1;
+      map.set(key, entry);
+    }
+    return Array.from(map.values());
   }, [filteredItems]);
 
   const uniqueStatementsCount = useMemo(() => {
@@ -420,53 +476,98 @@ export default function BankLedger() {
         </div>
       </div>
 
-      {/* Live Account Balances Strip */}
-      <BankBalancesStrip mode="banking" />
+      {/* Live Account Balances Strip (switches dynamically to filtered sums per account when a search/filter is active) */}
+      <BankBalancesStrip
+        mode="banking"
+        activeFilter={{
+          isActive: hasActiveFilters,
+          currencyFilter,
+          focusMode:
+            typeFilter === "credit"
+              ? "credit"
+              : typeFilter === "debit" ||
+                  typeFilter === "card" ||
+                  typeFilter === "comision"
+                ? "debit"
+                : "all",
+          unitLabel: { singular: "tranzacție", plural: "tranzacții" },
+          byAccount: filteredByAccount,
+        }}
+      />
 
-      {/* Compact KPI Strip */}
+      {/* Compact KPI Strip (always synchronized with active search/filters) */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 tabular-nums">
         <div className="apple-surface px-3.5 py-2 flex flex-col justify-center gap-0.5 min-w-0">
           <span className="text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
-            Tranzacții
+            {hasActiveFilters ? "Tranzacții filtrate" : "Tranzacții"}
           </span>
-          <span className="text-[17px] sm:text-[18px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-[-0.02em] leading-tight">
-            {filteredItems.length}
-          </span>
-        </div>
-
-        <div className="apple-surface px-3.5 py-2 flex flex-col justify-center gap-0.5 min-w-0">
-          <span className="text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
-            Încasări
-          </span>
-          <div className="text-[14px] sm:text-[16px] font-bold text-emerald-600 dark:text-emerald-400 tracking-[-0.015em] leading-tight truncate">
-            {totalsByCurrency.length === 0
-              ? "0,00 RON"
-              : totalsByCurrency
-                  .map((c) => `+${formatMoney(c.credit, c.currency)}`)
-                  .join(" · ")}
+          <div className="flex items-baseline gap-1.5 min-w-0 truncate">
+            <span className="text-[17px] sm:text-[18px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-[-0.02em] leading-tight">
+              {filteredItems.length}
+            </span>
+            <span className="text-[11px] text-[#6e6e73] dark:text-[#98989d] truncate">
+              din {uniqueStatementsCount} {uniqueStatementsCount === 1 ? "extras" : "extrase"}
+            </span>
           </div>
         </div>
 
         <div className="apple-surface px-3.5 py-2 flex flex-col justify-center gap-0.5 min-w-0">
           <span className="text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
-            Plăți & Comisioane
+            {hasActiveFilters ? "Încasări (filtrat)" : "Încasări"}
+          </span>
+          <div className="text-[14px] sm:text-[16px] font-bold text-emerald-600 dark:text-emerald-400 tracking-[-0.015em] leading-tight truncate">
+            {(() => {
+              const fallbackCur =
+                currencyFilter !== "all"
+                  ? currencyFilter
+                  : totalsByCurrency[0]?.currency || "RON";
+              const nonZero = totalsByCurrency.filter((c) => c.credit > 0);
+              const list = nonZero.length > 0 ? nonZero : totalsByCurrency.slice(0, 1);
+              return list.length === 0
+                ? formatMoney(0, fallbackCur)
+                : list.map((c) => `+${formatMoney(c.credit, c.currency)}`).join(" · ");
+            })()}
+          </div>
+        </div>
+
+        <div className="apple-surface px-3.5 py-2 flex flex-col justify-center gap-0.5 min-w-0">
+          <span className="text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
+            {hasActiveFilters ? "Plăți & Comisioane (filtrat)" : "Plăți & Comisioane"}
+          </span>
+          <div className="text-[14px] sm:text-[16px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-[-0.015em] leading-tight truncate">
+            {(() => {
+              const fallbackCur =
+                currencyFilter !== "all"
+                  ? currencyFilter
+                  : totalsByCurrency[0]?.currency || "RON";
+              const nonZero = totalsByCurrency.filter((c) => c.debit > 0);
+              const list = nonZero.length > 0 ? nonZero : totalsByCurrency.slice(0, 1);
+              return list.length === 0
+                ? formatMoney(0, fallbackCur)
+                : list
+                    .map((c) => `${c.debit > 0 ? "-" : ""}${formatMoney(c.debit, c.currency)}`)
+                    .join(" · ");
+            })()}
+          </div>
+        </div>
+
+        <div className="apple-surface px-3.5 py-2 flex flex-col justify-center gap-0.5 min-w-0">
+          <span className="text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
+            {hasActiveFilters ? "Balanță netă (filtrat)" : "Rulaj net"}
           </span>
           <div className="text-[14px] sm:text-[16px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-[-0.015em] leading-tight truncate">
             {totalsByCurrency.length === 0
-              ? "0,00 RON"
+              ? formatMoney(0, currencyFilter !== "all" ? currencyFilter : "RON")
               : totalsByCurrency
-                  .map((c) => `-${formatMoney(c.debit, c.currency)}`)
+                  .map(
+                    (c) =>
+                      `${c.net > 0 ? "+" : c.net < 0 ? "-" : ""}${formatMoney(
+                        Math.abs(c.net),
+                        c.currency
+                      )}`
+                  )
                   .join(" · ")}
           </div>
-        </div>
-
-        <div className="apple-surface px-3.5 py-2 flex flex-col justify-center gap-0.5 min-w-0">
-          <span className="text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
-            Extrase sursă
-          </span>
-          <span className="text-[17px] sm:text-[18px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-[-0.02em] leading-tight">
-            {uniqueStatementsCount}
-          </span>
         </div>
       </div>
 

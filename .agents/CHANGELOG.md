@@ -1,5 +1,17 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-09 10:12 — Recalculare dinamică a tuturor cardurilor de sume și conturi la căutare și filtrare în `Evidență Bancă` și `Extrase de Cont`
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  1. **Filtrare dinamică pe cardurile mari ale conturilor (`client/src/components/BankBalancesStrip.tsx`):**
+     - Atunci când este activă orice căutare sau filtru (cuvânt cheie, partener, factură reconciliată, sumă, dată, lună, valută sau tip operațiune), cardurile conturilor bancare se filtrează automat doar pe conturile cu rezultate și afișează suma filtrată (`Încasări`, `Plăți`, `Balanță netă`) alături de numărul de tranzacții/extrase găsite și soldul curent al contului; la ștergerea filtrului revin automat la soldul curent integral.
+  2. **Recalculare completă pe cardurile KPI și căutare extinsă fără diacritice în `Evidență Bancă` și `Extrase de Cont` (`client/src/pages/BankLedger.tsx`, `client/src/pages/BankStatements.tsx`):**
+     - Extins căutarea multi-cuvânt fără diacritice să găsească parteneri, CUI, IBAN, număr de factură reconciliată (`FACT-...`), tip operațiune (`Card POS`, `Comision`), sume și date în format românesc (`ZZ.LL.AAAA`).
+     - Toate cele 4 carduri KPI (`Tranzacții / Extrase filtrate`, `Încasări (filtrat)`, `Plăți (filtrat)`, `Balanță netă (filtrat)`) se recalculează instant strict pe selecția filtrată.
+- **Fișiere:** `client/src/components/BankBalancesStrip.tsx`, `client/src/pages/{BankLedger.tsx,BankStatements.tsx}`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npm run build` (`0` erori) și verificare Playwright pe `/evidenta-banca` și `/extrase-cont` cu căutare live (Desktop + Mobil `320–430px`, Light + Dark Mode, `0` erori, `0` overflow), fără `git push`.
+
 ### 2026-12-09 09:56 — Eliminare texte lungi din butoanele de acțiune în `DocumentModalPreview`, previzualizări PDF și paginile de detaliu documente (butoane circulare strict icon-only `w-8 h-8` / `w-9 h-9` cu tooltip)
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

@@ -4,12 +4,31 @@ import { Landmark, RefreshCw, Copy, Check, ArrowRight } from "lucide-react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 
+export interface FilteredAccountCardStat {
+  iban?: string | null;
+  bankName: string;
+  currency: string;
+  credit: number;
+  debit: number;
+  net: number;
+  count: number;
+}
+
+export interface ActiveBankFilterSummary {
+  isActive: boolean;
+  currencyFilter?: string;
+  focusMode?: "all" | "credit" | "debit";
+  unitLabel?: { singular: string; plural: string };
+  byAccount: FilteredAccountCardStat[];
+}
+
 interface BankBalancesStripProps {
   mode: "banking" | "dashboard";
   eurRate?: number;
   usdRate?: number;
   gbpRate?: number;
   chfRate?: number;
+  activeFilter?: ActiveBankFilterSummary;
 }
 
 function formatBalanceRo(amount: number, currency: string): string {
@@ -59,6 +78,7 @@ export function BankBalancesStrip({
   usdRate = 4.55,
   gbpRate = 5.85,
   chfRate = 5.32,
+  activeFilter,
 }: BankBalancesStripProps) {
   const utils = trpc.useUtils();
   const [copiedIban, setCopiedIban] = useState<string | null>(null);
@@ -127,6 +147,167 @@ export function BankBalancesStrip({
   };
 
   if (mode === "banking") {
+    const isFiltering = Boolean(activeFilter?.isActive);
+    const unitSingular = activeFilter?.unitLabel?.singular || "tranzacție";
+    const unitPlural = activeFilter?.unitLabel?.plural || "tranzacții";
+
+    if (isFiltering && activeFilter) {
+      // Match each account with its filtered stats (by clean IBAN + currency, fallback bankName + currency)
+      const normIban = (s?: string | null) =>
+        String(s || "").replace(/\s+/g, "").toUpperCase();
+
+      const matchedCards = accounts
+        .map((acc) => {
+          const accIban = normIban(acc.iban);
+          const accCur = acc.currency.toUpperCase();
+          const stat = activeFilter.byAccount.find((st) => {
+            const stCur = st.currency.toUpperCase();
+            if (stCur !== accCur) return false;
+            const stIban = normIban(st.iban);
+            if (accIban && stIban) return accIban === stIban;
+            return (
+              st.bankName.trim().toLowerCase() ===
+              acc.bankName.trim().toLowerCase()
+            );
+          });
+          return {
+            acc,
+            stat: stat || {
+              iban: acc.iban,
+              bankName: acc.bankName,
+              currency: accCur,
+              credit: 0,
+              debit: 0,
+              net: 0,
+              count: 0,
+            },
+          };
+        })
+        .filter(({ acc, stat }) => {
+          if (
+            activeFilter.currencyFilter &&
+            activeFilter.currencyFilter !== "all" &&
+            acc.currency.toUpperCase() !==
+              activeFilter.currencyFilter.toUpperCase()
+          ) {
+            return false;
+          }
+          // When at least one account has matching items, hide accounts with 0 matches so only relevant cards show
+          const anyAccountHasMatches = activeFilter.byAccount.some(
+            (x) => x.count > 0
+          );
+          if (anyAccountHasMatches && stat.count === 0) return false;
+          return true;
+        });
+
+      const cardsToRender = matchedCards;
+      if (cardsToRender.length === 0) return null;
+
+      return (
+        <div
+          className={`grid grid-cols-1 ${
+            cardsToRender.length === 1
+              ? "sm:grid-cols-1"
+              : cardsToRender.length === 2
+                ? "sm:grid-cols-2"
+                : "sm:grid-cols-2 lg:grid-cols-3"
+          } gap-2.5 tabular-nums`}
+        >
+          {cardsToRender.map(({ acc, stat }) => {
+            const spacedIban = formatIbanSpaced(acc.iban);
+            const cur = acc.currency.toUpperCase();
+            let headlineText: string;
+            if (
+              activeFilter.focusMode === "credit" ||
+              (stat.credit > 0 && stat.debit === 0)
+            ) {
+              headlineText = `+${formatBalanceRo(stat.credit, cur)}`;
+            } else if (
+              activeFilter.focusMode === "debit" ||
+              (stat.debit > 0 && stat.credit === 0)
+            ) {
+              headlineText = `-${formatBalanceRo(stat.debit, cur)}`;
+            } else if (stat.count === 0) {
+              headlineText = formatBalanceRo(0, cur);
+            } else {
+              headlineText = `${stat.net >= 0 ? "+" : "-"}${formatBalanceRo(
+                Math.abs(stat.net),
+                cur
+              )}`;
+            }
+
+            return (
+              <div
+                key={acc.key}
+                className="apple-surface px-4 py-3 flex flex-col justify-between gap-1.5 min-w-0"
+              >
+                <div className="flex items-center justify-between gap-2 min-w-0 flex-wrap">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <Landmark
+                      className="w-3.5 h-3.5 text-[#6e6e73] dark:text-[#98989d] shrink-0"
+                      aria-hidden="true"
+                    />
+                    <span className="text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] truncate">
+                      {acc.bankName}
+                    </span>
+                    <span
+                      translate="no"
+                      className="inline-flex items-center px-1.5 py-0.5 rounded-md text-[10.5px] font-semibold bg-[#f2f2f7] text-[#3a3a3c] dark:bg-[#2c2c2e] dark:text-[#ebebf5] border border-black/[0.06] dark:border-white/[0.08] shrink-0"
+                    >
+                      {acc.currency}
+                    </span>
+                  </div>
+
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-medium bg-[#f2f2f7] text-[#3a3a3c] dark:bg-[#2c2c2e] dark:text-[#ebebf5] border border-black/[0.06] dark:border-white/[0.08] shrink-0">
+                    Filtrat ({stat.count}{" "}
+                    {stat.count === 1 ? unitSingular : unitPlural}) · Sold:{" "}
+                    {formatBalanceRo(acc.balance, acc.currency)}
+                  </span>
+                </div>
+
+                <div className="flex items-baseline justify-between gap-3 flex-wrap min-w-0">
+                  <div className="text-[20px] sm:text-[22px] font-bold tracking-[-0.024em] text-[#1d1d1f] dark:text-[#f5f5f7] leading-tight truncate">
+                    {headlineText}
+                  </div>
+                  {(stat.credit > 0 || stat.debit > 0) && (
+                    <div className="text-[11.5px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
+                      Încasări: +{formatBalanceRo(stat.credit, cur)} · Plăți: -
+                      {formatBalanceRo(stat.debit, cur)}
+                    </div>
+                  )}
+                </div>
+
+                {acc.iban && (
+                  <div className="flex items-center justify-between gap-2 min-w-0 pt-0.5">
+                    <span
+                      translate="no"
+                      className="font-mono text-[11px] text-[#6e6e73] dark:text-[#98989d] truncate"
+                      title={spacedIban}
+                    >
+                      {spacedIban}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleCopyIban(acc.iban!)}
+                      aria-label={`Copiază IBAN ${acc.currency}`}
+                      title="Copiază IBAN"
+                      className="w-6 h-6 rounded-md inline-flex items-center justify-center text-[#6e6e73] hover:text-[#1d1d1f] hover:bg-black/[0.05] dark:text-[#98989d] dark:hover:text-white dark:hover:bg-white/[0.08] transition-colors shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/30 dark:focus-visible:ring-white/40"
+                    >
+                      {copiedIban === acc.iban ? (
+                        <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                      ) : (
+                        <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                      )}
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      );
+    }
+
     return (
       <div
         className={`grid grid-cols-1 ${

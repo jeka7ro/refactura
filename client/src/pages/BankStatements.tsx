@@ -32,7 +32,10 @@ import { trpc } from "@/lib/trpc";
 import DocumentModalPreview from "@/components/DocumentModalPreview";
 import BankStatementDetailModal from "@/components/BankStatementDetailModal";
 import OpenBankingModal from "@/components/OpenBankingModal";
-import { BankBalancesStrip } from "@/components/BankBalancesStrip";
+import {
+  BankBalancesStrip,
+  type FilteredAccountCardStat,
+} from "@/components/BankBalancesStrip";
 import BankStatementPrintQueueModal, {
   printSingleBankStatement,
   type PrintableStatementItem,
@@ -378,6 +381,22 @@ export default function BankStatements() {
   }, [allItems]);
 
   const filteredItems = useMemo(() => {
+    const fold = (s: string) =>
+      s
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/[\u0219\u015f]/gi, "s")
+        .replace(/[\u021b\u0163]/gi, "t")
+        .toLowerCase();
+    const tokens = fold(search.trim())
+      .split(/\s+/)
+      .filter(Boolean);
+    const fmtDateRo = (iso?: string | null) => {
+      if (!iso) return "";
+      const m = String(iso).match(/^(\d{4})-(\d{2})-(\d{2})/);
+      return m ? `${m[3]}.${m[2]}.${m[1]}` : String(iso);
+    };
+
     return allItems.filter((item: any) => {
       if (monthFilter !== "all" && item.statementMonth !== monthFilter) return false;
       if (
@@ -386,10 +405,21 @@ export default function BankStatements() {
       ) {
         return false;
       }
-      if (search.trim()) {
-        const q = search.trim().toLowerCase();
-        const hay = `${item.bankName || ""} ${item.iban || ""} ${item.statementNumber || ""} ${item.fileName || ""} ${item.notes || ""} ${item.statementMonth || ""}`.toLowerCase();
-        if (!hay.includes(q)) return false;
+      if (tokens.length > 0) {
+        const hay = fold(
+          `${item.bankName || ""} ${item.iban || ""} ${item.currency || ""} ${
+            item.statementNumber || ""
+          } ${item.fileName || ""} ${item.notes || ""} ${item.statementMonth || ""} ${
+            item.periodStart || ""
+          } ${item.periodEnd || ""} ${fmtDateRo(item.periodStart)} ${fmtDateRo(
+            item.periodEnd
+          )} ${item.openingBalance ?? ""} ${item.closingBalance ?? ""} ${
+            item.totalDebit ?? ""
+          } ${item.totalCredit ?? ""}`
+        );
+        for (const tok of tokens) {
+          if (!hay.includes(tok)) return false;
+        }
       }
       return true;
     });
@@ -405,14 +435,62 @@ export default function BankStatements() {
       : allItems.filter((i: any) => validSelectedIds.has(i.id));
   }, [validSelectedIds, filteredItems, allItems]);
 
-  const uniqueBanksCount = useMemo(() => {
+  const filteredMonthsCount = useMemo(() => {
     const s = new Set<string>();
-    allItems.forEach((i: any) => {
-      if (i.iban) s.add(i.iban);
-      else if (i.bankName) s.add(i.bankName);
+    filteredItems.forEach((i: any) => {
+      if (i.statementMonth) s.add(i.statementMonth);
     });
     return s.size;
-  }, [allItems]);
+  }, [filteredItems]);
+
+  const uniqueBanksCount = useMemo(() => {
+    const s = new Set<string>();
+    filteredItems.forEach((i: any) => {
+      if (i.iban) s.add(`${String(i.iban).replace(/\s+/g, "").toUpperCase()}|${String(i.currency || "RON").toUpperCase()}`);
+      else if (i.bankName) s.add(`${i.bankName}|${String(i.currency || "RON").toUpperCase()}`);
+    });
+    return s.size;
+  }, [filteredItems]);
+
+  const filteredTotalsByCurrency = useMemo(() => {
+    const rank = (c: string) => (c === "RON" ? 0 : c === "EUR" ? 1 : c === "USD" ? 2 : 3);
+    const map = new Map<string, { currency: string; credit: number; debit: number }>();
+    for (const st of filteredItems) {
+      const cur = String(st.currency || "RON").toUpperCase();
+      const entry = map.get(cur) || { currency: cur, credit: 0, debit: 0 };
+      entry.credit += Number(st.totalCredit || 0);
+      entry.debit += Number(st.totalDebit || 0);
+      map.set(cur, entry);
+    }
+    return Array.from(map.values()).sort(
+      (a, b) => rank(a.currency) - rank(b.currency) || a.currency.localeCompare(b.currency)
+    );
+  }, [filteredItems]);
+
+  const filteredByAccount = useMemo<FilteredAccountCardStat[]>(() => {
+    const map = new Map<string, FilteredAccountCardStat>();
+    for (const st of filteredItems) {
+      const cur = String(st.currency || "RON").toUpperCase();
+      const cleanIban = String(st.iban || "").replace(/\s+/g, "").toUpperCase();
+      const bName = String(st.bankName || "Bancă").trim();
+      const key = `${cur}|${cleanIban || bName.toLowerCase()}`;
+      const entry = map.get(key) || {
+        iban: cleanIban || null,
+        bankName: bName,
+        currency: cur,
+        credit: 0,
+        debit: 0,
+        net: 0,
+        count: 0,
+      };
+      entry.credit += Number(st.totalCredit || 0);
+      entry.debit += Number(st.totalDebit || 0);
+      entry.net = Number((entry.credit - entry.debit).toFixed(2));
+      entry.count += 1;
+      map.set(key, entry);
+    }
+    return Array.from(map.values());
+  }, [filteredItems]);
 
   const currentYm = useMemo(() => {
     const now = new Date();
@@ -1030,36 +1108,90 @@ export default function BankStatements() {
         </div>
       </div>
 
-      {/* Live Account Balances Strip */}
-      <BankBalancesStrip mode="banking" />
+      {/* Live Account Balances Strip (switches dynamically to filtered sums per account when a search/filter is active) */}
+      <BankBalancesStrip
+        mode="banking"
+        activeFilter={{
+          isActive: hasActiveFilters,
+          currencyFilter,
+          unitLabel: { singular: "extras", plural: "extrase" },
+          byAccount: filteredByAccount,
+        }}
+      />
 
-      {/* Compact KPI Strip */}
-      <div className="grid grid-cols-3 gap-2.5 tabular-nums">
+      {/* Compact KPI Strip (always synchronized with active search/filters) */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 tabular-nums">
         <div className="apple-surface px-3.5 py-2 flex flex-col justify-center gap-0.5 min-w-0">
           <span className="text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
-            Total extrase
+            {hasActiveFilters ? "Extrase filtrate" : "Total extrase"}
           </span>
-          <span className="text-[17px] sm:text-[18px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-[-0.02em] leading-tight">
-            {allItems.length}
-          </span>
+          <div className="flex items-baseline gap-1.5 min-w-0 truncate">
+            <span className="text-[17px] sm:text-[18px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-[-0.02em] leading-tight">
+              {filteredItems.length}
+            </span>
+            <span className="text-[11px] text-[#6e6e73] dark:text-[#98989d] truncate">
+              · {filteredMonthsCount} {filteredMonthsCount === 1 ? "lună" : "luni"} · {uniqueBanksCount} {uniqueBanksCount === 1 ? "cont" : "conturi"}
+            </span>
+          </div>
         </div>
 
         <div className="apple-surface px-3.5 py-2 flex flex-col justify-center gap-0.5 min-w-0">
           <span className="text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
-            Luni
+            {hasActiveFilters ? "Încasări (filtrat)" : "Încasări din extrase"}
           </span>
-          <span className="text-[17px] sm:text-[18px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-[-0.02em] leading-tight">
-            {availableMonths.length}
-          </span>
+          <div className="text-[14px] sm:text-[16px] font-bold text-emerald-600 dark:text-emerald-400 tracking-[-0.015em] leading-tight truncate">
+            {(() => {
+              const fallbackCur =
+                currencyFilter !== "all"
+                  ? currencyFilter
+                  : filteredTotalsByCurrency[0]?.currency || "RON";
+              const nonZero = filteredTotalsByCurrency.filter((c) => c.credit > 0);
+              const list = nonZero.length > 0 ? nonZero : filteredTotalsByCurrency.slice(0, 1);
+              return list.length === 0
+                ? formatMoney(0, fallbackCur)
+                : list.map((c) => `+${formatMoney(c.credit, c.currency)}`).join(" · ");
+            })()}
+          </div>
         </div>
 
         <div className="apple-surface px-3.5 py-2 flex flex-col justify-center gap-0.5 min-w-0">
           <span className="text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
-            Conturi
+            {hasActiveFilters ? "Plăți (filtrat)" : "Plăți din extrase"}
           </span>
-          <span className="text-[17px] sm:text-[18px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-[-0.02em] leading-tight">
-            {uniqueBanksCount}
+          <div className="text-[14px] sm:text-[16px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-[-0.015em] leading-tight truncate">
+            {(() => {
+              const fallbackCur =
+                currencyFilter !== "all"
+                  ? currencyFilter
+                  : filteredTotalsByCurrency[0]?.currency || "RON";
+              const nonZero = filteredTotalsByCurrency.filter((c) => c.debit > 0);
+              const list = nonZero.length > 0 ? nonZero : filteredTotalsByCurrency.slice(0, 1);
+              return list.length === 0
+                ? formatMoney(0, fallbackCur)
+                : list
+                    .map((c) => `${c.debit > 0 ? "-" : ""}${formatMoney(c.debit, c.currency)}`)
+                    .join(" · ");
+            })()}
+          </div>
+        </div>
+
+        <div className="apple-surface px-3.5 py-2 flex flex-col justify-center gap-0.5 min-w-0">
+          <span className="text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
+            {hasActiveFilters ? "Balanță netă (filtrat)" : "Rulaj net extrase"}
           </span>
+          <div className="text-[14px] sm:text-[16px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-[-0.015em] leading-tight truncate">
+            {filteredTotalsByCurrency.length === 0
+              ? formatMoney(0, currencyFilter !== "all" ? currencyFilter : "RON")
+              : filteredTotalsByCurrency
+                  .map((c) => {
+                    const net = Number((c.credit - c.debit).toFixed(2));
+                    return `${net > 0 ? "+" : net < 0 ? "-" : ""}${formatMoney(
+                      Math.abs(net),
+                      c.currency
+                    )}`;
+                  })
+                  .join(" · ")}
+          </div>
         </div>
       </div>
 
