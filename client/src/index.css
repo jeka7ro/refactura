@@ -7,6 +7,7 @@
  */
 
 @custom-variant dark (&:is(.dark *));
+@custom-variant standalone (@media (display-mode: standalone));
 
 @theme inline {
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Inter", system-ui, sans-serif;
@@ -52,6 +53,10 @@
 :root {
   color-scheme: light;
   --ios-pwa-chin-fix: 0px;
+  --safe-area-inset-top: env(safe-area-inset-top, 0px);
+  --safe-area-inset-right: env(safe-area-inset-right, 0px);
+  --safe-area-inset-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-area-inset-left: env(safe-area-inset-left, 0px);
   /* Dynamic Tenant Primary Theme System */
   --tenant-theme-color: #16a34a;
   --primary: var(--tenant-theme-color, #16a34a);
@@ -141,6 +146,10 @@
 }
 
 /* Base Styles */
+:where(*) {
+  -webkit-tap-highlight-color: transparent;
+}
+
 * {
   @apply border-border;
 }
@@ -157,6 +166,17 @@ body {
   font-size: 15px;
   line-height: 1.47059;
   letter-spacing: -0.011em;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+header,
+nav,
+button,
+[role="button"],
+[role="tab"] {
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 h1,
@@ -181,8 +201,16 @@ summary,
   touch-action: manipulation;
 }
 
-/* iOS Safari Mobile Auto-Zoom Prevention (font-size >= 16px on < 768px) */
+/* iOS Safari Mobile Auto-Zoom & Rubber-Band Prevention (< 768px only; Desktop untouched) */
 @media (max-width: 767px) {
+  body {
+    overscroll-behavior-y: none;
+  }
+
+  main {
+    overscroll-behavior-y: contain;
+  }
+
   input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]),
   select,
   textarea,
@@ -190,6 +218,49 @@ summary,
   textarea.apple-input,
   input.apple-pill-control {
     font-size: 16px !important;
+  }
+}
+
+/* Mobile & iOS 26 Standalone PWA Top Header & Main Offset
+ * Sits cleanly below iOS 26 status-bar progressive blur (~75-76pt on iPhone 17 Pro Max 440x956@3x -> 62 + 16 = 78pt)
+ * while keeping Desktop (>= 768px) 100% unchanged at top: 14px (md:top-3.5) and padding-top: 84px (md:pt-[84px]).
+ */
+.app-top-header-offset {
+  top: calc(env(safe-area-inset-top, 0px) + 10px);
+}
+
+.app-main-top-padding {
+  padding-top: calc(env(safe-area-inset-top, 0px) + 72px);
+}
+
+@media (max-width: 767px) and (display-mode: standalone),
+       (max-width: 767px) and (display-mode: fullscreen) {
+  .app-top-header-offset {
+    top: calc(env(safe-area-inset-top, 0px) + 16px);
+  }
+
+  .app-main-top-padding {
+    padding-top: calc(env(safe-area-inset-top, 0px) + 78px);
+  }
+}
+
+@media (max-width: 767px) {
+  html.ios-standalone .app-top-header-offset {
+    top: calc(env(safe-area-inset-top, 0px) + 16px);
+  }
+
+  html.ios-standalone .app-main-top-padding {
+    padding-top: calc(env(safe-area-inset-top, 0px) + 78px);
+  }
+}
+
+@media (min-width: 768px) {
+  .app-top-header-offset {
+    top: 0.875rem;
+  }
+
+  .app-main-top-padding {
+    padding-top: 84px;
   }
 }
 

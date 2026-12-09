@@ -3,9 +3,11 @@
   "short_name": "FacturaSPV",
   "description": "Platformă completă de gestiune și facturare. Integrată cu SmartBill, SPV și sisteme POS.",
   "start_url": "/dashboard",
+  "id": "/",
+  "scope": "/",
   "display": "standalone",
-  "background_color": "#ffffff",
-  "theme_color": "#121a29",
+  "background_color": "#eef2f7",
+  "theme_color": "#eef2f7",
   "orientation": "portrait-primary",
   "icons": [
     {

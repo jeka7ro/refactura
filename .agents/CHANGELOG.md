@@ -1,5 +1,20 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-09 14:09 — Eliminare blur de pe marginea superioară a antetului în iOS 26 PWA (iPhone 17 Pro Max) și integrare permanentă a skill-urilor GitHub `apple-web-app` + `mobile-native`
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **Eliminare blur superior + coborâre ușoară a barei `<header>` în PWA (`iPhone 17 Pro Max 440×956 @ 3x`, iOS 26):**
+    - Limitat scutul superior de safe-area din `client/src/components/DashboardLayout.tsx` strict la `height: env(safe-area-inset-top, 0px)` cu mască de fade (`mask-image: linear-gradient(to bottom, #000 68%, transparent 100%)`), astfel încât să nu mai depășească `safe-area-inset-top` și să nu se mai suprapună peste `<header>`.
+    - Coborât antetul mobil în standalone PWA de la `+8px` (`70pt`) la `calc(env(safe-area-inset-top, 0px) + 16px)` (`78pt` pe iPhone 17 Pro Max, respectiv `10px` în browser când inset-ul este `0px`), plasând întregul `<header>`, iconița `spv` și badge-ul de notificări complet sub zona de blur progresiv a status-bar-ului din iOS 26 (`~75–76pt`), cu `padding-top` aliniat pe `<main>` (`calc(env(safe-area-inset-top, 0px) + 78px)`) și în `MobilePdfQuickLookSheet` (`+14px`), păstrând Desktop-ul (`>= 768px`) 100% nemodificat (`top: 14px`, `padding-top: 84px`).
+  - **Standard complet iOS 26 / Safari 26 PWA (`client/index.html`, `client/public/manifest.json`, `client/src/index.css`):**
+    - Restaurat `<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />` (singura valoare care păstrează modul edge-to-edge și `env(safe-area-inset-top)` real pe iOS), adăugat `<meta name="apple-mobile-web-app-title" content="FacturaSPV" />` și `<meta name="theme-color">` dual Light/Dark (`#eef2f7` / `#09090b`), plus `"id": "/"` și `"scope": "/"` în `manifest.json`.
+    - Adăugat în `client/src/index.css` `@custom-variant standalone`, variabilele `:root` `--safe-area-inset-*`, `-webkit-tap-highlight-color: transparent`, `-webkit-text-size-adjust: 100%`, `user-select: none` pe chrome, `overscroll-behavior-y` pe mobil și `transform-gpu` pe bara plutitoare inferioară.
+  - **Integrare permanentă de skill-uri și reguli în repo (pentru acest proiect și alți clienți):**
+    - Adăugat `.agents/skills/apple-web-app/` (`joe-bell/skills`, inclusiv `ios-26-notes.md`, `ios-devices.md`, `theme-color-and-status-bar.md`, `layout-and-touch.md`, `tailwind-css-v4.md`) și `.agents/skills/mobile-native/` (`emilkowalski/skills`), creat regula dedicată `.agents/rules/ios-pwa-mobile.md` și conectat referința în `.agents/AGENTS.md`.
+- **Fișiere:** `client/index.html`, `client/public/manifest.json`, `client/src/index.css`, `client/src/components/{DashboardLayout.tsx,MobilePdfCanvasViewer.tsx}`, `.agents/skills/{apple-web-app/*,mobile-native/*}`, `.agents/rules/ios-pwa-mobile.md`, `.agents/AGENTS.md`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npm run build` (`0` erori), `npx vitest run` (`23/23` passed) și suită Playwright `18/18` verificări geometrice trecute (`440×956` iPhone 17 Pro Max PWA Light/Dark cu `headerTop=78pt`, `navBottom=940pt`, `0` blur overlap; Safari `320px–430px`; non-regresie Desktop `1440×900` Light/Dark), fără `git push`.
+
 ### 2026-12-09 13:52 — Eliminare subtitluri redundante cu numărul de documente pe mobil și optimizare filtre mobile în liste derulante compacte + bară de căutare lată pe tot ecranul
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

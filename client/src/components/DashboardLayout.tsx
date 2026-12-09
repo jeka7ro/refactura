@@ -1006,17 +1006,19 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
         }}
       />
 
-      {/* Mobile PWA Top Safe-Area Scroll-Edge Blur Shield (keeps iOS Dynamic Island / status bar legible) */}
+      {/* Mobile PWA Top Safe-Area Edge Strip (strictly bounded to env(safe-area-inset-top) so it never blurs <header>) */}
       <div
         aria-hidden="true"
-        className="md:hidden fixed top-0 left-0 right-0 pointer-events-none z-20 backdrop-blur-md bg-gradient-to-b from-[#f5f5f7]/88 to-transparent dark:from-black/82 dark:to-transparent"
+        className="md:hidden fixed top-0 left-0 right-0 pointer-events-none z-20 bg-[#eef2f7]/92 dark:bg-[#09090b]/92 backdrop-blur-md"
         style={{
-          height: "calc(env(safe-area-inset-top, 0px) + 14px)",
+          height: "env(safe-area-inset-top, 0px)",
+          WebkitMaskImage: "linear-gradient(to bottom, #000 68%, transparent 100%)",
+          maskImage: "linear-gradient(to bottom, #000 68%, transparent 100%)",
         }}
       />
 
-      {/* Top Header — Floating Apple Liquid Glass Functional Bar (sits safely below Dynamic Island on mobile/PWA; unchanged on Desktop) */}
-      <header className="fixed top-[calc(env(safe-area-inset-top,0px)+8px)] md:top-3.5 left-3 md:left-3.5 right-3 md:right-3.5 h-[52px] md:h-15 apple-glass rounded-[24px] md:rounded-[22px] flex items-center px-2.5 md:px-5 gap-1.5 md:gap-3.5 z-30 min-w-0">
+      {/* Top Header — Floating Apple Liquid Glass Functional Bar (sits cleanly below iOS 26 status-bar blur on iPhone 17 Pro Max PWA; unchanged on Desktop) */}
+      <header className="fixed app-top-header-offset left-3 md:left-3.5 right-3 md:right-3.5 h-[52px] md:h-15 apple-glass rounded-[24px] md:rounded-[22px] flex items-center px-2.5 md:px-5 gap-1.5 md:gap-3.5 z-30 min-w-0">
         {/* Logo — Apple Liquid Glass Squircle + SF Pro Lockup */}
         <Link href="/">
           <div className="flex items-center flex-shrink-0 mr-0.5 sm:mr-1.5 cursor-pointer hover:opacity-90 transition-opacity">
@@ -1550,7 +1552,7 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
         <main
           ref={mainScrollRef}
           onScroll={handleMainScroll}
-          className="flex-1 h-full overflow-y-auto overflow-x-hidden pt-[calc(env(safe-area-inset-top,0px)+68px)] md:pt-[84px] px-2.5 sm:px-3.5 pb-[calc(env(safe-area-inset-bottom,0px)+100px)] md:pb-12"
+          className="flex-1 h-full overflow-y-auto overflow-x-hidden app-main-top-padding px-2.5 sm:px-3.5 pb-[calc(env(safe-area-inset-bottom,0px)+100px)] md:pb-12"
         >
           {children}
         </main>
@@ -1564,7 +1566,7 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
             "calc(max(10px, env(safe-area-inset-bottom, 0px) - 18px) - var(--ios-pwa-chin-fix, 0px))",
         }}
         className={cn(
-          "md:hidden fixed left-3.5 right-3.5 max-w-[384px] mx-auto h-[62px] p-1.5 rounded-full apple-glass border border-white/70 dark:border-white/[0.14] shadow-[0_12px_34px_-6px_rgba(15,23,42,0.22),0_2px_10px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.82)] dark:shadow-[0_16px_40px_-6px_rgba(0,0,0,0.72),inset_0_0.5px_0_rgba(255,255,255,0.16)] z-40 transition-[transform,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
+          "md:hidden fixed left-3.5 right-3.5 max-w-[384px] mx-auto h-[62px] p-1.5 rounded-full apple-glass border border-white/70 dark:border-white/[0.14] shadow-[0_12px_34px_-6px_rgba(15,23,42,0.22),0_2px_10px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.82)] dark:shadow-[0_16px_40px_-6px_rgba(0,0,0,0.72),inset_0_0.5px_0_rgba(255,255,255,0.16)] z-40 transform-gpu transition-[transform,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
           mobileTabBarHidden && !mobileOpen
             ? "translate-y-[calc(100%+40px+env(safe-area-inset-bottom,0px))] opacity-0 pointer-events-none"
             : "translate-y-0 opacity-100"

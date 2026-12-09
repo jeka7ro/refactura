@@ -449,7 +449,7 @@ export function MobilePdfQuickLookSheet({
       <div
         className="shrink-0 bg-white/88 dark:bg-[#1c1c1e]/90 backdrop-blur-2xl backdrop-saturate-150 border-b border-black/[0.07] dark:border-white/[0.10] px-3 pb-2.5 flex items-center justify-between gap-2 z-20"
         style={{
-          paddingTop: "calc(env(safe-area-inset-top, 0px) + 10px)",
+          paddingTop: "calc(env(safe-area-inset-top, 0px) + 14px)",
         }}
       >
         <button
