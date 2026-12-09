@@ -331,14 +331,32 @@ export default function Clients() {
       key: "name",
       label: "Nume partener",
       sortable: true,
-      render: (val: string, row: any) => (
-        <Link
-          href={`/client/${row.id}`}
-          className="text-[13.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] hover:underline whitespace-nowrap"
-        >
-          {val}
-        </Link>
-      ),
+      render: (val: string, row: any) => {
+        const cleanAddress = String(row.address || "")
+          .replace(/\\"/g, '"')
+          .replace(/\s+,/g, ",")
+          .replace(/\s{2,}/g, " ")
+          .trim();
+        return (
+          <div className="min-w-[210px] max-w-[360px]">
+            <Link
+              href={`/client/${row.id}`}
+              title={val}
+              className="block text-[13.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] hover:underline leading-snug break-words"
+            >
+              {val}
+            </Link>
+            {cleanAddress && (
+              <div
+                title={cleanAddress}
+                className="text-[11.5px] text-[#6e6e73] dark:text-[#98989d] leading-snug mt-0.5 line-clamp-2 break-words"
+              >
+                {cleanAddress}
+              </div>
+            )}
+          </div>
+        );
+      },
     },
     {
       key: "cui",

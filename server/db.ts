@@ -620,12 +620,108 @@ type ClientRow = {
 let _memClients: ClientRow[] = [];
 let _memClientSeq = 1;
 
+const _clientAnafEnrichCooldown = new Map<number, number>();
+
 // Client functions
 export async function getClientsByTenant(tenantId: number) {
   const db = await getDb();
   if (!db)
     return _memClients.filter(c => c.tenantId === tenantId && c.isActive !== 0);
-  return db.select().from(clients).where(eq(clients.tenantId, tenantId));
+
+  const rows = await db.select().from(clients).where(eq(clients.tenantId, tenantId));
+
+  // Auto-enrich missing official addresses from ANAF v9 for valid Romanian CUIs (at most once per 15 min per tenant)
+  const now = Date.now();
+  const lastRun = _clientAnafEnrichCooldown.get(tenantId) || 0;
+  if (now - lastRun > 15 * 60 * 1000) {
+    const missing = rows
+      .map(r => {
+        if (r.address && String(r.address).trim().length > 0) return null;
+        const country = String(r.country || "RO").trim().toUpperCase();
+        if (country && country !== "RO" && country !== "ROMANIA" && country !== "ROMÂNIA") {
+          return null;
+        }
+        const raw = String(r.cui || "").trim().replace(/[\s.\-/]+/g, "");
+        if (!raw) return null;
+        const prefix = raw.match(/^([A-Za-z]{2,3})(.*)$/);
+        if (prefix && prefix[1].toUpperCase() !== "RO") return null;
+        const digits = raw.replace(/^RO/i, "");
+        if (!/^\d{2,10}$/.test(digits)) return null;
+        const num = Number(digits);
+        if (!Number.isFinite(num) || num <= 0) return null;
+        return { row: r, cuiNum: Math.trunc(num) };
+      })
+      .filter((x): x is { row: (typeof rows)[number]; cuiNum: number } => Boolean(x));
+
+    if (missing.length > 0) {
+      _clientAnafEnrichCooldown.set(tenantId, now);
+      try {
+        const today = new Date().toISOString().split("T")[0];
+        const uniqueCuis = Array.from(new Set(missing.map(m => m.cuiNum))).slice(0, 100);
+        const anafRes = await fetch(
+          "https://webservicesp.anaf.ro/api/PlatitorTvaRest/v9/tva",
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(uniqueCuis.map(cui => ({ cui, data: today }))),
+            signal: AbortSignal.timeout(4500),
+          }
+        );
+        if (anafRes.ok) {
+          const data: any = await anafRes.json().catch(() => null);
+          const foundList: any[] = Array.isArray(data?.found) ? data.found : [];
+          const byCui = new Map<number, any>();
+          for (const f of foundList) {
+            const dg = f?.date_generale || f;
+            const cNum = Number(dg?.cui);
+            if (Number.isFinite(cNum) && cNum > 0) {
+              byCui.set(Math.trunc(cNum), f);
+            }
+          }
+          for (const item of missing) {
+            const found = byCui.get(item.cuiNum);
+            if (!found) continue;
+            const dg = found.date_generale || found;
+            const sediu = found.adresa_sediu_social;
+            const adresa = String(
+              dg?.adresa ||
+                [sediu?.sdenumire_Strada, sediu?.snumar_Strada]
+                  .filter(Boolean)
+                  .join(" ") ||
+                ""
+            )
+              .replace(/\s+,/g, ",")
+              .replace(/\s{2,}/g, " ")
+              .trim();
+            if (!adresa) continue;
+            const localitate = String(
+              sediu?.sdenumire_Localitate || sediu?.sdenumire_Judet || dg?.judet || ""
+            ).trim();
+            const nrRegCom = String(dg?.nrRegCom || "").trim();
+
+            const patch: Record<string, any> = { address: adresa };
+            item.row.address = adresa;
+            if (!item.row.city && localitate) {
+              patch.city = localitate;
+              item.row.city = localitate;
+            }
+            if (!item.row.regCom && nrRegCom) {
+              patch.regCom = nrRegCom;
+              item.row.regCom = nrRegCom;
+            }
+            await db
+              .update(clients)
+              .set(patch)
+              .where(and(eq(clients.id, item.row.id), eq(clients.tenantId, tenantId)));
+          }
+        }
+      } catch {
+        // Non-blocking: return existing DB rows if ANAF is temporarily unreachable
+      }
+    }
+  }
+
+  return rows;
 }
 
 export async function createClient(data: {

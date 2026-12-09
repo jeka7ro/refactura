@@ -1,5 +1,14 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-09 22:39 — Afișare adresă sediu sub denumirea firmei în tabelul `Parteneri` (`/clienti`) și completare automată din ANAF v9 pentru adresele lipsă
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **`client/src/pages/Clients.tsx`:** Afișată adresa partenerului direct sub denumirea firmei în coloana `Nume partener` (`text-[11.5px] text-[#6e6e73] dark:text-[#98989d] line-clamp-2`, cu `title` complet la hover și curățarea spațiilor duble), înlocuind `whitespace-nowrap` cu `min-w-[210px] max-w-[360px]` astfel încât atât adresa, cât și toate coloanele până la `Acțiuni` rămân complet vizibile fără tăiere pe dreapta.
+  - **`server/db.ts` (`getClientsByTenant`):** Adăugată completarea automată non-blocantă din API-ul oficial ANAF v9 (`PlatitorTvaRest/v9/tva`, cu cooldown de `15` minute per tenant) pentru partenerii cu CUI românesc valid care au câmpul `address` gol în baza de date.
+- **Fișiere:** `client/src/pages/Clients.tsx`, `server/db.ts`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npm run build` (`0` erori) și verificare vizuală + geometrică Playwright pe `/clienti` (`1440×900` Light + Dark Mode & `440×956`, `scrollWidth === clientWidth`).
+
 ### 2026-12-09 22:34 — Eliminare completă a subtitlurilor descriptive / cu contoare de sub titlul principal `<h1>` pe toate paginile aplicației
 - **Autor:** Antigravity
 - **Ce s-a făcut:**
