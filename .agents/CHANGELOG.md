@@ -1,5 +1,18 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-09 20:56 — Sortare descrescătoare implicită și sortare interactivă la click pe coloane în `Extrase de Cont` și `Evidență Bancă`
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **`client/src/lib/statementMonthGroups.ts` + `client/src/pages/BankStatements.tsx` (`Extrase de Cont`):**
+    - Schimbată ordinea implicită a extraselor din fiecare lună la **descrescător după dată (`Dată / Perioadă` `desc`, ex. `09.12.2026` sus → `01.12.2026` jos)**, păstrând 100% intact calculul cronologic al soldurilor lunare per cont din antetul lunii (`Inițial 4.366,69 RON → Final 1.531,11 RON`).
+    - Adăugată sortare interactivă la click (și tastatură `Enter`/`Space`, cu indicatori `ArrowDown` / `ArrowUp` / `ArrowUpDown`, `aria-sort` și persistență în `localStorage`) pe toate coloanele de date: `Dată / Perioadă`, `Bancă & Cont IBAN`, `Fișier original`, `Sold inițial` și `Sold final`.
+  - **`client/src/pages/BankLedger.tsx` (`Evidență Bancă`):**
+    - Schimbată ordinea implicită a tranzacțiilor la **descrescător după dată (`Dată` `desc`)** și adăugată sortare interactivă la click cu persistență în `localStorage` pe toate cele 7 coloane de date: `Dată`, `Cont`, `Partener / Operațiune`, `Descriere din extras`, `Plată (Debit)`, `Încasare (Credit)` și `Sold`.
+  - **`server/externalAndStatements.test.ts`:** Adăugat test unitar dedicat pentru `groupStatementsByMonth(..., { column: "date", direction: "desc" })` și `sortStatementItems` pe toate coloanele, verificând păstrarea soldurilor lunare `openingBalance` / `closingBalance`.
+- **Fișiere:** `client/src/lib/statementMonthGroups.ts`, `client/src/pages/BankStatements.tsx`, `client/src/pages/BankLedger.tsx`, `server/externalAndStatements.test.ts`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npx vitest run` (`44/44` passed), `npm run build` (`0` erori) și verificare Playwright live pe `/extrase-cont` și `/evidenta-banca` (Desktop `1440×900` & iPhone 17 Pro Max `440×956`, `0` overflow).
+
 ### 2026-12-09 20:42 — Eliminare contor blocat `22` / `25` din clopoțelul de notificări, marcare automată ca citite la deschiderea clopoțelului și eliminare alerte fals-pozitive pe furnizori neplătitori de TVA cu `totalVAT = 0`
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

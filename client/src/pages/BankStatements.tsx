@@ -24,6 +24,9 @@ import {
   Package,
   Printer,
   CheckSquare,
+  ArrowUp,
+  ArrowDown,
+  ArrowUpDown,
 } from "lucide-react";
 import { Link, useSearch } from "wouter";
 import { toast } from "sonner";
@@ -43,6 +46,8 @@ import BankStatementPrintQueueModal, {
 import {
   groupStatementsByMonth,
   formatStatementPeriodLabel,
+  type StatementSortColumn,
+  type SortDirection,
 } from "@/lib/statementMonthGroups";
 import {
   Select,
@@ -900,9 +905,85 @@ export default function BankStatements() {
   const hasActiveFilters =
     monthFilter !== "all" || currencyFilter !== "all" || search.trim() !== "";
 
+  const [sortColumn, setSortColumn] = useState<StatementSortColumn>(() => {
+    if (typeof window === "undefined") return "date";
+    const saved = window.localStorage.getItem("bank_statements_sort_col");
+    if (
+      saved === "date" ||
+      saved === "bank" ||
+      saved === "file" ||
+      saved === "openingBalance" ||
+      saved === "closingBalance"
+    ) {
+      return saved;
+    }
+    return "date";
+  });
+
+  const [sortDirection, setSortDirection] = useState<SortDirection>(() => {
+    if (typeof window === "undefined") return "desc";
+    const saved = window.localStorage.getItem("bank_statements_sort_dir");
+    return saved === "asc" || saved === "desc" ? saved : "desc";
+  });
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    window.localStorage.setItem("bank_statements_sort_col", sortColumn);
+    window.localStorage.setItem("bank_statements_sort_dir", sortDirection);
+  }, [sortColumn, sortDirection]);
+
+  const handleSortColumn = useCallback(
+    (col: StatementSortColumn) => {
+      if (sortColumn === col) {
+        setSortDirection((prev) => (prev === "desc" ? "asc" : "desc"));
+      } else {
+        setSortColumn(col);
+        setSortDirection(
+          col === "date" || col === "openingBalance" || col === "closingBalance"
+            ? "desc"
+            : "asc"
+        );
+      }
+    },
+    [sortColumn]
+  );
+
+  const renderSortIcon = (col: StatementSortColumn) => {
+    if (sortColumn === col) {
+      return sortDirection === "desc" ? (
+        <ArrowDown
+          className="w-3.5 h-3.5 text-[#0071e3] dark:text-[#0a84ff] shrink-0"
+          aria-hidden="true"
+        />
+      ) : (
+        <ArrowUp
+          className="w-3.5 h-3.5 text-[#0071e3] dark:text-[#0a84ff] shrink-0"
+          aria-hidden="true"
+        />
+      );
+    }
+    return (
+      <ArrowUpDown
+        className="w-3 h-3 text-[#8e8e93] opacity-40 group-hover:opacity-85 transition-opacity shrink-0"
+        aria-hidden="true"
+      />
+    );
+  };
+
+  const getAriaSort = (
+    col: StatementSortColumn
+  ): "ascending" | "descending" | "none" => {
+    if (sortColumn !== col) return "none";
+    return sortDirection === "asc" ? "ascending" : "descending";
+  };
+
   const monthGroups = useMemo(
-    () => groupStatementsByMonth(filteredItems),
-    [filteredItems]
+    () =>
+      groupStatementsByMonth(filteredItems, {
+        column: sortColumn,
+        direction: sortDirection,
+      }),
+    [filteredItems, sortColumn, sortDirection]
   );
 
   const toggleMonthCollapse = (monthKey: string) => {
@@ -2005,20 +2086,95 @@ export default function BankStatements() {
                           <th className="px-2.5 py-2.5 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] w-10 text-center">
                             Nr.
                           </th>
-                          <th className="px-3.5 py-2.5 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] whitespace-nowrap">
-                            Dată / Perioadă
+                          <th
+                            aria-sort={getAriaSort("date")}
+                            tabIndex={0}
+                            onClick={() => handleSortColumn("date")}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" || e.key === " ") {
+                                e.preventDefault();
+                                handleSortColumn("date");
+                              }
+                            }}
+                            title="Sortează după dată / perioadă"
+                            className="px-3.5 py-2.5 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] hover:text-[#1d1d1f] dark:hover:text-[#f5f5f7] whitespace-nowrap cursor-pointer select-none group transition-colors"
+                          >
+                            <span className="inline-flex items-center gap-1">
+                              <span>Dată / Perioadă</span>
+                              {renderSortIcon("date")}
+                            </span>
                           </th>
-                          <th className="px-3.5 py-2.5 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d]">
-                            Bancă & Cont IBAN
+                          <th
+                            aria-sort={getAriaSort("bank")}
+                            tabIndex={0}
+                            onClick={() => handleSortColumn("bank")}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" || e.key === " ") {
+                                e.preventDefault();
+                                handleSortColumn("bank");
+                              }
+                            }}
+                            title="Sortează după bancă și cont IBAN"
+                            className="px-3.5 py-2.5 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] hover:text-[#1d1d1f] dark:hover:text-[#f5f5f7] whitespace-nowrap cursor-pointer select-none group transition-colors"
+                          >
+                            <span className="inline-flex items-center gap-1">
+                              <span>Bancă & Cont IBAN</span>
+                              {renderSortIcon("bank")}
+                            </span>
                           </th>
-                          <th className="px-3.5 py-2.5 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d]">
-                            Fișier original
+                          <th
+                            aria-sort={getAriaSort("file")}
+                            tabIndex={0}
+                            onClick={() => handleSortColumn("file")}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" || e.key === " ") {
+                                e.preventDefault();
+                                handleSortColumn("file");
+                              }
+                            }}
+                            title="Sortează după fișierul original"
+                            className="px-3.5 py-2.5 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] hover:text-[#1d1d1f] dark:hover:text-[#f5f5f7] whitespace-nowrap cursor-pointer select-none group transition-colors"
+                          >
+                            <span className="inline-flex items-center gap-1">
+                              <span>Fișier original</span>
+                              {renderSortIcon("file")}
+                            </span>
                           </th>
-                          <th className="px-3.5 py-2.5 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] text-right whitespace-nowrap">
-                            Sold inițial
+                          <th
+                            aria-sort={getAriaSort("openingBalance")}
+                            tabIndex={0}
+                            onClick={() => handleSortColumn("openingBalance")}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" || e.key === " ") {
+                                e.preventDefault();
+                                handleSortColumn("openingBalance");
+                              }
+                            }}
+                            title="Sortează după soldul inițial"
+                            className="px-3.5 py-2.5 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] hover:text-[#1d1d1f] dark:hover:text-[#f5f5f7] text-right whitespace-nowrap cursor-pointer select-none group transition-colors"
+                          >
+                            <span className="inline-flex items-center justify-end gap-1">
+                              <span>Sold inițial</span>
+                              {renderSortIcon("openingBalance")}
+                            </span>
                           </th>
-                          <th className="px-3.5 py-2.5 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] text-right whitespace-nowrap">
-                            Sold final
+                          <th
+                            aria-sort={getAriaSort("closingBalance")}
+                            tabIndex={0}
+                            onClick={() => handleSortColumn("closingBalance")}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" || e.key === " ") {
+                                e.preventDefault();
+                                handleSortColumn("closingBalance");
+                              }
+                            }}
+                            title="Sortează după soldul final"
+                            className="px-3.5 py-2.5 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] hover:text-[#1d1d1f] dark:hover:text-[#f5f5f7] text-right whitespace-nowrap cursor-pointer select-none group transition-colors"
+                          >
+                            <span className="inline-flex items-center justify-end gap-1">
+                              <span>Sold final</span>
+                              {renderSortIcon("closingBalance")}
+                            </span>
                           </th>
                           <th className="px-3.5 py-2.5 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] text-right whitespace-nowrap">
                             Acțiuni

@@ -15,6 +15,20 @@ export interface StatementMonthGroup<T = any> {
   accounts: MonthAccountSummary[];
 }
 
+export type StatementSortColumn =
+  | "date"
+  | "bank"
+  | "file"
+  | "openingBalance"
+  | "closingBalance";
+
+export type SortDirection = "asc" | "desc";
+
+export interface StatementSortOptions {
+  column: StatementSortColumn;
+  direction: SortDirection;
+}
+
 export function formatStatementMonthLabel(ym?: string | null): string {
   if (!ym || !/^\d{4}-\d{2}$/.test(ym)) return ym || "Fără lună";
   const [y, m] = ym.split("-").map(Number);
@@ -63,8 +77,101 @@ function getCurrencySortRank(currency?: string | null): number {
   return cur in STATEMENT_CURRENCY_ORDER ? STATEMENT_CURRENCY_ORDER[cur] : 99;
 }
 
+function compareStatementDatesDesc(
+  a: Record<string, any>,
+  b: Record<string, any>
+): number {
+  const aEnd = String(a.periodEnd || a.periodStart || a.statementMonth || "");
+  const bEnd = String(b.periodEnd || b.periodStart || b.statementMonth || "");
+  if (aEnd !== bEnd) return bEnd.localeCompare(aEnd);
+  const aStart = String(a.periodStart || a.periodEnd || "");
+  const bStart = String(b.periodStart || b.periodEnd || "");
+  if (aStart !== bStart) return bStart.localeCompare(aStart);
+  return 0;
+}
+
+export function sortStatementItems<T extends Record<string, any>>(
+  items: T[],
+  column: StatementSortColumn,
+  direction: SortDirection
+): T[] {
+  const dirFactor = direction === "asc" ? 1 : -1;
+
+  return [...items].sort((a, b) => {
+    if (column === "date") {
+      const aEnd = String(a.periodEnd || a.periodStart || a.statementMonth || "");
+      const bEnd = String(b.periodEnd || b.periodStart || b.statementMonth || "");
+      if (aEnd !== bEnd) return aEnd.localeCompare(bEnd) * dirFactor;
+      const aStart = String(a.periodStart || a.periodEnd || "");
+      const bStart = String(b.periodStart || b.periodEnd || "");
+      if (aStart !== bStart) return aStart.localeCompare(bStart) * dirFactor;
+      const rankDiff =
+        getCurrencySortRank(a.currency) - getCurrencySortRank(b.currency);
+      if (rankDiff !== 0) return rankDiff;
+      const aAcc = String(a.iban || a.bankName || "").toUpperCase();
+      const bAcc = String(b.iban || b.bankName || "").toUpperCase();
+      if (aAcc !== bAcc) return aAcc.localeCompare(bAcc);
+      return (Number(a.id || 0) - Number(b.id || 0)) * dirFactor;
+    }
+
+    if (column === "bank") {
+      const aBank = String(a.bankName || "").trim();
+      const bBank = String(b.bankName || "").trim();
+      const bankCmp = aBank.localeCompare(bBank, "ro", { sensitivity: "base" });
+      if (bankCmp !== 0) return bankCmp * dirFactor;
+      const rankDiff =
+        getCurrencySortRank(a.currency) - getCurrencySortRank(b.currency);
+      if (rankDiff !== 0) return rankDiff * dirFactor;
+      const aCur = String(a.currency || "RON").trim().toUpperCase();
+      const bCur = String(b.currency || "RON").trim().toUpperCase();
+      if (aCur !== bCur) return aCur.localeCompare(bCur) * dirFactor;
+      const aIban = String(a.iban || "").replace(/\s+/g, "").toUpperCase();
+      const bIban = String(b.iban || "").replace(/\s+/g, "").toUpperCase();
+      if (aIban !== bIban) return aIban.localeCompare(bIban) * dirFactor;
+      return compareStatementDatesDesc(a, b);
+    }
+
+    if (column === "file") {
+      const aFile = String(a.fileName || "");
+      const bFile = String(b.fileName || "");
+      const fileCmp = aFile.localeCompare(bFile, "ro", {
+        numeric: true,
+        sensitivity: "base",
+      });
+      if (fileCmp !== 0) return fileCmp * dirFactor;
+      return compareStatementDatesDesc(a, b);
+    }
+
+    // "openingBalance" | "closingBalance"
+    const rawA =
+      column === "openingBalance" ? a.openingBalance : a.closingBalance;
+    const rawB =
+      column === "openingBalance" ? b.openingBalance : b.closingBalance;
+    const aHas =
+      rawA !== null &&
+      rawA !== undefined &&
+      rawA !== "" &&
+      !isNaN(Number(rawA));
+    const bHas =
+      rawB !== null &&
+      rawB !== undefined &&
+      rawB !== "" &&
+      !isNaN(Number(rawB));
+    if (aHas !== bHas) return aHas ? -1 : 1;
+    if (aHas && bHas) {
+      const diff = Number(rawA) - Number(rawB);
+      if (diff !== 0) return diff * dirFactor;
+    }
+    const rankDiff =
+      getCurrencySortRank(a.currency) - getCurrencySortRank(b.currency);
+    if (rankDiff !== 0) return rankDiff;
+    return compareStatementDatesDesc(a, b);
+  });
+}
+
 export function groupStatementsByMonth<T extends Record<string, any>>(
-  statements: T[]
+  statements: T[],
+  sortOptions?: StatementSortOptions
 ): StatementMonthGroup<T>[] {
   const byMonth = new Map<string, T[]>();
 
@@ -81,10 +188,9 @@ export function groupStatementsByMonth<T extends Record<string, any>>(
 
   return sortedMonths.map((monthKey) => {
     const rawList = byMonth.get(monthKey) || [];
-    // 1) Sort by currency within the month (RON -> EUR -> USD -> others)
-    // 2) Keep same bank account/IBAN grouped together within that currency
-    // 3) Sort chronologically (01 -> 31) so running balances flow naturally top-to-bottom
-    const items = [...rawList].sort((a, b) => {
+    // 1) Sort chronologically (01 -> 31) per currency & account FIRST
+    //    so accMap always captures accurate month opening & closing balances.
+    const chronologicalItems = [...rawList].sort((a, b) => {
       const aCur = String(a.currency || "RON").trim().toUpperCase();
       const bCur = String(b.currency || "RON").trim().toUpperCase();
       const aRank = getCurrencySortRank(aCur);
@@ -114,7 +220,7 @@ export function groupStatementsByMonth<T extends Record<string, any>>(
     });
 
     const accMap = new Map<string, MonthAccountSummary>();
-    for (const item of items) {
+    for (const item of chronologicalItems) {
       const cur = String(item.currency || "RON").toUpperCase();
       const ibanClean = String(item.iban || "").replace(/\s+/g, "").toUpperCase();
       const bankClean = String(item.bankName || "Cont Bancar").trim();
@@ -154,6 +260,14 @@ export function groupStatementsByMonth<T extends Record<string, any>>(
         }
       }
     }
+
+    const items = sortOptions
+      ? sortStatementItems(
+          chronologicalItems,
+          sortOptions.column,
+          sortOptions.direction
+        )
+      : chronologicalItems;
 
     return {
       monthKey,

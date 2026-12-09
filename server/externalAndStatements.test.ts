@@ -15,7 +15,10 @@ import {
   parseBankStatementContent,
   parseBankTxDate,
 } from "./bankStatementTransactions";
-import { groupStatementsByMonth } from "../client/src/lib/statementMonthGroups";
+import {
+  groupStatementsByMonth,
+  sortStatementItems,
+} from "../client/src/lib/statementMonthGroups";
 import {
   detectPartnerCountry,
   toSagaXmlBuffer,
@@ -562,6 +565,87 @@ describe("External Non-SPV Invoice & Bank Statement Parsers", () => {
       "USD:2026-09-01",
     ]);
     expect(grouped[0].accounts.map((a) => a.currency)).toEqual(["RON", "EUR", "USD"]);
+  });
+
+  it("sorts statements descending by date and supports column sorting while preserving chronological monthly account summaries", () => {
+    const sample = [
+      {
+        id: 1,
+        statementMonth: "2026-12",
+        bankName: "UniCredit Bank",
+        currency: "RON",
+        iban: "RO31BACX0000001999343001",
+        periodStart: "2026-12-01",
+        periodEnd: "2026-12-01",
+        fileName: "Extras_01_12.pdf",
+        openingBalance: 4366.69,
+        closingBalance: 3366.69,
+      },
+      {
+        id: 2,
+        statementMonth: "2026-12",
+        bankName: "UniCredit Bank",
+        currency: "EUR",
+        iban: "RO04BACX0000001999343002",
+        periodStart: "2026-12-03",
+        periodEnd: "2026-12-03",
+        fileName: "Extras_03_12_EUR.pdf",
+        openingBalance: 1285.61,
+        closingBalance: 306.41,
+      },
+      {
+        id: 3,
+        statementMonth: "2026-12",
+        bankName: "UniCredit Bank",
+        currency: "RON",
+        iban: "RO31BACX0000001999343001",
+        periodStart: "2026-12-09",
+        periodEnd: "2026-12-09",
+        fileName: "Extras_09_12.pdf",
+        openingBalance: 1580.11,
+        closingBalance: 1531.11,
+      },
+    ];
+
+    const groupedDesc = groupStatementsByMonth(sample, {
+      column: "date",
+      direction: "desc",
+    });
+
+    expect(groupedDesc).toHaveLength(1);
+    expect(groupedDesc[0].items.map((i) => i.periodEnd)).toEqual([
+      "2026-12-09",
+      "2026-12-03",
+      "2026-12-01",
+    ]);
+
+    // Monthly account summary must still keep earliest openingBalance and latest closingBalance!
+    const ronAcc = groupedDesc[0].accounts.find((a) => a.currency === "RON");
+    expect(ronAcc?.openingBalance).toBe(4366.69);
+    expect(ronAcc?.closingBalance).toBe(1531.11);
+
+    // Interactive column sorting across bank, file, openingBalance, closingBalance
+    expect(
+      sortStatementItems(sample, "closingBalance", "desc").map((i) => i.id)
+    ).toEqual([1, 3, 2]);
+    expect(
+      sortStatementItems(sample, "closingBalance", "asc").map((i) => i.id)
+    ).toEqual([2, 3, 1]);
+    expect(
+      sortStatementItems(sample, "openingBalance", "desc").map((i) => i.id)
+    ).toEqual([1, 3, 2]);
+    expect(
+      sortStatementItems(sample, "file", "asc").map((i) => i.fileName)
+    ).toEqual([
+      "Extras_01_12.pdf",
+      "Extras_03_12_EUR.pdf",
+      "Extras_09_12.pdf",
+    ]);
+    expect(
+      sortStatementItems(sample, "bank", "asc").map(
+        (i) => `${i.currency}:${i.periodEnd}`
+      )
+    ).toEqual(["RON:2026-12-09", "RON:2026-12-01", "EUR:2026-12-03"]);
   });
 
   it("normalizes only explicitly provided fields in buildBulkBankStatementPatch", () => {

@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from "react";
+import { useState, useMemo, useEffect, useCallback } from "react";
 import {
   Landmark,
   Search,
@@ -10,6 +10,9 @@ import {
   ChevronDown,
   FileSpreadsheet,
   FileText,
+  ArrowUp,
+  ArrowDown,
+  ArrowUpDown,
 } from "lucide-react";
 import { Link } from "wouter";
 import { toast } from "sonner";
@@ -22,7 +25,10 @@ import {
   BankBalancesStrip,
   type FilteredAccountCardStat,
 } from "@/components/BankBalancesStrip";
-import { formatStatementMonthLabel } from "@/lib/statementMonthGroups";
+import {
+  formatStatementMonthLabel,
+  type SortDirection,
+} from "@/lib/statementMonthGroups";
 import {
   Select,
   SelectContent,
@@ -39,6 +45,15 @@ const CURRENCY_ORDER: Record<string, number> = {
   GBP: 3,
   CHF: 4,
 };
+
+type LedgerSortColumn =
+  | "date"
+  | "account"
+  | "counterparty"
+  | "description"
+  | "debit"
+  | "credit"
+  | "balance";
 
 function currencyRank(cur?: string | null): number {
   const c = String(cur || "RON").trim().toUpperCase();
@@ -278,6 +293,83 @@ export default function BankLedger() {
     return s.size;
   }, [filteredItems]);
 
+  const [sortColumn, setSortColumn] = useState<LedgerSortColumn>(() => {
+    if (typeof window === "undefined") return "date";
+    const saved = window.localStorage.getItem("bank_ledger_sort_col");
+    if (
+      saved === "date" ||
+      saved === "account" ||
+      saved === "counterparty" ||
+      saved === "description" ||
+      saved === "debit" ||
+      saved === "credit" ||
+      saved === "balance"
+    ) {
+      return saved;
+    }
+    return "date";
+  });
+
+  const [sortDirection, setSortDirection] = useState<SortDirection>(() => {
+    if (typeof window === "undefined") return "desc";
+    const saved = window.localStorage.getItem("bank_ledger_sort_dir");
+    return saved === "asc" || saved === "desc" ? saved : "desc";
+  });
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    window.localStorage.setItem("bank_ledger_sort_col", sortColumn);
+    window.localStorage.setItem("bank_ledger_sort_dir", sortDirection);
+  }, [sortColumn, sortDirection]);
+
+  const handleSortColumn = useCallback(
+    (col: LedgerSortColumn) => {
+      if (sortColumn === col) {
+        setSortDirection((prev) => (prev === "desc" ? "asc" : "desc"));
+      } else {
+        setSortColumn(col);
+        setSortDirection(
+          col === "date" ||
+            col === "debit" ||
+            col === "credit" ||
+            col === "balance"
+            ? "desc"
+            : "asc"
+        );
+      }
+    },
+    [sortColumn]
+  );
+
+  const renderSortIcon = (col: LedgerSortColumn) => {
+    if (sortColumn === col) {
+      return sortDirection === "desc" ? (
+        <ArrowDown
+          className="w-3.5 h-3.5 text-[#0071e3] dark:text-[#0a84ff] shrink-0"
+          aria-hidden="true"
+        />
+      ) : (
+        <ArrowUp
+          className="w-3.5 h-3.5 text-[#0071e3] dark:text-[#0a84ff] shrink-0"
+          aria-hidden="true"
+        />
+      );
+    }
+    return (
+      <ArrowUpDown
+        className="w-3 h-3 text-[#8e8e93] opacity-40 group-hover:opacity-85 transition-opacity shrink-0"
+        aria-hidden="true"
+      />
+    );
+  };
+
+  const getAriaSort = (
+    col: LedgerSortColumn
+  ): "ascending" | "descending" | "none" => {
+    if (sortColumn !== col) return "none";
+    return sortDirection === "asc" ? "ascending" : "descending";
+  };
+
   const monthGroups = useMemo(() => {
     const byMonth = new Map<string, any[]>();
     for (const t of filteredItems) {
@@ -287,26 +379,12 @@ export default function BankLedger() {
       else byMonth.set(ym, [t]);
     }
     const sortedMonths = Array.from(byMonth.keys()).sort((a, b) => b.localeCompare(a));
+    const dirFactor = sortDirection === "asc" ? 1 : -1;
 
     return sortedMonths.map((monthKey) => {
       const raw = byMonth.get(monthKey) || [];
-      const items = [...raw].sort((a, b) => {
-        const aRank = currencyRank(a.currency);
-        const bRank = currencyRank(b.currency);
-        if (aRank !== bRank) return aRank - bRank;
-        if (a.currency !== b.currency) return a.currency.localeCompare(b.currency);
-
-        const aAcc = String(a.accountIban || a.bankName || "").toUpperCase();
-        const bAcc = String(b.accountIban || b.bankName || "").toUpperCase();
-        if (aAcc !== bAcc) return aAcc.localeCompare(bAcc);
-
-        if (a.txDate !== b.txDate) return a.txDate.localeCompare(b.txDate);
-        if (a.statementId !== b.statementId) return a.statementId - b.statementId;
-        return a.txIndex - b.txIndex;
-      });
-
       const curMap = new Map<string, { currency: string; credit: number; debit: number }>();
-      for (const it of items) {
+      for (const it of raw) {
         const cur = String(it.currency || "RON").toUpperCase();
         const entry = curMap.get(cur) || { currency: cur, credit: 0, debit: 0 };
         entry.credit += Number(it.credit || 0);
@@ -314,14 +392,107 @@ export default function BankLedger() {
         curMap.set(cur, entry);
       }
 
+      const items = [...raw].sort((a, b) => {
+        const tieBreakDateDesc = () => {
+          const dCmp = String(b.txDate || "").localeCompare(String(a.txDate || ""));
+          if (dCmp !== 0) return dCmp;
+          if (a.statementId !== b.statementId) return Number(b.statementId || 0) - Number(a.statementId || 0);
+          return Number(b.txIndex || 0) - Number(a.txIndex || 0);
+        };
+
+        if (sortColumn === "date") {
+          const dCmp = String(a.txDate || "").localeCompare(String(b.txDate || ""));
+          if (dCmp !== 0) return dCmp * dirFactor;
+          const rankDiff = currencyRank(a.currency) - currencyRank(b.currency);
+          if (rankDiff !== 0) return rankDiff;
+          if (a.statementId !== b.statementId) {
+            return (Number(a.statementId || 0) - Number(b.statementId || 0)) * dirFactor;
+          }
+          return (Number(a.txIndex || 0) - Number(b.txIndex || 0)) * dirFactor;
+        }
+
+        if (sortColumn === "account") {
+          const bankCmp = String(a.bankName || "").localeCompare(
+            String(b.bankName || ""),
+            "ro",
+            { sensitivity: "base" }
+          );
+          if (bankCmp !== 0) return bankCmp * dirFactor;
+          const rankDiff = currencyRank(a.currency) - currencyRank(b.currency);
+          if (rankDiff !== 0) return rankDiff * dirFactor;
+          const aCur = String(a.currency || "RON").toUpperCase();
+          const bCur = String(b.currency || "RON").toUpperCase();
+          if (aCur !== bCur) return aCur.localeCompare(bCur) * dirFactor;
+          const aIban = String(a.accountIban || "").toUpperCase();
+          const bIban = String(b.accountIban || "").toUpperCase();
+          if (aIban !== bIban) return aIban.localeCompare(bIban) * dirFactor;
+          return tieBreakDateDesc();
+        }
+
+        if (sortColumn === "counterparty") {
+          const aCp = String(
+            a.counterparty || OP_TYPE_LABELS[a.operationType] || ""
+          );
+          const bCp = String(
+            b.counterparty || OP_TYPE_LABELS[b.operationType] || ""
+          );
+          const cpCmp = aCp.localeCompare(bCp, "ro", {
+            numeric: true,
+            sensitivity: "base",
+          });
+          if (cpCmp !== 0) return cpCmp * dirFactor;
+          return tieBreakDateDesc();
+        }
+
+        if (sortColumn === "description") {
+          const descCmp = String(a.rawDescription || "").localeCompare(
+            String(b.rawDescription || ""),
+            "ro",
+            { numeric: true, sensitivity: "base" }
+          );
+          if (descCmp !== 0) return descCmp * dirFactor;
+          return tieBreakDateDesc();
+        }
+
+        if (sortColumn === "debit" || sortColumn === "credit") {
+          const valA = Number(sortColumn === "debit" ? a.debit || 0 : a.credit || 0);
+          const valB = Number(sortColumn === "debit" ? b.debit || 0 : b.credit || 0);
+          const aHas = valA > 0;
+          const bHas = valB > 0;
+          if (aHas !== bHas) return aHas ? -1 : 1;
+          if (aHas && bHas && valA !== valB) return (valA - valB) * dirFactor;
+          return tieBreakDateDesc();
+        }
+
+        // "balance"
+        const rawA = a.runningBalance;
+        const rawB = b.runningBalance;
+        const aHas =
+          rawA !== null && rawA !== undefined && rawA !== "" && !isNaN(Number(rawA));
+        const bHas =
+          rawB !== null && rawB !== undefined && rawB !== "" && !isNaN(Number(rawB));
+        if (aHas !== bHas) return aHas ? -1 : 1;
+        if (aHas && bHas) {
+          const diff = Number(rawA) - Number(rawB);
+          if (diff !== 0) return diff * dirFactor;
+        }
+        return tieBreakDateDesc();
+      });
+
+      const summaries = Array.from(curMap.values()).sort(
+        (a, b) =>
+          currencyRank(a.currency) - currencyRank(b.currency) ||
+          a.currency.localeCompare(b.currency)
+      );
+
       return {
         monthKey,
         monthLabel: formatStatementMonthLabel(monthKey),
         items,
-        summaries: Array.from(curMap.values()),
+        summaries,
       };
     });
-  }, [filteredItems]);
+  }, [filteredItems, sortColumn, sortDirection]);
 
   const hasActiveFilters =
     monthFilter !== "all" ||
@@ -1029,26 +1200,131 @@ export default function BankLedger() {
                           <th className="px-2.5 py-2.5 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] w-10 text-center">
                             Nr.
                           </th>
-                          <th className="px-3 py-2.5 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] whitespace-nowrap">
-                            Dată
+                          <th
+                            aria-sort={getAriaSort("date")}
+                            tabIndex={0}
+                            onClick={() => handleSortColumn("date")}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" || e.key === " ") {
+                                e.preventDefault();
+                                handleSortColumn("date");
+                              }
+                            }}
+                            title="Sortează după dată"
+                            className="px-3 py-2.5 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] hover:text-[#1d1d1f] dark:hover:text-[#f5f5f7] whitespace-nowrap cursor-pointer select-none group transition-colors"
+                          >
+                            <span className="inline-flex items-center gap-1">
+                              <span>Dată</span>
+                              {renderSortIcon("date")}
+                            </span>
                           </th>
-                          <th className="px-3 py-2.5 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] whitespace-nowrap">
-                            Cont
+                          <th
+                            aria-sort={getAriaSort("account")}
+                            tabIndex={0}
+                            onClick={() => handleSortColumn("account")}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" || e.key === " ") {
+                                e.preventDefault();
+                                handleSortColumn("account");
+                              }
+                            }}
+                            title="Sortează după cont"
+                            className="px-3 py-2.5 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] hover:text-[#1d1d1f] dark:hover:text-[#f5f5f7] whitespace-nowrap cursor-pointer select-none group transition-colors"
+                          >
+                            <span className="inline-flex items-center gap-1">
+                              <span>Cont</span>
+                              {renderSortIcon("account")}
+                            </span>
                           </th>
-                          <th className="px-3 py-2.5 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] min-w-[190px]">
-                            Partener / Operațiune
+                          <th
+                            aria-sort={getAriaSort("counterparty")}
+                            tabIndex={0}
+                            onClick={() => handleSortColumn("counterparty")}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" || e.key === " ") {
+                                e.preventDefault();
+                                handleSortColumn("counterparty");
+                              }
+                            }}
+                            title="Sortează după partener / operațiune"
+                            className="px-3 py-2.5 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] hover:text-[#1d1d1f] dark:hover:text-[#f5f5f7] min-w-[190px] cursor-pointer select-none group transition-colors"
+                          >
+                            <span className="inline-flex items-center gap-1">
+                              <span>Partener / Operațiune</span>
+                              {renderSortIcon("counterparty")}
+                            </span>
                           </th>
-                          <th className="px-3 py-2.5 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] min-w-[260px]">
-                            Descriere din extras
+                          <th
+                            aria-sort={getAriaSort("description")}
+                            tabIndex={0}
+                            onClick={() => handleSortColumn("description")}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" || e.key === " ") {
+                                e.preventDefault();
+                                handleSortColumn("description");
+                              }
+                            }}
+                            title="Sortează după descrierea din extras"
+                            className="px-3 py-2.5 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] hover:text-[#1d1d1f] dark:hover:text-[#f5f5f7] min-w-[260px] cursor-pointer select-none group transition-colors"
+                          >
+                            <span className="inline-flex items-center gap-1">
+                              <span>Descriere din extras</span>
+                              {renderSortIcon("description")}
+                            </span>
                           </th>
-                          <th className="px-3 py-2.5 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] text-right whitespace-nowrap">
-                            Plată (Debit)
+                          <th
+                            aria-sort={getAriaSort("debit")}
+                            tabIndex={0}
+                            onClick={() => handleSortColumn("debit")}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" || e.key === " ") {
+                                e.preventDefault();
+                                handleSortColumn("debit");
+                              }
+                            }}
+                            title="Sortează după plată (debit)"
+                            className="px-3 py-2.5 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] hover:text-[#1d1d1f] dark:hover:text-[#f5f5f7] text-right whitespace-nowrap cursor-pointer select-none group transition-colors"
+                          >
+                            <span className="inline-flex items-center justify-end gap-1">
+                              <span>Plată (Debit)</span>
+                              {renderSortIcon("debit")}
+                            </span>
                           </th>
-                          <th className="px-3 py-2.5 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] text-right whitespace-nowrap">
-                            Încasare (Credit)
+                          <th
+                            aria-sort={getAriaSort("credit")}
+                            tabIndex={0}
+                            onClick={() => handleSortColumn("credit")}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" || e.key === " ") {
+                                e.preventDefault();
+                                handleSortColumn("credit");
+                              }
+                            }}
+                            title="Sortează după încasare (credit)"
+                            className="px-3 py-2.5 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] hover:text-[#1d1d1f] dark:hover:text-[#f5f5f7] text-right whitespace-nowrap cursor-pointer select-none group transition-colors"
+                          >
+                            <span className="inline-flex items-center justify-end gap-1">
+                              <span>Încasare (Credit)</span>
+                              {renderSortIcon("credit")}
+                            </span>
                           </th>
-                          <th className="px-3 py-2.5 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] text-right whitespace-nowrap">
-                            Sold
+                          <th
+                            aria-sort={getAriaSort("balance")}
+                            tabIndex={0}
+                            onClick={() => handleSortColumn("balance")}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" || e.key === " ") {
+                                e.preventDefault();
+                                handleSortColumn("balance");
+                              }
+                            }}
+                            title="Sortează după sold"
+                            className="px-3 py-2.5 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] hover:text-[#1d1d1f] dark:hover:text-[#f5f5f7] text-right whitespace-nowrap cursor-pointer select-none group transition-colors"
+                          >
+                            <span className="inline-flex items-center justify-end gap-1">
+                              <span>Sold</span>
+                              {renderSortIcon("balance")}
+                            </span>
                           </th>
                           <th className="px-3 py-2.5 text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] text-right whitespace-nowrap">
                             Extras
