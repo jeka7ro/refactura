@@ -316,13 +316,50 @@ export const bankStatementsRouter = router({
       const tenantId = tenantOf(ctx);
       await ensureBankStatementsTable(db);
       await ensureTenantStatementsIndexed(db, tenantId);
-      const { countByStatementId } = await getTenantBankReconciliationMaps(db, tenantId);
+      const { countByStatementId, byTransactionId } =
+        await getTenantBankReconciliationMaps(db, tenantId);
+      const { evaluateSmartStatementSearch } = await import(
+        "../shared/bankSmartSearch"
+      );
 
       const rows = await db
         .select()
         .from(bankStatements)
         .where(eq(bankStatements.tenantId, tenantId))
         .orderBy(desc(bankStatements.statementMonth), desc(bankStatements.periodEnd), desc(bankStatements.id));
+
+      const [txRows]: any = await db.execute(
+        sql`SELECT id, statementId, txDate, direction, operationType, amount, debit, credit, runningBalance, counterparty, counterpartyCui, counterpartyIban, counterpartyBank, reference, operationRef, rawDescription FROM bankStatementTransactions WHERE tenantId = ${tenantId} ORDER BY statementId ASC, txIndex ASC`
+      );
+      const txsByStatementId = new Map<number, any[]>();
+      for (const t of txRows || []) {
+        const sid = Number(t.statementId);
+        const matchedInv = byTransactionId.get(Number(t.id)) || null;
+        const entry = {
+          id: Number(t.id),
+          txDate: String(t.txDate || ""),
+          direction: String(t.direction || "debit") as "credit" | "debit",
+          operationType: String(t.operationType || "plata"),
+          amount: Number(t.amount || 0),
+          debit: t.debit !== null && t.debit !== undefined ? Number(t.debit) : null,
+          credit: t.credit !== null && t.credit !== undefined ? Number(t.credit) : null,
+          runningBalance:
+            t.runningBalance !== null && t.runningBalance !== undefined
+              ? Number(t.runningBalance)
+              : null,
+          counterparty: t.counterparty || null,
+          counterpartyCui: t.counterpartyCui || null,
+          counterpartyIban: t.counterpartyIban || null,
+          counterpartyBank: t.counterpartyBank || null,
+          reference: t.reference || null,
+          operationRef: t.operationRef || null,
+          rawDescription: String(t.rawDescription || ""),
+          matchedInvoiceNumber: matchedInv?.invoiceNumber || null,
+        };
+        const arr = txsByStatementId.get(sid);
+        if (arr) arr.push(entry);
+        else txsByStatementId.set(sid, [entry]);
+      }
 
       let filtered = rows;
       if (input?.month && input.month !== "all") {
@@ -334,14 +371,16 @@ export const bankStatementsRouter = router({
         );
       }
       if (input?.search && input.search.trim()) {
-        const q = input.search.trim().toLowerCase();
-        filtered = filtered.filter(
-          (r) =>
-            (r.bankName || "").toLowerCase().includes(q) ||
-            (r.iban || "").toLowerCase().includes(q) ||
-            (r.statementNumber || "").toLowerCase().includes(q) ||
-            (r.fileName || "").toLowerCase().includes(q) ||
-            (r.notes || "").toLowerCase().includes(q)
+        const q = input.search.trim();
+        filtered = filtered.filter((r) =>
+          evaluateSmartStatementSearch(
+            {
+              ...r,
+              matchedInvoicesCount: countByStatementId.get(r.id) || 0,
+              transactions: txsByStatementId.get(r.id) || [],
+            },
+            q
+          ).matches
         );
       }
 
@@ -400,6 +439,7 @@ export const bankStatementsRouter = router({
           totalDebit: r.totalDebit !== null ? parseFloat(String(r.totalDebit)) : null,
           totalCredit: r.totalCredit !== null ? parseFloat(String(r.totalCredit)) : null,
           matchedInvoicesCount: countByStatementId.get(r.id) || 0,
+          transactions: txsByStatementId.get(r.id) || [],
           downloadUrl: `/api/pdf/bank-statement/${r.id}`,
         })),
         savedAccounts: Array.from(savedAccountsMap.values()),

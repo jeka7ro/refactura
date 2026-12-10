@@ -29,6 +29,7 @@ import {
   formatStatementMonthLabel,
   type SortDirection,
 } from "@/lib/statementMonthGroups";
+import { matchSmartLedgerTransaction } from "@shared/bankSmartSearch";
 import {
   Select,
   SelectContent,
@@ -192,17 +193,7 @@ export default function BankLedger() {
   }, [allItems]);
 
   const filteredItems = useMemo(() => {
-    const fold = (s: string) =>
-      s
-        .normalize("NFD")
-        .replace(/[\u0300-\u036f]/g, "")
-        .replace(/[\u0219\u015f]/gi, "s")
-        .replace(/[\u021b\u0163]/gi, "t")
-        .toLowerCase();
-    const tokens = fold(search.trim())
-      .split(/\s+/)
-      .filter(Boolean);
-
+    const q = search.trim();
     return allItems.filter((t: any) => {
       if (monthFilter !== "all" && t.statementMonth !== monthFilter) return false;
       if (
@@ -216,25 +207,8 @@ export default function BankLedger() {
       if (typeFilter === "card" && t.operationType !== "card") return false;
       if (typeFilter === "comision" && t.operationType !== "comision") return false;
 
-      if (tokens.length > 0) {
-        const cur = String(t.currency || "RON").toUpperCase();
-        const opLabel = OP_TYPE_LABELS[t.operationType] || t.operationType || "";
-        const invNum = t.matchedInvoice?.invoiceNumber || "";
-        const invPartner = t.matchedInvoice?.partnerName || "";
-        const dateRo = formatIsoDateRo(t.txDate);
-        const amtPlain = t.amount !== null && t.amount !== undefined ? Number(t.amount).toFixed(2) : "";
-        const amtRo = t.amount !== null && t.amount !== undefined ? formatMoney(t.amount, cur) : "";
-
-        const hay = fold(
-          `${t.counterparty || ""} ${t.counterpartyCui || ""} ${
-            t.counterpartyIban || ""
-          } ${t.counterpartyBank || ""} ${t.reference || ""} ${
-            t.rawDescription || ""
-          } ${t.bankName || ""} ${t.accountIban || ""} ${cur} ${t.txDate || ""} ${dateRo} ${opLabel} ${invNum} ${invPartner} ${amtPlain} ${amtRo}`
-        );
-        for (const tok of tokens) {
-          if (!hay.includes(tok)) return false;
-        }
+      if (q && !matchSmartLedgerTransaction(t, q)) {
+        return false;
       }
       return true;
     });

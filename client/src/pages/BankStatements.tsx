@@ -52,6 +52,10 @@ import {
   type SortDirection,
 } from "@/lib/statementMonthGroups";
 import {
+  evaluateSmartStatementSearch,
+  getSmartOperationSummaryLabel,
+} from "@shared/bankSmartSearch";
+import {
   Select,
   SelectContent,
   SelectItem,
@@ -474,48 +478,30 @@ export default function BankStatements() {
   }, [allItems]);
 
   const filteredItems = useMemo(() => {
-    const fold = (s: string) =>
-      s
-        .normalize("NFD")
-        .replace(/[\u0300-\u036f]/g, "")
-        .replace(/[\u0219\u015f]/gi, "s")
-        .replace(/[\u021b\u0163]/gi, "t")
-        .toLowerCase();
-    const tokens = fold(search.trim())
-      .split(/\s+/)
-      .filter(Boolean);
-    const fmtDateRo = (iso?: string | null) => {
-      if (!iso) return "";
-      const m = String(iso).match(/^(\d{4})-(\d{2})-(\d{2})/);
-      return m ? `${m[3]}.${m[2]}.${m[1]}` : String(iso);
-    };
+    const q = search.trim();
+    const out: any[] = [];
 
-    return allItems.filter((item: any) => {
-      if (monthFilter !== "all" && item.statementMonth !== monthFilter) return false;
+    for (const item of allItems) {
+      if (monthFilter !== "all" && item.statementMonth !== monthFilter) continue;
       if (
         currencyFilter !== "all" &&
         String(item.currency || "RON").toUpperCase() !== currencyFilter
       ) {
-        return false;
+        continue;
       }
-      if (tokens.length > 0) {
-        const hay = fold(
-          `${item.bankName || ""} ${item.iban || ""} ${item.currency || ""} ${
-            item.statementNumber || ""
-          } ${item.fileName || ""} ${item.notes || ""} ${item.statementMonth || ""} ${
-            item.periodStart || ""
-          } ${item.periodEnd || ""} ${fmtDateRo(item.periodStart)} ${fmtDateRo(
-            item.periodEnd
-          )} ${item.openingBalance ?? ""} ${item.closingBalance ?? ""} ${
-            item.totalDebit ?? ""
-          } ${item.totalCredit ?? ""}`
-        );
-        for (const tok of tokens) {
-          if (!hay.includes(tok)) return false;
-        }
+      if (q) {
+        const res = evaluateSmartStatementSearch(item, q);
+        if (!res.matches) continue;
+        out.push({
+          ...item,
+          _matchedTransactions: res.matchedTransactions,
+          _headerMatchesAllTokens: res.headerMatchesAllTokens,
+        });
+      } else {
+        out.push(item);
       }
-      return true;
-    });
+    }
+    return out;
   }, [allItems, monthFilter, currencyFilter, search]);
 
   const selectedActionItems = useMemo(() => {
@@ -545,20 +531,100 @@ export default function BankStatements() {
     return s.size;
   }, [filteredItems]);
 
+  const getEffectiveStatementFlows = useCallback(
+    (st: any): { credit: number; debit: number } => {
+      const matchedTxs = Array.isArray(st._matchedTransactions)
+        ? st._matchedTransactions
+        : [];
+      if (
+        search.trim() !== "" &&
+        !st._headerMatchesAllTokens &&
+        matchedTxs.length > 0
+      ) {
+        let crSum = 0;
+        let dbSum = 0;
+        for (const tx of matchedTxs) {
+          const cr =
+            tx.credit !== null && tx.credit !== undefined
+              ? Number(tx.credit)
+              : String(tx.direction) === "credit"
+                ? Number(tx.amount || 0)
+                : 0;
+          const db =
+            tx.debit !== null && tx.debit !== undefined
+              ? Number(tx.debit)
+              : String(tx.direction) !== "credit"
+                ? Number(tx.amount || 0)
+                : 0;
+          if (Number.isFinite(cr)) crSum += cr;
+          if (Number.isFinite(db)) dbSum += db;
+        }
+        return {
+          credit: Number(crSum.toFixed(2)),
+          debit: Number(dbSum.toFixed(2)),
+        };
+      }
+      return {
+        credit: Number(st.totalCredit || 0),
+        debit: Number(st.totalDebit || 0),
+      };
+    },
+    [search]
+  );
+
+  const formatMatchedStatementPreview = useCallback((stmt: any): {
+    short: string;
+    full: string;
+  } | null => {
+    const matchedTxs = Array.isArray(stmt._matchedTransactions)
+      ? stmt._matchedTransactions
+      : [];
+    if (matchedTxs.length === 0) return null;
+    const cur = String(stmt.currency || "RON").toUpperCase();
+    const lines = matchedTxs.map((tx: any) => {
+      const lbl = getSmartOperationSummaryLabel(tx);
+      const signed =
+        tx.credit !== null && tx.credit !== undefined
+          ? Number(tx.credit)
+          : tx.debit !== null && tx.debit !== undefined
+            ? -Number(tx.debit)
+            : (String(tx.direction) === "credit" ? 1 : -1) * Number(tx.amount || 0);
+      return `${lbl} (${formatSignedMoney(signed, cur)})`;
+    });
+    if (matchedTxs.length === 1) {
+      return { short: lines[0], full: lines[0] };
+    }
+    let net = 0;
+    for (const tx of matchedTxs) {
+      const signed =
+        tx.credit !== null && tx.credit !== undefined
+          ? Number(tx.credit)
+          : tx.debit !== null && tx.debit !== undefined
+            ? -Number(tx.debit)
+            : (String(tx.direction) === "credit" ? 1 : -1) * Number(tx.amount || 0);
+      if (Number.isFinite(signed)) net += signed;
+    }
+    return {
+      short: `${matchedTxs.length} tranzacții găsite · ${formatSignedMoney(Number(net.toFixed(2)), cur)}`,
+      full: lines.join(" • "),
+    };
+  }, []);
+
   const filteredTotalsByCurrency = useMemo(() => {
     const rank = (c: string) => (c === "RON" ? 0 : c === "EUR" ? 1 : c === "USD" ? 2 : 3);
     const map = new Map<string, { currency: string; credit: number; debit: number }>();
     for (const st of filteredItems) {
       const cur = String(st.currency || "RON").toUpperCase();
       const entry = map.get(cur) || { currency: cur, credit: 0, debit: 0 };
-      entry.credit += Number(st.totalCredit || 0);
-      entry.debit += Number(st.totalDebit || 0);
+      const flows = getEffectiveStatementFlows(st);
+      entry.credit += flows.credit;
+      entry.debit += flows.debit;
       map.set(cur, entry);
     }
     return Array.from(map.values()).sort(
       (a, b) => rank(a.currency) - rank(b.currency) || a.currency.localeCompare(b.currency)
     );
-  }, [filteredItems]);
+  }, [filteredItems, getEffectiveStatementFlows]);
 
   const filteredByAccount = useMemo<FilteredAccountCardStat[]>(() => {
     const map = new Map<string, FilteredAccountCardStat>();
@@ -576,14 +642,15 @@ export default function BankStatements() {
         net: 0,
         count: 0,
       };
-      entry.credit += Number(st.totalCredit || 0);
-      entry.debit += Number(st.totalDebit || 0);
+      const flows = getEffectiveStatementFlows(st);
+      entry.credit += flows.credit;
+      entry.debit += flows.debit;
       entry.net = Number((entry.credit - entry.debit).toFixed(2));
       entry.count += 1;
       map.set(key, entry);
     }
     return Array.from(map.values());
-  }, [filteredItems]);
+  }, [filteredItems, getEffectiveStatementFlows]);
 
   const currentYm = useMemo(() => {
     const now = new Date();
@@ -1426,7 +1493,7 @@ export default function BankStatements() {
                 data-form-type="other"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Caută extras, cont, dată, sumă..."
+                placeholder="Caută partener, comision, card, sumă, dată..."
                 style={{ paddingLeft: 36, paddingRight: search ? 32 : 12 }}
                 className="apple-pill-control rounded-full w-full h-[38px] text-[16px] outline-none text-[#1d1d1f] dark:text-white placeholder:text-[#8e8e93]"
               />
@@ -1545,7 +1612,7 @@ export default function BankStatements() {
               data-form-type="other"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Caută extras, cont, dată, sumă, fișier..."
+              placeholder="Caută partener, comision, card, factură, sumă, dată, cont..."
               style={{ paddingLeft: 32, paddingRight: search ? 30 : 12 }}
               className="apple-pill-control rounded-full w-full outline-none text-[#1d1d1f] dark:text-white placeholder:text-[#8e8e93] truncate"
             />
@@ -1899,6 +1966,7 @@ export default function BankStatements() {
                           highlightedStatementId !== null &&
                           Number(stmt.id) === Number(highlightedStatementId);
                         const mobileDiff = getStatementBalanceDifference(stmt);
+                        const mobileMatchPreview = formatMatchedStatementPreview(stmt);
                         return (
                           <div
                             key={stmt.id}
@@ -1907,7 +1975,9 @@ export default function BankStatements() {
                               if (isZip) return;
                               const target = e.target as HTMLElement;
                               if (target.closest("button, input, a, label")) return;
-                              setDetailTransactionId(null);
+                              setDetailTransactionId(
+                                stmt._matchedTransactions?.[0]?.id ?? null
+                              );
                               setHighlightedStatementId(stmt.id);
                               setDetailStatementId(stmt.id);
                             }}
@@ -1999,6 +2069,15 @@ export default function BankStatements() {
                                     <Copy className="w-3 h-3" />
                                   )}
                                 </button>
+                              </div>
+                            )}
+
+                            {mobileMatchPreview && (
+                              <div
+                                title={mobileMatchPreview.full}
+                                className="mt-1 pl-6 text-[11.5px] font-medium text-[#0071e3] dark:text-[#409cff] tabular-nums truncate"
+                              >
+                                {mobileMatchPreview.short}
                               </div>
                             )}
 
@@ -2290,6 +2369,7 @@ export default function BankStatements() {
                           const hasMixedFlow =
                             stmtCredit > 0.004 && stmtDebit > 0.004;
                           const displayNotes = cleanStatementNotes(stmt.notes);
+                          const desktopMatchPreview = formatMatchedStatementPreview(stmt);
                           return (
                             <tr
                               key={stmt.id}
@@ -2298,7 +2378,9 @@ export default function BankStatements() {
                                 if (isZip) return;
                                 const target = e.target as HTMLElement;
                                 if (target.closest("button, input, a, label")) return;
-                                setDetailTransactionId(null);
+                                setDetailTransactionId(
+                                  stmt._matchedTransactions?.[0]?.id ?? null
+                                );
                                 setHighlightedStatementId(stmt.id);
                                 setDetailStatementId(stmt.id);
                               }}
@@ -2404,6 +2486,14 @@ export default function BankStatements() {
                                         : ""}
                                       {displayNotes ? ` · ${displayNotes}` : ""}
                                     </div>
+                                    {desktopMatchPreview && (
+                                      <div
+                                        title={desktopMatchPreview.full}
+                                        className="text-[11px] font-medium text-[#0071e3] dark:text-[#409cff] tabular-nums truncate mt-0.5"
+                                      >
+                                        {desktopMatchPreview.short}
+                                      </div>
+                                    )}
                                   </div>
                                 </div>
                               </td>

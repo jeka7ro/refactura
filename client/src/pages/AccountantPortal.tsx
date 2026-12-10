@@ -43,6 +43,7 @@ import {
   formatStatementPeriodLabel,
   cleanStatementNotes,
 } from "@/lib/statementMonthGroups";
+import { evaluateSmartStatementSearch } from "@shared/bankSmartSearch";
 import {
   Select,
   SelectContent,
@@ -466,6 +467,7 @@ export default function AccountantPortal() {
   }, [allStatements]);
 
   const filteredStatements = useMemo(() => {
+    const q = searchStatements.trim();
     return allStatements.filter((st: any) => {
       if (statementMonthFilter !== "all" && st.statementMonth !== statementMonthFilter) {
         return false;
@@ -476,10 +478,8 @@ export default function AccountantPortal() {
       ) {
         return false;
       }
-      if (searchStatements.trim()) {
-        const q = searchStatements.trim().toLowerCase();
-        const hay = `${st.bankName || ""} ${st.iban || ""} ${st.statementNumber || ""} ${st.fileName || ""} ${st.notes || ""} ${st.statementMonth || ""}`.toLowerCase();
-        if (!hay.includes(q)) return false;
+      if (q && !evaluateSmartStatementSearch(st, q).matches) {
+        return false;
       }
       return true;
     });

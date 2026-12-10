@@ -1,5 +1,15 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-10 09:57 — Căutare smart în profunzime prin tranzacțiile din `Extrase de Cont`, `Evidență Bancă` și `Portal Contabil`
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **Cauza rădăcină:** `bankStatements.list` și filtrul din `BankStatements.tsx` căutau exclusiv în metadatele antetului de extras (`bankName`, `iban`, `fileName`, `periodStart`), ignorând complet tranzacțiile din interiorul extraselor (`bankStatementTransactions`) și etichetele semantice românești (ex. comisioanele UniCredit PSD2 vin în engleză ca `MicroStar/GeniusIMM Package Fee` cu `operationType = 'comision'`).
+  - **Motor comun `shared/bankSmartSearch.ts`:** Indexare în profunzime pe antet + toate tranzacțiile extrasului, cu dicționar semantic bancar RO/EN (`com` / `comi` / `comision` / `speze` / `fee`, `card` / `pos`, `incasare` / `intrare`, `plata` / `iesire`, `transfer` / `virament`, `factura` / `bifata` / `nebifata`), normalizare sufixe juridice cu spații/puncte (`S R L` / `S.R.L.` → `srl`), sume în format românesc și internațional (`1.531,11` / `1531,11` / `1531.11` / `-49,00`), luni în limba română și interogări combinate antet + tranzacție (ex. `comi dec`, `digi ron`, `ultramsg 39,00`).
+  - **Backend & UI (`server/bankStatementsRouter.ts`, `server/accountantPortalRouter.ts`, `client/src/pages/BankStatements.tsx`, `client/src/pages/BankLedger.tsx`, `client/src/pages/AccountantPortal.tsx`):** Atașat array-ul `transactions` pe fiecare extras returnat, adăugată previzualizarea tranzacțiilor găsite direct sub numele extrasului (cu deschiderea modalului direct pe tranzacția găsită la click) și recalcularea exactă a cardurilor KPI / conturilor doar pe tranzacțiile potrivite atunci când căutarea vizează tranzacții specifice (ex. suma exactă a comisioanelor la căutarea `comi`).
+- **Fișiere:** `shared/bankSmartSearch.ts`, `server/bankStatementsRouter.ts`, `server/accountantPortalRouter.ts`, `client/src/pages/BankStatements.tsx`, `client/src/pages/BankLedger.tsx`, `client/src/pages/AccountantPortal.tsx`, `server/externalAndStatements.test.ts`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx vitest run` (`51/51` passed), `npx tsc --noEmit` (`0` erori), `npm run build` (`0` erori) și verificare live Playwright pe `/extrase-cont` (`com`, `comi`, `comision`, `comi dec`, `digi`, `ultramsg`, `cis srl`, `1.531,11` pe Desktop `1440×900` și Mobil `440×956`, `0` overflow).
+
 ### 2026-12-09 22:39 — Afișare adresă sediu sub denumirea firmei în tabelul `Parteneri` (`/clienti`) și completare automată din ANAF v9 pentru adresele lipsă
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

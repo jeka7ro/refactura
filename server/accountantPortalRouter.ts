@@ -945,7 +945,54 @@ export const accountantPortalRouter = router({
 
       // 6. Extrase de cont bancare reale încărcate de administrator
       const { ensureBankStatementsTable } = await import("./bankStatementsRouter");
+      const { ensureTenantStatementsIndexed } = await import(
+        "./bankStatementTransactions"
+      );
+      const { getTenantBankReconciliationMaps } = await import(
+        "./bankInvoiceReconciliation"
+      );
       await ensureBankStatementsTable(db);
+      await ensureTenantStatementsIndexed(db, tenant.id).catch(() => {});
+      const { countByStatementId, byTransactionId } =
+        await getTenantBankReconciliationMaps(db, tenant.id).catch(() => ({
+          countByStatementId: new Map<number, number>(),
+          byTransactionId: new Map<number, any>(),
+        }));
+      const [portalTxRows]: any = await db
+        .execute(
+          sql`SELECT id, statementId, txDate, direction, operationType, amount, debit, credit, runningBalance, counterparty, counterpartyCui, counterpartyIban, counterpartyBank, reference, operationRef, rawDescription FROM bankStatementTransactions WHERE tenantId = ${tenant.id} ORDER BY statementId ASC, txIndex ASC`
+        )
+        .catch(() => [[]]);
+      const portalTxsByStmtId = new Map<number, any[]>();
+      for (const t of portalTxRows || []) {
+        const sid = Number(t.statementId);
+        const matchedInv = byTransactionId.get(Number(t.id)) || null;
+        const entry = {
+          id: Number(t.id),
+          txDate: String(t.txDate || ""),
+          direction: String(t.direction || "debit") as "credit" | "debit",
+          operationType: String(t.operationType || "plata"),
+          amount: Number(t.amount || 0),
+          debit: t.debit !== null && t.debit !== undefined ? Number(t.debit) : null,
+          credit: t.credit !== null && t.credit !== undefined ? Number(t.credit) : null,
+          runningBalance:
+            t.runningBalance !== null && t.runningBalance !== undefined
+              ? Number(t.runningBalance)
+              : null,
+          counterparty: t.counterparty || null,
+          counterpartyCui: t.counterpartyCui || null,
+          counterpartyIban: t.counterpartyIban || null,
+          counterpartyBank: t.counterpartyBank || null,
+          reference: t.reference || null,
+          operationRef: t.operationRef || null,
+          rawDescription: String(t.rawDescription || ""),
+          matchedInvoiceNumber: matchedInv?.invoiceNumber || null,
+        };
+        const arr = portalTxsByStmtId.get(sid);
+        if (arr) arr.push(entry);
+        else portalTxsByStmtId.set(sid, [entry]);
+      }
+
       const rawStatements = await db
         .select()
         .from(schema.bankStatements)
@@ -970,6 +1017,8 @@ export const accountantPortalRouter = router({
         totalDebit: s.totalDebit !== null ? parseFloat(String(s.totalDebit)) : null,
         totalCredit: s.totalCredit !== null ? parseFloat(String(s.totalCredit)) : null,
         transactionsCount: s.transactionsCount ?? null,
+        matchedInvoicesCount: countByStatementId.get(s.id) || 0,
+        transactions: portalTxsByStmtId.get(s.id) || [],
         fileName: s.fileName,
         fileType: (s.fileType || "pdf").toLowerCase(),
         fileSize: s.fileSize ?? null,

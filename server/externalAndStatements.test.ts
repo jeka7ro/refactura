@@ -1438,4 +1438,129 @@ describe("Enable Banking PSD2 Open Banking Service", () => {
       summary: null,
     });
   });
+
+  it("performs smart deep search inside bank statements (commissions, POS cards, S R L spacing, Romanian amounts & cross-level month queries)", async () => {
+    const { evaluateSmartStatementSearch, matchSmartLedgerTransaction } =
+      await import("../shared/bankSmartSearch");
+
+    const feeStmt = {
+      bankName: "UniCredit Bank",
+      iban: "RO31BACX0000001999343001",
+      currency: "RON",
+      statementMonth: "2026-12",
+      periodStart: "2026-12-09",
+      periodEnd: "2026-12-09",
+      openingBalance: 1580.11,
+      closingBalance: 1531.11,
+      totalDebit: 49,
+      totalCredit: 0,
+      fileName: "PSD2_UniCredit_Bank_RON_2026-12-09.json",
+      fileType: "psd2",
+      transactions: [
+        {
+          id: 326,
+          txDate: "2026-12-09",
+          direction: "debit" as const,
+          operationType: "comision",
+          amount: 49,
+          debit: 49,
+          credit: null,
+          counterparty: null,
+          counterpartyIban: "RO31BACX0000001999343001",
+          reference: "MicroStar/GeniusIMM Package Fee",
+          rawDescription:
+            "CONT RO31BACX0000001999343001 — MicroStar/GeniusIMM Package Fee",
+        },
+      ],
+    };
+
+    const posAndClientStmt = {
+      bankName: "UniCredit Bank",
+      iban: "RO31BACX0000001999343001",
+      currency: "RON",
+      statementMonth: "2026-11",
+      periodStart: "2026-11-10",
+      periodEnd: "2026-11-10",
+      openingBalance: 3000,
+      closingBalance: 4092.26,
+      totalDebit: 199.97,
+      totalCredit: 1292.23,
+      fileName: "PSD2_UniCredit_Bank_RON_2026-11-10.json",
+      fileType: "psd2",
+      transactions: [
+        {
+          id: 106,
+          txDate: "2026-11-10",
+          direction: "debit" as const,
+          operationType: "card",
+          amount: 199.97,
+          debit: 199.97,
+          credit: null,
+          reference:
+            "Card:5586-84XX-XXXX-1396 2026.11.10 ULTRAMSG.COM CUMPARARE PRIN POS Auth code 683294 39,00 USD",
+          rawDescription:
+            "CONT RO31BACX0000001999343001 — ULTRAMSG.COM CUMPARARE PRIN POS 39,00 USD",
+        },
+        {
+          id: 91,
+          txDate: "2026-11-10",
+          direction: "credit" as const,
+          operationType: "incasare",
+          amount: 1292.23,
+          debit: null,
+          credit: 1292.23,
+          counterparty: "CIS REAL EVOLUTION S R L",
+          counterpartyIban: "RO58BTRLRONCRT0504796701",
+          reference: "CV FF NR. 0015/05.11.2026",
+          rawDescription: "CIS REAL EVOLUTION S R L — CV FF NR. 0015/05.11.2026",
+          matchedInvoiceNumber: "FACT-0015",
+          matchedPartnerName: "CIS REAL EVOLUTION S.R.L.",
+        },
+      ],
+    };
+
+    // 1. "com", "comi", "comision", "speze", "comi dec", "-49,00" must all match the English "Package Fee" commission statement
+    for (const q of ["com", "comi", "comision", "speze", "comi dec", "-49,00", "1.531,11"]) {
+      const r = evaluateSmartStatementSearch(feeStmt, q);
+      expect(r.matches, `query "${q}" should match feeStmt`).toBe(true);
+    }
+    const comiFee = evaluateSmartStatementSearch(feeStmt, "comi");
+    expect(comiFee.headerMatchesAllTokens).toBe(false);
+    expect(comiFee.matchedTransactions.map((t) => t.id)).toEqual([326]);
+
+    // 2. "com" and "comi" must NOT false-match "ULTRAMSG.COM" TLD or POS card tags!
+    expect(evaluateSmartStatementSearch(posAndClientStmt, "com").matches).toBe(false);
+    expect(evaluateSmartStatementSearch(posAndClientStmt, "comi").matches).toBe(false);
+    expect(evaluateSmartStatementSearch(posAndClientStmt, "ultramsg.com").matches).toBe(true);
+
+    // 3. "cis srl" and "cis s.r.l." must match "CIS REAL EVOLUTION S R L", returning ONLY tx 91 in matchedTransactions
+    const cisMatch = evaluateSmartStatementSearch(posAndClientStmt, "cis s.r.l.");
+    expect(cisMatch.matches).toBe(true);
+    expect(cisMatch.matchedTransactions.map((t) => t.id)).toEqual([91]);
+
+    // 4. "ultramsg 39,00" and "FACT0015" match inside transactions
+    expect(
+      evaluateSmartStatementSearch(posAndClientStmt, "ultramsg 39,00").matchedTransactions.map(
+        (t) => t.id
+      )
+    ).toEqual([106]);
+    expect(
+      evaluateSmartStatementSearch(posAndClientStmt, "FACT0015").matchedTransactions.map(
+        (t) => t.id
+      )
+    ).toEqual([91]);
+
+    // 5. Ledger smart search works consistently
+    expect(
+      matchSmartLedgerTransaction(
+        {
+          ...feeStmt.transactions[0],
+          bankName: "UniCredit Bank",
+          currency: "RON",
+          statementMonth: "2026-12",
+        },
+        "comi dec"
+      )
+    ).toBe(true);
+  });
 });
