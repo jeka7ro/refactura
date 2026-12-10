@@ -23,6 +23,23 @@ import {
   requireUserAuth,
   type FileAuthInfo,
 } from "./fileAuth";
+import { saveStoredFile } from "./fileStore";
+import { ensureBankStatementsTable } from "./bankStatementsRouter";
+import { ensureTenantStatementsIndexed } from "./bankStatementTransactions";
+import {
+  todayIsoBucharest,
+  unwrapSqlInsertId,
+  unwrapSqlRows,
+} from "./billingAutomationService";
+import {
+  ensureMissingBankDocsTables,
+  normalizeDocIsoDate,
+} from "./missingReceiptsDetectorService";
+import {
+  findMatchingBankTransactionsForScannedDoc,
+  scanReceiptBufferWithAiOcr,
+  type TargetTransactionOcrContext,
+} from "./receiptAiOcrService";
 import { tenantOf } from "./tenant";
 import {
   computeInventoryDifferences,
@@ -322,6 +339,387 @@ export const fiscalAndTransportRouter = router({
         xml,
         count: rows.length,
         filename: `SAGA_Bonuri_Fiscale_CUI_${safeMonth}.xml`,
+      };
+    }),
+
+  scanReceiptAiOcr: protectedProcedure
+    .input(
+      z.object({
+        fileName: z.string().min(1).max(255),
+        mimeType: z.string().max(120).optional(),
+        fileBase64: z.string().min(16),
+        targetTransactionId: z.number().int().positive().optional(),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      const tenantId = tenantOf(ctx);
+      await assertWriteAccess(ctx, tenantId);
+      const db = await getDb();
+      if (!db) {
+        throw new TRPCError({
+          code: "INTERNAL_SERVER_ERROR",
+          message: "Baza de date nu este disponibilă.",
+        });
+      }
+
+      let cleanB64 = input.fileBase64.trim();
+      const dataUriMatch = cleanB64.match(/^data:([^;]+);base64,([\s\S]+)$/i);
+      if (dataUriMatch) {
+        cleanB64 = dataUriMatch[2].trim();
+      }
+
+      let buffer: Buffer;
+      try {
+        buffer = Buffer.from(cleanB64, "base64");
+      } catch {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "Fișierul codificat base64 este invalid.",
+        });
+      }
+
+      if (!buffer || buffer.length === 0) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "Fișierul încărcat este gol.",
+        });
+      }
+      if (buffer.length > 20 * 1024 * 1024) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "Fișierul depășește limita maximă de 20 MB.",
+        });
+      }
+
+      const isPdf =
+        buffer.length >= 4 &&
+        buffer.subarray(0, 4).toString("ascii") === "%PDF";
+      const isJpeg =
+        buffer.length >= 3 &&
+        buffer[0] === 0xff &&
+        buffer[1] === 0xd8 &&
+        buffer[2] === 0xff;
+      const isPng =
+        buffer.length >= 4 &&
+        buffer[0] === 0x89 &&
+        buffer[1] === 0x50 &&
+        buffer[2] === 0x4e &&
+        buffer[3] === 0x47;
+      const isWebp =
+        buffer.length >= 12 &&
+        buffer.subarray(0, 4).toString("ascii") === "RIFF" &&
+        buffer.subarray(8, 12).toString("ascii") === "WEBP";
+
+      if (!isPdf && !isJpeg && !isPng && !isWebp) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message:
+            "Format fișier neacceptat. Încarcă o fotografie (JPG, PNG, WEBP) sau un document PDF.",
+        });
+      }
+
+      const detectedExt = isPdf
+        ? ".pdf"
+        : isPng
+          ? ".png"
+          : isWebp
+            ? ".webp"
+            : ".jpg";
+      const resolvedMime = isPdf
+        ? "application/pdf"
+        : isPng
+          ? "image/png"
+          : isWebp
+            ? "image/webp"
+            : "image/jpeg";
+      const fileType = isPdf ? "pdf" : "image";
+
+      const rawStem =
+        path
+          .basename(input.fileName || `document${detectedExt}`)
+          .replace(/\.[^.]+$/, "")
+          .replace(/[^A-Za-z0-9._-]/g, "_")
+          .replace(/^_+|_+$/g, "")
+          .slice(0, 80) || "document";
+      const safeFileName = `${rawStem}${detectedExt}`;
+      const storedFilename = `t${tenantId}-ocr-${Date.now()}-${safeFileName}`;
+      const fileUrl = `/uploads/invoices/${storedFilename}`;
+
+      const savedInDb = await saveStoredFile({
+        tenantId,
+        fileUrl,
+        fileName: safeFileName,
+        mimeType: resolvedMime,
+        buffer,
+      });
+      if (!savedInDb) {
+        throw new TRPCError({
+          code: "INTERNAL_SERVER_ERROR",
+          message: "Nu s-a putut salva fișierul în arhiva securizată.",
+        });
+      }
+
+      try {
+        const clientInvoicesDir = path.resolve(
+          process.cwd(),
+          "client/public/uploads/invoices"
+        );
+        fs.mkdirSync(clientInvoicesDir, { recursive: true });
+        fs.writeFileSync(path.join(clientInvoicesDir, storedFilename), buffer);
+
+        const distPublicDir = path.resolve(process.cwd(), "dist/public");
+        if (fs.existsSync(distPublicDir)) {
+          const distInvoicesDir = path.join(distPublicDir, "uploads/invoices");
+          fs.mkdirSync(distInvoicesDir, { recursive: true });
+          fs.writeFileSync(path.join(distInvoicesDir, storedFilename), buffer);
+        }
+      } catch {
+        // DB fileStore guarantees retrieval via requireUploadAccess hydration
+      }
+
+      const [tenant] = await db
+        .select({ cui: tenants.cui })
+        .from(tenants)
+        .where(eq(tenants.id, tenantId))
+        .limit(1);
+
+      let targetTransaction: TargetTransactionOcrContext | null = null;
+      if (input.targetTransactionId) {
+        await ensureBankStatementsTable(db);
+        await ensureTenantStatementsIndexed(db, tenantId);
+        const txExec = await db.execute(sql`
+          SELECT id, txDate, currency, amount, counterparty, rawDescription, operationType
+          FROM bankStatementTransactions
+          WHERE tenantId = ${tenantId} AND id = ${input.targetTransactionId}
+          LIMIT 1
+        `);
+        const txRow = unwrapSqlRows(txExec)[0];
+        if (txRow) {
+          targetTransaction = {
+            id: Number(txRow.id),
+            txDate: String(txRow.txDate || ""),
+            amount: Number(txRow.amount || 0),
+            currency: String(txRow.currency || "RON"),
+            counterparty: txRow.counterparty ? String(txRow.counterparty) : null,
+            rawDescription: txRow.rawDescription
+              ? String(txRow.rawDescription)
+              : null,
+            operationType: txRow.operationType
+              ? String(txRow.operationType)
+              : null,
+          };
+        }
+      }
+
+      const extracted = await scanReceiptBufferWithAiOcr({
+        buffer,
+        mimeType: resolvedMime,
+        fileName: safeFileName,
+        buyerTenantCui: tenant?.cui || null,
+        targetTransaction,
+      });
+
+      const { matchedTransactions, bestMatch } =
+        await findMatchingBankTransactionsForScannedDoc(
+          db,
+          tenantId,
+          extracted,
+          input.targetTransactionId
+        );
+
+      return {
+        fileUrl,
+        fileName: safeFileName,
+        fileType,
+        extracted,
+        matchedTransactions,
+        bestMatch,
+      };
+    }),
+
+  saveScannedDocAndCoupleBank: protectedProcedure
+    .input(
+      z.object({
+        docKind: z
+          .enum(["fiscal_receipt", "external_invoice"])
+          .default("fiscal_receipt"),
+        supplierName: z.string().min(1).max(255),
+        supplierCui: z.string().max(32).nullable().optional(),
+        receiptNumber: z.string().max(80).nullable().optional(),
+        receiptDate: z.string().min(8).max(20),
+        total: z.number().positive(),
+        vatAmount: z.number().nonnegative().default(0),
+        vatRate: z.number().nonnegative().default(21),
+        currency: z.string().min(3).max(10).default("RON"),
+        hasBuyerCui: z.boolean().default(true),
+        paymentMethod: z.enum(["card", "cash", "decont"]).default("card"),
+        employeeName: z.string().max(160).nullable().optional(),
+        category: z
+          .enum([
+            "combustibil",
+            "protocol",
+            "deplasare",
+            "auto",
+            "consumabile",
+            "altele",
+          ])
+          .default("altele"),
+        fileUrl: z.string().max(500),
+        fileName: z.string().max(255),
+        fileType: z.string().max(64).nullable().optional(),
+        notes: z.string().max(500).nullable().optional(),
+        coupleTransactionId: z.number().int().positive().nullable().optional(),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      const tenantId = tenantOf(ctx);
+      await assertWriteAccess(ctx, tenantId);
+      const db = await getDb();
+      if (!db) {
+        throw new TRPCError({
+          code: "INTERNAL_SERVER_ERROR",
+          message: "Baza de date nu este disponibilă.",
+        });
+      }
+
+      const cleanFileUrl = input.fileUrl.trim();
+      const expectedPrefix = `/uploads/invoices/t${tenantId}-`;
+      if (
+        !cleanFileUrl.startsWith(expectedPrefix) ||
+        cleanFileUrl.includes("..") ||
+        cleanFileUrl.includes("\\") ||
+        cleanFileUrl.includes("\0") ||
+        !/^\/uploads\/invoices\/t\d+-[A-Za-z0-9._-]+$/.test(cleanFileUrl)
+      ) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "Fișierul atașat nu aparține firmei active.",
+        });
+      }
+
+      if (input.coupleTransactionId) {
+        await ensureBankStatementsTable(db);
+        await ensureTenantStatementsIndexed(db, tenantId);
+        const txCheck = await db.execute(sql`
+          SELECT id FROM bankStatementTransactions
+          WHERE tenantId = ${tenantId} AND id = ${input.coupleTransactionId}
+          LIMIT 1
+        `);
+        if (unwrapSqlRows(txCheck).length === 0) {
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "Tranzacția bancară selectată nu aparține firmei active.",
+          });
+        }
+      }
+
+      await ensureFiscalAndTransportTables(db);
+
+      const isoDate =
+        normalizeDocIsoDate(input.receiptDate) || todayIsoBucharest();
+      const receiptMonth = isoDate.slice(0, 7);
+      const cleanCurrency =
+        input.currency.trim().toUpperCase().slice(0, 3) || "RON";
+      const cleanSupplier = input.supplierName.trim().slice(0, 255);
+      const cleanCui = input.supplierCui?.trim()
+        ? input.supplierCui.trim().toUpperCase()
+        : null;
+      const cleanNumber = input.receiptNumber?.trim()
+        ? input.receiptNumber.trim().slice(0, 80)
+        : null;
+      const cleanFileName =
+        input.fileName.trim().slice(0, 255) || path.basename(cleanFileUrl);
+      const cleanNotes = input.notes?.trim()
+        ? input.notes.trim().slice(0, 500)
+        : null;
+
+      let createdDocId = 0;
+
+      if (input.docKind === "fiscal_receipt") {
+        const insertRecRes = await db.execute(
+          sql`INSERT INTO fiscalReceipts
+              (tenantId, supplierName, supplierCui, receiptNumber, receiptDate, receiptMonth,
+               total, vatAmount, vatRate, currency, hasBuyerCui, paymentMethod, employeeName,
+               category, fileUrl, fileName, fileType, notes)
+              VALUES (
+                ${tenantId},
+                ${cleanSupplier},
+                ${cleanCui ? cleanCui.slice(0, 32) : null},
+                ${cleanNumber},
+                ${isoDate},
+                ${receiptMonth},
+                ${round2(input.total).toFixed(2)},
+                ${round2(input.vatAmount).toFixed(2)},
+                ${round2(input.vatRate).toFixed(2)},
+                ${cleanCurrency},
+                ${input.hasBuyerCui ? 1 : 0},
+                ${input.paymentMethod},
+                ${input.employeeName?.trim() || null},
+                ${input.category},
+                ${cleanFileUrl},
+                ${cleanFileName},
+                ${input.fileType?.trim().slice(0, 40) || null},
+                ${cleanNotes}
+              )`
+        );
+        createdDocId = unwrapSqlInsertId(insertRecRes);
+      } else {
+        const isPdf =
+          input.fileType === "pdf" || /\.pdf$/i.test(cleanFileName);
+        const archiveFileType = isPdf ? ("pdf" as const) : ("other" as const);
+
+        const insertArchRes = await db.insert(invoiceArchive).values({
+          tenantId,
+          fileKey: path.basename(cleanFileUrl),
+          fileUrl: cleanFileUrl,
+          fileName: cleanFileName,
+          fileType: archiveFileType,
+          invoiceNumber: (cleanNumber || `EXT-${isoDate}`).slice(0, 100),
+          supplierName: cleanSupplier,
+          supplierCUI: cleanCui ? cleanCui.slice(0, 20) : "",
+          issueDate: isoDate,
+          dueDate: isoDate,
+          total: String(round2(input.total).toFixed(2)),
+          totalVAT: String(round2(input.vatAmount).toFixed(2)),
+          currency: cleanCurrency,
+          source: "pdf_manual",
+          direction: "in",
+          status: "processed",
+          notes: cleanNotes,
+        });
+        createdDocId = unwrapSqlInsertId(insertArchRes);
+      }
+
+      if (input.coupleTransactionId && createdDocId > 0) {
+        await ensureMissingBankDocsTables(db);
+        const resolutionType =
+          input.docKind === "external_invoice"
+            ? "linked_archive"
+            : "linked_receipt";
+        const coupleNote = "Cuplat automat prin Scanare AI OCR";
+
+        await db.execute(sql`
+          INSERT INTO bankTxDocResolutions (
+            tenantId, transactionId, resolutionType, linkedDocId, note
+          ) VALUES (
+            ${tenantId},
+            ${input.coupleTransactionId},
+            ${resolutionType},
+            ${createdDocId},
+            ${coupleNote}
+          )
+          ON DUPLICATE KEY UPDATE
+            resolutionType = VALUES(resolutionType),
+            linkedDocId = VALUES(linkedDocId),
+            note = VALUES(note)
+        `);
+      }
+
+      return {
+        success: true,
+        docKind: input.docKind,
+        docId: createdDocId,
+        coupledTransactionId: input.coupleTransactionId || null,
       };
     }),
 

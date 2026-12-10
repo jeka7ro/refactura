@@ -705,8 +705,47 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
     Set<number>
   >(() => new Set());
 
+  const userTeamRole = (user as any)?.teamRole as string | undefined;
+  const canViewBanking = (user as any)?.teamPermissions
+    ? Boolean((user as any).teamPermissions.canViewBankingAndBalances)
+    : userTeamRole !== "facturare" && userTeamRole !== "gestiune";
+
+  const visibleNavItems = useMemo(() => {
+    if (canViewBanking) return navItems;
+    const restrictedHrefs = new Set([
+      "/extrase-cont",
+      "/evidenta-banca",
+      "/documente-lipsa-banca",
+      "/pnl-si-creante",
+      "/radar-tva-cashflow",
+      "/lot-plati-si-inbox-extern",
+      "/lot-plati-si-inbox-extern?tab=imap",
+    ]);
+    return navItems
+      .filter((item) => !restrictedHrefs.has(item.href))
+      .map((item) =>
+        item.subItems
+          ? {
+              ...item,
+              subItems: item.subItems.filter(
+                (sub) => !restrictedHrefs.has(sub.href)
+              ),
+            }
+          : item
+      );
+  }, [canViewBanking]);
+
+  const isCurrentRouteRestrictedByTeamRole =
+    !canViewBanking &&
+    (location.startsWith("/extrase-cont") ||
+      location.startsWith("/evidenta-banca") ||
+      location.startsWith("/documente-lipsa-banca") ||
+      location.startsWith("/pnl-si-creante") ||
+      location.startsWith("/radar-tva-cashflow") ||
+      location.startsWith("/lot-plati-si-inbox-extern"));
+
   const obNotifsQuery = trpc.openBanking.listNotifications.useQuery(undefined, {
-    enabled: !!user,
+    enabled: !!user && canViewBanking,
     refetchOnWindowFocus: true,
     refetchInterval: 60 * 1000,
   });
@@ -810,6 +849,7 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
   // Sincronizare automată orară din sesiunea activă a utilizatorului (08:00–20:59, canal PSU-IP nelimitat PSD2)
   const canAutoSyncOb =
     !!user &&
+    canViewBanking &&
     (user as any)?.role !== "viewer" &&
     isPinStatusFetched &&
     (!pinStatus?.pinEnabled || isPinUnlocked);
@@ -1060,7 +1100,7 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
         style={{ scrollbarWidth: "none", msOverflowStyle: "none" }}
         className="apple-sidebar-nav no-scrollbar flex-1 py-3 px-2.5 space-y-0.5 overflow-y-auto overflow-x-hidden"
       >
-        {navItems.map(item => {
+        {visibleNavItems.map(item => {
           const Icon = item.icon;
           const active = isActive(item.href);
           const hasExpandedSubs =
@@ -1573,15 +1613,17 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
               )}
 
               <div className="flex flex-col gap-1.5 pt-1">
-                <Link href="/evidenta-banca" onClick={() => setNotifOpen(false)}>
-                  <div className="w-full flex items-center justify-between px-3 py-2 rounded-full apple-btn-glass text-xs font-semibold text-[#1d1d1f] dark:text-white hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors cursor-pointer">
-                    <span className="flex items-center gap-2">
-                      <Landmark className="w-3.5 h-3.5 text-[#1d1d1f] dark:text-[#f5f5f7]" />
-                      Solduri & Evidență Bancă
-                    </span>
-                    <ChevronRight className="w-3.5 h-3.5 text-[#636366] dark:text-[#98989d]" />
-                  </div>
-                </Link>
+                {canViewBanking && (
+                  <Link href="/evidenta-banca" onClick={() => setNotifOpen(false)}>
+                    <div className="w-full flex items-center justify-between px-3 py-2 rounded-full apple-btn-glass text-xs font-semibold text-[#1d1d1f] dark:text-white hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors cursor-pointer">
+                      <span className="flex items-center gap-2">
+                        <Landmark className="w-3.5 h-3.5 text-[#1d1d1f] dark:text-[#f5f5f7]" />
+                        Solduri & Evidență Bancă
+                      </span>
+                      <ChevronRight className="w-3.5 h-3.5 text-[#636366] dark:text-[#98989d]" />
+                    </div>
+                  </Link>
+                )}
                 <Link href="/spv" onClick={() => setNotifOpen(false)}>
                   <div className="w-full flex items-center justify-between px-3 py-2 rounded-full apple-btn-glass text-xs font-semibold text-[#1d1d1f] dark:text-white hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors cursor-pointer">
                     <span className="flex items-center gap-2">
@@ -1902,7 +1944,31 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
           onScroll={handleMainScroll}
           className="flex-1 h-full overflow-y-auto overflow-x-hidden app-main-top-padding px-2.5 sm:px-3.5 pb-[calc(env(safe-area-inset-bottom,0px)+100px)] md:pb-12"
         >
-          {children}
+          {isCurrentRouteRestrictedByTeamRole ? (
+            <div className="max-w-lg mx-auto mt-12 apple-surface p-6 rounded-2xl text-center space-y-3 border border-black/[0.06] dark:border-white/[0.09]">
+              <div className="w-11 h-11 rounded-2xl bg-amber-500/12 text-amber-600 dark:text-amber-400 mx-auto flex items-center justify-center">
+                <Lock className="w-5 h-5" />
+              </div>
+              <h2 className="text-[17px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7]">
+                Acces restricționat pe acest rol
+              </h2>
+              <p className="text-[13.5px] text-[#6e6e73] dark:text-[#98989d] leading-relaxed">
+                Rolul tău pe această firmă nu include acces la soldurile bancare PSD2, extrasele de cont sau raportul P&L managerial.
+              </p>
+              <div className="pt-1">
+                <Link href="/dashboard">
+                  <span
+                    style={{ backgroundColor: themeColor }}
+                    className="inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold text-white shadow-sm cursor-pointer"
+                  >
+                    Înapoi la Dashboard
+                  </span>
+                </Link>
+              </div>
+            </div>
+          ) : (
+            children
+          )}
         </main>
       </div>
 
@@ -1962,14 +2028,23 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
                 href: "/facturi",
                 onClick: () => setMobileOpen(false),
               },
-              {
-                key: "statements",
-                label: "Extrase",
-                icon: Landmark,
-                active: isStatementsActive,
-                href: "/extrase-cont",
-                onClick: () => setMobileOpen(false),
-              },
+              canViewBanking
+                ? {
+                    key: "statements",
+                    label: "Extrase",
+                    icon: Landmark,
+                    active: isStatementsActive,
+                    href: "/extrase-cont",
+                    onClick: () => setMobileOpen(false),
+                  }
+                : {
+                    key: "receipts",
+                    label: "Bonuri",
+                    icon: Receipt,
+                    active: !mobileOpen && location.startsWith("/bonuri-deconturi"),
+                    href: "/bonuri-deconturi",
+                    onClick: () => setMobileOpen(false),
+                  },
               {
                 key: "menu",
                 label: "Meniu",

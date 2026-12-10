@@ -20,6 +20,7 @@ import {
   type ReceivablePdfMode,
 } from "./receivablesAndManagerialPnlService";
 import { tenantOf } from "./tenant";
+import { assertBankingAndPnlAccess } from "./webauthnPasskeysAndTeamService";
 
 async function requireDb() {
   const db = await getDb();
@@ -62,6 +63,7 @@ export const receivablesAndPnlRouter = router({
         .optional()
     )
     .query(async ({ input, ctx }) => {
+      await assertBankingAndPnlAccess(ctx);
       const tenantId = tenantOf(ctx);
       const db = await requireDb();
       return getLiveManagerialPnl(db, tenantId, { year: input?.year });

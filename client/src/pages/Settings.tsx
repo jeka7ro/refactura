@@ -12,11 +12,31 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import {
   Building2,
   User,
+  Users,
+  UserPlus,
+  Fingerprint,
+  ScanFace,
+  ShieldAlert,
   Globe,
   FileText,
   Bell,
@@ -41,7 +61,18 @@ import {
   Database,
 } from "lucide-react";
 import { toast } from "sonner";
-import { cn } from "@/lib/utils";
+import { cn, cleanErrorMessage } from "@/lib/utils";
+import {
+  TEAM_ROLE_DEFINITIONS,
+  formatWebAuthnError,
+  getBiometricMethodLabel,
+  getPasskeysAndTeamTrpc,
+  isWebAuthnSupported,
+  startBrowserPasskeyRegistration,
+  type GranularTeamRole,
+  type PasskeySummaryClient,
+  type TeamMemberClient,
+} from "@/lib/webauthnClient";
 import {
   currencies,
   languages,
@@ -62,6 +93,7 @@ const tabs = [
   { id: "localization", label: "Localizare", icon: Globe },
   { id: "notifications", label: "Notificări", icon: Bell },
   { id: "security", label: "Securitate", icon: Shield },
+  { id: "team", label: "Echipă & Roluri", icon: Users },
   { id: "accountant", label: "Portal Contabil", icon: ShieldCheck },
   { id: "gdpr", label: "GDPR & Date", icon: Shield },
 ];
@@ -739,6 +771,215 @@ export default function Settings() {
   const { data: pinStatus, refetch: refetchPinStatus } = trpc.tenants.getPinStatus.useQuery();
   const setPinMutation = trpc.tenants.setPin.useMutation();
   const disablePinMutation = trpc.tenants.disablePin.useMutation();
+
+  // Apple Passkeys (Face ID / Touch ID) & Echipă / Roluri pe Firmă
+  const { data: currentAccount } = trpc.auth.me.useQuery();
+  const passkeysTrpc = getPasskeysAndTeamTrpc(trpc);
+  const biometricInfo = useMemo(() => getBiometricMethodLabel(), []);
+  const webAuthnSupported = useMemo(() => isWebAuthnSupported(), []);
+  const BiometricDeviceIcon =
+    biometricInfo.kind === "faceId" ? ScanFace : Fingerprint;
+
+  const [passkeyDeviceName, setPasskeyDeviceName] = useState(
+    () => getBiometricMethodLabel().deviceDefaultName
+  );
+  const [isRegisteringPasskey, setIsRegisteringPasskey] = useState(false);
+  const [passkeyToDelete, setPasskeyToDelete] =
+    useState<PasskeySummaryClient | null>(null);
+
+  const {
+    data: myPasskeys,
+    isLoading: isLoadingPasskeys,
+    refetch: refetchMyPasskeys,
+  } = passkeysTrpc.listMyPasskeys.useQuery(undefined, {
+    enabled: activeTab === "security",
+  });
+  const beginPasskeyRegMutation =
+    passkeysTrpc.beginPasskeyRegistration.useMutation();
+  const finishPasskeyRegMutation =
+    passkeysTrpc.finishPasskeyRegistration.useMutation();
+  const deleteMyPasskeyMutation = passkeysTrpc.deleteMyPasskey.useMutation();
+
+  const {
+    data: myTeamPerms,
+    isLoading: isLoadingTeamPerms,
+  } = passkeysTrpc.myPermissions.useQuery(undefined, {
+    enabled: activeTab === "team" || activeTab === "security",
+  });
+
+  const {
+    data: teamMembers,
+    isLoading: isLoadingTeamMembers,
+    refetch: refetchTeamMembers,
+  } = passkeysTrpc.listTeamMembers.useQuery(undefined, {
+    enabled:
+      activeTab === "team" && Boolean(myTeamPerms?.canManageTeamAndSecurity),
+  });
+
+  const addTeamMemberMutation = passkeysTrpc.addTeamMember.useMutation();
+  const updateTeamMemberRoleMutation =
+    passkeysTrpc.updateTeamMemberRole.useMutation();
+  const toggleTeamMemberActiveMutation =
+    passkeysTrpc.toggleTeamMemberActive.useMutation();
+
+  const [showAddMemberDialog, setShowAddMemberDialog] = useState(false);
+  const [newMemberName, setNewMemberName] = useState("");
+  const [newMemberEmail, setNewMemberEmail] = useState("");
+  const [newMemberRole, setNewMemberRole] =
+    useState<GranularTeamRole>("facturare");
+  const [newMemberPassword, setNewMemberPassword] = useState("");
+  const [addMemberError, setAddMemberError] = useState("");
+  const [updatingMembershipId, setUpdatingMembershipId] = useState<
+    number | null
+  >(null);
+
+  const formatRoTimestamp = (iso: string | null | undefined): string => {
+    if (!iso) return "—";
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return "—";
+    return d.toLocaleString("ro-RO", {
+      day: "2-digit",
+      month: "2-digit",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  };
+
+  const handleRegisterPasskey = async () => {
+    setIsRegisteringPasskey(true);
+    try {
+      const cleanName =
+        passkeyDeviceName.trim() || biometricInfo.deviceDefaultName;
+      const options = await beginPasskeyRegMutation.mutateAsync({
+        deviceName: cleanName,
+      });
+      const attestation = await startBrowserPasskeyRegistration(options);
+      await finishPasskeyRegMutation.mutateAsync({
+        ...attestation,
+        deviceName: cleanName,
+      });
+      await refetchMyPasskeys();
+      toast.success(
+        `${biometricInfo.shortLabel} a fost activat cu succes pe acest dispozitiv!`
+      );
+    } catch (err) {
+      const parsed = formatWebAuthnError(
+        err,
+        `Nu s-a putut activa ${biometricInfo.shortLabel}.`
+      );
+      if (parsed.cancelled) {
+        toast.info(parsed.message);
+      } else {
+        toast.error(cleanErrorMessage(err, parsed.message));
+      }
+    } finally {
+      setIsRegisteringPasskey(false);
+    }
+  };
+
+  const handleConfirmDeletePasskey = async () => {
+    if (!passkeyToDelete) return;
+    try {
+      await deleteMyPasskeyMutation.mutateAsync({ id: passkeyToDelete.id });
+      setPasskeyToDelete(null);
+      await refetchMyPasskeys();
+      toast.success("Cheia biometrică Passkey a fost revocată.");
+    } catch (err) {
+      toast.error(
+        cleanErrorMessage(err, "Eroare la revocarea cheii Passkey.")
+      );
+    }
+  };
+
+  const handleAddTeamMember = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAddMemberError("");
+    const cleanEmail = newMemberEmail.trim().toLowerCase();
+    if (!cleanEmail) {
+      setAddMemberError("Introduceți adresa de email a colegului.");
+      return;
+    }
+    if (newMemberPassword.trim() && newMemberPassword.trim().length < 8) {
+      setAddMemberError(
+        "Parola inițială trebuie să conțină cel puțin 8 caractere."
+      );
+      return;
+    }
+    try {
+      const res = await addTeamMemberMutation.mutateAsync({
+        email: cleanEmail,
+        displayName: newMemberName.trim() || undefined,
+        initialPassword: newMemberPassword.trim() || undefined,
+        teamRole: newMemberRole,
+      });
+      await refetchTeamMembers();
+      setShowAddMemberDialog(false);
+      setNewMemberName("");
+      setNewMemberEmail("");
+      setNewMemberPassword("");
+      setNewMemberRole("facturare");
+      toast.success(
+        res.accountCreated
+          ? `Contul pentru ${res.email} a fost creat și adăugat în echipă!`
+          : `Colegul ${res.email} a fost asociat pe această firmă!`
+      );
+    } catch (err) {
+      setAddMemberError(
+        cleanErrorMessage(err, "Nu s-a putut adăuga colegul pe firmă.")
+      );
+    }
+  };
+
+  const handleChangeMemberRole = async (
+    member: TeamMemberClient,
+    nextRole: GranularTeamRole
+  ) => {
+    if (member.teamRole === nextRole) return;
+    setUpdatingMembershipId(member.membershipId);
+    try {
+      await updateTeamMemberRoleMutation.mutateAsync({
+        membershipId: member.membershipId,
+        teamRole: nextRole,
+      });
+      await refetchTeamMembers();
+      const roleDef = TEAM_ROLE_DEFINITIONS.find((r) => r.id === nextRole);
+      toast.success(
+        `Rol actualizat la "${roleDef?.shortBadge || nextRole}" pentru ${
+          member.displayName || member.email
+        }.`
+      );
+    } catch (err) {
+      toast.error(
+        cleanErrorMessage(err, "Nu s-a putut actualiza rolul colegului.")
+      );
+    } finally {
+      setUpdatingMembershipId(null);
+    }
+  };
+
+  const handleToggleMemberActive = async (member: TeamMemberClient) => {
+    setUpdatingMembershipId(member.membershipId);
+    try {
+      const nextState = !member.isActive;
+      await toggleTeamMemberActiveMutation.mutateAsync({
+        membershipId: member.membershipId,
+        isActive: nextState,
+      });
+      await refetchTeamMembers();
+      toast.success(
+        nextState
+          ? `Acces reactivat pe firmă pentru ${member.displayName || member.email}.`
+          : `Acces suspendat pe firmă pentru ${member.displayName || member.email}.`
+      );
+    } catch (err) {
+      toast.error(
+        cleanErrorMessage(err, "Nu s-a putut modifica starea accesului.")
+      );
+    } finally {
+      setUpdatingMembershipId(null);
+    }
+  };
 
   const [pinFormMode, setPinFormMode] = useState<"idle" | "set" | "change" | "disable">("idle");
   const [pinCurrent, setPinCurrent] = useState("");
@@ -1848,6 +2089,140 @@ export default function Settings() {
                 Securitate
               </h2>
 
+              {/* Card Face ID / Touch ID — Apple Passkeys (WebAuthn FIDO2) */}
+              <div className="border border-black/[0.05] dark:border-white/[0.07] rounded-2xl p-4 sm:p-5 bg-[#f2f2f7]/60 dark:bg-[#2c2c2e]/60 space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                  <div className="flex items-start gap-3 min-w-0">
+                    <div className="w-9 h-9 rounded-xl bg-white dark:bg-[#3a3a3c] flex items-center justify-center text-[#0071e3] dark:text-[#0a84ff] shrink-0 shadow-2xs">
+                      <BiometricDeviceIcon className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <h3 className="text-[14px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">
+                          {biometricInfo.shortLabel} — Apple Passkeys
+                        </h3>
+                        {(myPasskeys?.length || 0) > 0 ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium font-sans tabular-nums bg-emerald-500/10 text-emerald-700 dark:bg-emerald-500/18 dark:text-emerald-300">
+                            <ShieldCheck className="w-3 h-3" />
+                            {myPasskeys!.length}{" "}
+                            {myPasskeys!.length === 1
+                              ? "dispozitiv activ"
+                              : "dispozitive active"}
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-black/[0.06] text-[#6e6e73] dark:bg-white/[0.10] dark:text-[#98989d]">
+                            Neconfigurat
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[12px] text-[#6e6e73] dark:text-[#98989d] mt-1 max-w-xl leading-relaxed">
+                        Autentificare biometrică dintr-o singură atingere cu{" "}
+                        {biometricInfo.shortLabel}, fără introducerea parolei.
+                        Cheia criptografică FIDO2 rămâne stocată exclusiv în
+                        Secure Enclave / iCloud Keychain pe dispozitivul tău.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                {webAuthnSupported ? (
+                  <div className="flex flex-col sm:flex-row items-stretch sm:items-end gap-2.5 pt-1">
+                    <div className="flex-1 min-w-0">
+                      <label
+                        htmlFor="passkey-device-name"
+                        className="text-[11.5px] font-medium text-[#6e6e73] dark:text-[#98989d] block mb-1"
+                      >
+                        Denumire dispozitiv
+                      </label>
+                      <input
+                        id="passkey-device-name"
+                        type="text"
+                        maxLength={160}
+                        value={passkeyDeviceName}
+                        onChange={(e) => setPasskeyDeviceName(e.target.value)}
+                        placeholder={biometricInfo.deviceDefaultName}
+                        className="w-full px-3 h-9 text-[16px] sm:text-[13.5px] rounded-xl border border-black/[0.06] dark:border-white/[0.08] bg-white dark:bg-[#1c1c1e] text-[#1d1d1f] dark:text-[#f5f5f7] placeholder:text-[#8e8e93] outline-none"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleRegisterPasskey}
+                      disabled={isRegisteringPasskey}
+                      className="apple-btn-prominent px-4 h-9 text-[12.5px] font-semibold inline-flex items-center justify-center gap-2 shrink-0 cursor-pointer disabled:opacity-60 touch-manipulation"
+                    >
+                      {isRegisteringPasskey ? (
+                        <>
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          <span>Se activează...</span>
+                        </>
+                      ) : (
+                        <>
+                          <BiometricDeviceIcon className="w-3.5 h-3.5" />
+                          <span>{biometricInfo.buttonActivateLabel}</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                ) : (
+                  <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/20 text-[12px] text-amber-800 dark:text-amber-300">
+                    Browserul curent nu expune suport WebAuthn Passkeys.
+                    Deschide aplicația în Safari sau Chrome pe HTTPS pentru a
+                    activa {biometricInfo.shortLabel}.
+                  </div>
+                )}
+
+                {isLoadingPasskeys ? (
+                  <div className="flex items-center gap-2 text-[12px] text-[#6e6e73] dark:text-[#98989d] pt-1">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Se încarcă dispozitivele Passkey...</span>
+                  </div>
+                ) : myPasskeys && myPasskeys.length > 0 ? (
+                  <div className="space-y-2 pt-1">
+                    <div className="text-[11.5px] font-semibold text-[#6e6e73] dark:text-[#98989d]">
+                      Dispozitive înregistrate pe contul tău
+                    </div>
+                    {myPasskeys.map((pk) => {
+                      const isFaceDevice = /iphone|ipad|face\s*id/i.test(
+                        pk.deviceName
+                      );
+                      const RowIcon = isFaceDevice ? ScanFace : Fingerprint;
+                      return (
+                        <div
+                          key={pk.id}
+                          className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl bg-white dark:bg-[#1c1c1e] border border-black/[0.05] dark:border-white/[0.07]"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <div className="w-8 h-8 rounded-lg bg-[#f2f2f7] dark:bg-[#2c2c2e] flex items-center justify-center text-[#0071e3] dark:text-[#64d2ff] shrink-0">
+                              <RowIcon className="w-4 h-4" />
+                            </div>
+                            <div className="min-w-0">
+                              <div className="text-[13.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] truncate">
+                                {pk.deviceName}
+                              </div>
+                              <div className="text-[11.5px] text-[#6e6e73] dark:text-[#98989d] font-sans tabular-nums truncate">
+                                Adăugat la {formatRoTimestamp(pk.createdAt)} ·{" "}
+                                {pk.lastUsedAt
+                                  ? `Ultima utilizare: ${formatRoTimestamp(pk.lastUsedAt)}`
+                                  : "Neutilizat la login încă"}
+                              </div>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setPasskeyToDelete(pk)}
+                            title="Revocă acest Passkey"
+                            aria-label={`Revocă Passkey ${pk.deviceName}`}
+                            className="w-8 h-8 rounded-full inline-flex items-center justify-center text-[#8e8e93] hover:text-rose-600 hover:bg-rose-500/10 dark:hover:text-rose-400 transition-colors shrink-0 cursor-pointer touch-manipulation"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : null}
+              </div>
+
               {/* Card PIN de acces companie */}
               <div className="border border-black/[0.05] dark:border-white/[0.07] rounded-2xl p-4 sm:p-5 bg-[#f2f2f7]/60 dark:bg-[#2c2c2e]/60 space-y-4">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -2220,6 +2595,273 @@ export default function Settings() {
             </div>
           )}
 
+          {/* Team & Granular Roles tab */}
+          {activeTab === "team" && (
+            <div className="apple-surface p-5 sm:p-6 space-y-5">
+              <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h2 className="text-[15px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">
+                      Echipă & Roluri pe Firmă
+                    </h2>
+                    {(currentTenantData?.name || settings.name) && (
+                      <span className="px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-[#0071e3]/10 text-[#0071e3] dark:bg-[#0a84ff]/20 dark:text-[#64d2ff] truncate max-w-[260px]">
+                        {currentTenantData?.name || settings.name}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[12.5px] text-[#6e6e73] dark:text-[#98989d] mt-1 leading-relaxed max-w-2xl">
+                    Permisiunile sunt izolate strict pe firma activă. Colegii cu
+                    rol de Facturare sau Gestiune pot opera documentele zilnice
+                    și scana bonuri fiscale OCR, fără acces la soldurile bancare
+                    PSD2, extrasele de cont sau P&L-ul managerial.
+                  </p>
+                </div>
+
+                {myTeamPerms?.canManageTeamAndSecurity && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAddMemberError("");
+                      setShowAddMemberDialog(true);
+                    }}
+                    className="apple-btn-prominent h-9 px-4 inline-flex items-center justify-center gap-2 text-[12.5px] font-semibold shrink-0 self-start cursor-pointer touch-manipulation"
+                  >
+                    <UserPlus className="w-3.5 h-3.5" />
+                    <span>Adaugă Coleg pe Firmă</span>
+                  </button>
+                )}
+              </div>
+
+              {/* Compact Role Profiles Legend Grid */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {TEAM_ROLE_DEFINITIONS.map((roleDef) => {
+                  const isRestrictedBanking =
+                    roleDef.id === "facturare" || roleDef.id === "gestiune";
+                  return (
+                    <div
+                      key={roleDef.id}
+                      className="p-3.5 rounded-2xl border border-black/[0.05] dark:border-white/[0.07] bg-[#f2f2f7]/60 dark:bg-[#2c2c2e]/60 space-y-1.5 min-w-0"
+                    >
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <span className="text-[13px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">
+                          {roleDef.shortBadge}
+                        </span>
+                        <span
+                          className={cn(
+                            "px-2 py-0.5 rounded-full text-[10.5px] font-medium",
+                            roleDef.id === "admin"
+                              ? "bg-emerald-500/12 text-emerald-700 dark:bg-emerald-500/18 dark:text-emerald-300"
+                              : isRestrictedBanking
+                              ? "bg-amber-500/12 text-amber-800 dark:bg-amber-500/18 dark:text-amber-300"
+                              : "bg-sky-500/12 text-sky-700 dark:bg-sky-500/18 dark:text-sky-300"
+                          )}
+                        >
+                          {roleDef.bankingNote}
+                        </span>
+                      </div>
+                      <p className="text-[11.5px] text-[#6e6e73] dark:text-[#98989d] leading-relaxed">
+                        {roleDef.summary}
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Team Members List or Non-Admin Notice */}
+              {isLoadingTeamPerms ? (
+                <div className="flex items-center gap-2 py-6 justify-center text-[12.5px] text-[#6e6e73] dark:text-[#98989d]">
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Se verifică permisiunile pe firmă...</span>
+                </div>
+              ) : !myTeamPerms?.canManageTeamAndSecurity ? (
+                <div className="p-4 rounded-2xl border border-black/[0.06] dark:border-white/[0.08] bg-[#f2f2f7]/60 dark:bg-[#2c2c2e]/60 flex items-start gap-3">
+                  <ShieldAlert className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                  <div className="space-y-1 min-w-0">
+                    <div className="text-[13.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">
+                      Rolul tău activ pe această firmă:{" "}
+                      {TEAM_ROLE_DEFINITIONS.find(
+                        (r) => r.id === myTeamPerms?.teamRole
+                      )?.shortBadge || "Membru echipă"}
+                    </div>
+                    <p className="text-[12px] text-[#6e6e73] dark:text-[#98989d] leading-relaxed">
+                      Doar utilizatorii cu rol de Administrator complet pe
+                      această firmă pot adăuga colegi noi sau modifica rolurile
+                      existente.
+                    </p>
+                  </div>
+                </div>
+              ) : isLoadingTeamMembers ? (
+                <div className="flex items-center gap-2 py-6 justify-center text-[12.5px] text-[#6e6e73] dark:text-[#98989d]">
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Se încarcă membrii echipei...</span>
+                </div>
+              ) : (
+                <div className="space-y-2.5 pt-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-[13px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] font-sans tabular-nums">
+                      Membri asociați pe firmă ({teamMembers?.length || 0})
+                    </h3>
+                  </div>
+
+                  {!teamMembers || teamMembers.length === 0 ? (
+                    <div className="p-5 rounded-2xl border border-dashed border-black/[0.10] dark:border-white/[0.12] text-center text-[12.5px] text-[#6e6e73] dark:text-[#98989d]">
+                      Nu există încă alți colegi adăugați pe această firmă.
+                      Apasă pe „Adaugă Coleg pe Firmă” pentru a acorda acces
+                      controlat.
+                    </div>
+                  ) : (
+                    <div className="space-y-2.5">
+                      {teamMembers.map((member) => {
+                        const isSelf =
+                          Boolean(currentAccount?.id) &&
+                          member.userId === Number(currentAccount?.id);
+                        const isSuperadminAccount =
+                          member.accountRole === "superadmin";
+                        const isBusy =
+                          updatingMembershipId === member.membershipId;
+
+                        return (
+                          <div
+                            key={member.membershipId}
+                            className={cn(
+                              "p-3.5 sm:p-4 rounded-2xl border border-black/[0.05] dark:border-white/[0.07] bg-[#f2f2f7]/65 dark:bg-[#2c2c2e]/65 flex flex-col lg:flex-row lg:items-center justify-between gap-3 transition-opacity",
+                              !member.isActive && "opacity-65"
+                            )}
+                          >
+                            <div className="flex items-start gap-3 min-w-0 flex-1">
+                              <div
+                                aria-hidden="true"
+                                className="w-9 h-9 rounded-full bg-white dark:bg-[#3a3a3c] border border-black/[0.05] dark:border-white/[0.08] flex items-center justify-center text-[#0071e3] dark:text-[#64d2ff] shrink-0"
+                              >
+                                <User className="w-4 h-4" />
+                              </div>
+                              <div className="min-w-0 flex-1 space-y-0.5">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <span className="text-[13.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] truncate">
+                                    {member.displayName || member.email}
+                                  </span>
+                                  {isSelf && (
+                                    <span className="px-2 py-0.5 rounded-full text-[10.5px] font-medium bg-[#0071e3]/12 text-[#0071e3] dark:bg-[#0a84ff]/20 dark:text-[#64d2ff]">
+                                      Contul tău
+                                    </span>
+                                  )}
+                                  {member.isActive ? (
+                                    <span className="px-2 py-0.5 rounded-full text-[10.5px] font-medium bg-emerald-500/12 text-emerald-700 dark:bg-emerald-500/18 dark:text-emerald-300">
+                                      Activ
+                                    </span>
+                                  ) : (
+                                    <span className="px-2 py-0.5 rounded-full text-[10.5px] font-medium bg-black/[0.08] text-[#6e6e73] dark:bg-white/[0.12] dark:text-[#98989d]">
+                                      Suspendat
+                                    </span>
+                                  )}
+                                  {member.passkeyCount > 0 && (
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-medium font-sans tabular-nums bg-indigo-500/12 text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300">
+                                      <Fingerprint className="w-3 h-3" />
+                                      Passkey ({member.passkeyCount})
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-[12px] text-[#6e6e73] dark:text-[#98989d] font-sans tabular-nums truncate">
+                                  {member.email}
+                                  {member.lastLoginAt
+                                    ? ` · Ultima conectare: ${formatRoTimestamp(
+                                        member.lastLoginAt
+                                      )}`
+                                    : " · Fără conectare recentă"}
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="flex flex-wrap sm:flex-nowrap items-center gap-3 shrink-0">
+                              <div className="w-full sm:w-[220px] min-w-0">
+                                <Select
+                                  value={member.teamRole}
+                                  disabled={isSuperadminAccount || isBusy}
+                                  onValueChange={(val) =>
+                                    handleChangeMemberRole(
+                                      member,
+                                      val as GranularTeamRole
+                                    )
+                                  }
+                                >
+                                  <SelectTrigger
+                                    size="sm"
+                                    aria-label={`Rol pe firmă pentru ${member.email}`}
+                                    className="w-full text-[12.5px] font-medium"
+                                  >
+                                    <SelectValue placeholder="Alege rolul" />
+                                  </SelectTrigger>
+                                  <SelectContent>
+                                    {TEAM_ROLE_DEFINITIONS.map((r) => (
+                                      <SelectItem key={r.id} value={r.id}>
+                                        {r.shortBadge}
+                                      </SelectItem>
+                                    ))}
+                                  </SelectContent>
+                                </Select>
+                              </div>
+
+                              <div className="flex items-center gap-2 shrink-0">
+                                <span className="text-[11.5px] text-[#6e6e73] dark:text-[#98989d] select-none">
+                                  Acces
+                                </span>
+                                <button
+                                  type="button"
+                                  role="switch"
+                                  aria-checked={member.isActive}
+                                  aria-label={`Comută accesul pe firmă pentru ${member.email}`}
+                                  title={
+                                    isSelf
+                                      ? "Nu îți poți dezactiva propriul acces"
+                                      : isSuperadminAccount
+                                      ? "Accesul Superadmin este permanent activ"
+                                      : member.isActive
+                                      ? "Suspendă accesul pe această firmă"
+                                      : "Reactivează accesul pe această firmă"
+                                  }
+                                  disabled={
+                                    isSelf || isSuperadminAccount || isBusy
+                                  }
+                                  onClick={() =>
+                                    handleToggleMemberActive(member)
+                                  }
+                                  style={
+                                    member.isActive
+                                      ? {
+                                          backgroundColor:
+                                            "var(--tenant-theme-color, #0071e3)",
+                                        }
+                                      : undefined
+                                  }
+                                  className={cn(
+                                    "relative inline-flex h-6 w-11 items-center rounded-full transition-colors focus:outline-none cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed touch-manipulation",
+                                    member.isActive
+                                      ? ""
+                                      : "bg-black/[0.14] dark:bg-white/[0.18]"
+                                  )}
+                                >
+                                  <span
+                                    className={cn(
+                                      "inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform",
+                                      member.isActive
+                                        ? "translate-x-6"
+                                        : "translate-x-1"
+                                    )}
+                                  />
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Portal Contabil tab */}
           {activeTab === "accountant" && (
             <div className="apple-surface p-5 sm:p-6 space-y-5">
@@ -2543,6 +3185,224 @@ export default function Settings() {
               </div>
             </div>
           )}
+
+          <AlertDialog
+            open={Boolean(passkeyToDelete)}
+            onOpenChange={(open) => {
+              if (!open) setPasskeyToDelete(null);
+            }}
+          >
+            <AlertDialogContent className="bg-white dark:bg-[#1c1c1e] border border-black/[0.08] dark:border-white/[0.10] rounded-2xl">
+              <AlertDialogHeader>
+                <AlertDialogTitle className="text-[#1d1d1f] dark:text-[#f5f5f7]">
+                  Revocă Passkey-ul „{passkeyToDelete?.deviceName}”?
+                </AlertDialogTitle>
+                <AlertDialogDescription className="text-[#6e6e73] dark:text-[#98989d]">
+                  Nu te vei mai putea autentifica cu {biometricInfo.shortLabel}{" "}
+                  folosind această cheie până când nu o activezi din nou din
+                  Setări. Autentificarea cu email și parolă rămâne activă.
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel
+                  onClick={() => setPasskeyToDelete(null)}
+                  className="rounded-full apple-btn-glass text-[#1d1d1f] dark:text-[#f5f5f7]"
+                >
+                  Anulează
+                </AlertDialogCancel>
+                <Button
+                  type="button"
+                  variant="destructive"
+                  disabled={deleteMyPasskeyMutation.isPending}
+                  onClick={handleConfirmDeletePasskey}
+                  className="rounded-full bg-rose-600 hover:bg-rose-700 text-white"
+                >
+                  {deleteMyPasskeyMutation.isPending
+                    ? "Se revocă..."
+                    : "Revocă Passkey"}
+                </Button>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+
+          <Dialog
+            open={showAddMemberDialog}
+            onOpenChange={(open) => {
+              setShowAddMemberDialog(open);
+              if (!open) setAddMemberError("");
+            }}
+          >
+            <DialogContent className="sm:max-w-lg max-h-[90dvh] overflow-y-auto overscroll-contain">
+              <DialogHeader>
+                <DialogTitle className="text-[#1d1d1f] dark:text-[#f5f5f7] text-[17px]">
+                  Adaugă Coleg pe Firmă
+                </DialogTitle>
+                <DialogDescription className="text-[#6e6e73] dark:text-[#98989d] text-[12.5px]">
+                  Acordă acces controlat pe{" "}
+                  <strong className="text-[#1d1d1f] dark:text-[#f5f5f7]">
+                    {currentTenantData?.name || settings.name || "firma curentă"}
+                  </strong>
+                  . După prima conectare, colegul își poate activa Face ID sau
+                  Touch ID.
+                </DialogDescription>
+              </DialogHeader>
+
+              <form onSubmit={handleAddTeamMember} className="space-y-4">
+                {addMemberError && (
+                  <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/25 flex items-start gap-2 text-rose-700 dark:text-rose-300 text-[12px] font-medium">
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>{addMemberError}</span>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label
+                      htmlFor="team-member-name"
+                      className="text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] block mb-1"
+                    >
+                      Nume afișat
+                    </label>
+                    <input
+                      id="team-member-name"
+                      type="text"
+                      maxLength={160}
+                      value={newMemberName}
+                      onChange={(e) => setNewMemberName(e.target.value)}
+                      placeholder="ex: Elena Popescu"
+                      className="w-full px-3 h-10 text-[16px] sm:text-[13.5px] rounded-xl border border-black/[0.08] dark:border-white/[0.10] bg-[#f2f2f7] dark:bg-[#2c2c2e] text-[#1d1d1f] dark:text-[#f5f5f7] placeholder:text-[#8e8e93] outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="team-member-email"
+                      className="text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] block mb-1"
+                    >
+                      Email coleg *
+                    </label>
+                    <input
+                      id="team-member-email"
+                      type="email"
+                      required
+                      value={newMemberEmail}
+                      onChange={(e) => setNewMemberEmail(e.target.value)}
+                      placeholder="coleg@firma.ro"
+                      className="w-full px-3 h-10 text-[16px] sm:text-[13.5px] font-sans tabular-nums rounded-xl border border-black/[0.08] dark:border-white/[0.10] bg-[#f2f2f7] dark:bg-[#2c2c2e] text-[#1d1d1f] dark:text-[#f5f5f7] placeholder:text-[#8e8e93] outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  <label className="text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] block">
+                    Rol pe firmă *
+                  </label>
+                  <div className="grid grid-cols-1 gap-2">
+                    {TEAM_ROLE_DEFINITIONS.map((roleOpt) => {
+                      const selected = newMemberRole === roleOpt.id;
+                      const isRestricted =
+                        roleOpt.id === "facturare" || roleOpt.id === "gestiune";
+                      return (
+                        <button
+                          key={roleOpt.id}
+                          type="button"
+                          onClick={() => setNewMemberRole(roleOpt.id)}
+                          className={cn(
+                            "w-full text-left p-3 rounded-xl border transition-all cursor-pointer touch-manipulation",
+                            selected
+                              ? "border-[#0071e3] dark:border-[#0a84ff] bg-[#0071e3]/[0.06] dark:bg-[#0a84ff]/[0.14]"
+                              : "border-black/[0.07] dark:border-white/[0.09] bg-[#f2f2f7]/60 dark:bg-[#2c2c2e]/60 hover:bg-[#f2f2f7] dark:hover:bg-[#2c2c2e]"
+                          )}
+                        >
+                          <div className="flex items-center justify-between gap-2 flex-wrap">
+                            <div className="flex items-center gap-2">
+                              <span
+                                className={cn(
+                                  "w-4 h-4 rounded-full border flex items-center justify-center shrink-0",
+                                  selected
+                                    ? "border-[#0071e3] bg-[#0071e3] text-white"
+                                    : "border-black/25 dark:border-white/30"
+                                )}
+                              >
+                                {selected && <Check className="w-2.5 h-2.5" />}
+                              </span>
+                              <span className="text-[13px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">
+                                {roleOpt.shortBadge}
+                              </span>
+                            </div>
+                            <span
+                              className={cn(
+                                "px-2 py-0.5 rounded-full text-[10.5px] font-medium",
+                                roleOpt.id === "admin"
+                                  ? "bg-emerald-500/12 text-emerald-700 dark:bg-emerald-500/18 dark:text-emerald-300"
+                                  : isRestricted
+                                  ? "bg-amber-500/12 text-amber-800 dark:bg-amber-500/18 dark:text-amber-300"
+                                  : "bg-sky-500/12 text-sky-700 dark:bg-sky-500/18 dark:text-sky-300"
+                              )}
+                            >
+                              {roleOpt.bankingNote}
+                            </span>
+                          </div>
+                          <p className="text-[11.5px] text-[#6e6e73] dark:text-[#98989d] mt-1 pl-6 leading-relaxed">
+                            {roleOpt.summary}
+                          </p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="team-member-password"
+                    className="text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] block mb-1"
+                  >
+                    Parolă inițială (doar pentru coleg fără cont existent)
+                  </label>
+                  <input
+                    id="team-member-password"
+                    type="password"
+                    autoComplete="new-password"
+                    value={newMemberPassword}
+                    onChange={(e) => setNewMemberPassword(e.target.value)}
+                    placeholder="Minim 8 caractere (lasă gol dacă are deja cont)"
+                    className="w-full px-3 h-10 text-[16px] sm:text-[13.5px] rounded-xl border border-black/[0.08] dark:border-white/[0.10] bg-[#f2f2f7] dark:bg-[#2c2c2e] text-[#1d1d1f] dark:text-[#f5f5f7] placeholder:text-[#8e8e93] outline-none"
+                  />
+                  <p className="text-[11px] text-[#6e6e73] dark:text-[#98989d] mt-1 leading-relaxed">
+                    Dacă adresa de email are deja un cont SmartInvoice, parola
+                    actuală a colegului nu se modifică și contul este asociat
+                    automat acestei firme.
+                  </p>
+                </div>
+
+                <DialogFooter className="pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowAddMemberDialog(false)}
+                    className="apple-btn-glass px-4 h-9 text-[12.5px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer"
+                  >
+                    Anulează
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={addTeamMemberMutation.isPending}
+                    className="apple-btn-prominent px-5 h-9 text-[12.5px] font-semibold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+                  >
+                    {addTeamMemberMutation.isPending ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <span>Se salvează...</span>
+                      </>
+                    ) : (
+                      <>
+                        <UserPlus className="w-3.5 h-3.5" />
+                        <span>Salvează Colegul</span>
+                      </>
+                    )}
+                  </button>
+                </DialogFooter>
+              </form>
+            </DialogContent>
+          </Dialog>
 
           <AlertDialog
             open={showDeleteAccountDialog}

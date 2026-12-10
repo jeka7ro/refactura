@@ -21,6 +21,7 @@ import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { normalizeText } from "@/lib/utils";
 import DocumentModalPreview from "@/components/DocumentModalPreview";
+import ReceiptCameraOcrModal from "@/components/ReceiptCameraOcrModal";
 import {
   MobilePdfQuickLookSheet,
   buildAuthenticatedPdfFetchInit,
@@ -147,6 +148,7 @@ export default function BonuriDeconturiPage() {
   const [paymentFilter, setPaymentFilter] = useState<string>("all");
 
   const [modalOpen, setModalOpen] = useState(false);
+  const [cameraOcrOpen, setCameraOcrOpen] = useState(false);
   const [uploadingFile, setUploadingFile] = useState(false);
   const [form, setForm] = useState<ReceiptFormState>(EMPTY_FORM);
   const [deleteTarget, setDeleteTarget] = useState<any | null>(null);
@@ -553,6 +555,16 @@ export default function BonuriDeconturiPage() {
             ) : (
               <FileCode2 className="w-4 h-4" aria-hidden="true" />
             )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setCameraOcrOpen(true)}
+            title="Scanează bon sau factură cu AI OCR (Cameră / Poză / PDF)"
+            aria-label="Scanează bon sau factură cu AI OCR (Cameră / Poză / PDF)"
+            className="apple-btn-glass w-9 h-9 rounded-full inline-flex items-center justify-center text-[#0071e3] dark:text-[#409cff] cursor-pointer touch-manipulation shrink-0"
+          >
+            <Camera className="w-4 h-4" aria-hidden="true" />
           </button>
 
           <button
@@ -1492,6 +1504,11 @@ export default function BonuriDeconturiPage() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+      <ReceiptCameraOcrModal
+        open={cameraOcrOpen}
+        onOpenChange={setCameraOcrOpen}
+        onSuccess={() => refetch()}
+      />
     </div>
   );
 }

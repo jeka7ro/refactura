@@ -3,7 +3,13 @@ import { TRPCError } from "@trpc/server";
 import { and, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import { invoiceArchive } from "../drizzle/schema";
-import { protectedProcedure, router } from "./_core/trpc";
+import { protectedProcedure as baseProtectedProcedure, router } from "./_core/trpc";
+import { assertBankingAndPnlAccess } from "./webauthnPasskeysAndTeamService";
+
+const protectedProcedure = baseProtectedProcedure.use(async ({ ctx, next }) => {
+  await assertBankingAndPnlAccess(ctx);
+  return next({ ctx });
+});
 import {
   normalizeIsoDate,
   todayIsoBucharest,

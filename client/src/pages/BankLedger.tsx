@@ -13,6 +13,7 @@ import {
   ArrowUp,
   ArrowDown,
   ArrowUpDown,
+  Sparkles,
 } from "lucide-react";
 import { Link } from "wouter";
 import { toast } from "sonner";
@@ -21,6 +22,7 @@ import { trpc } from "@/lib/trpc";
 import DocumentModalPreview from "@/components/DocumentModalPreview";
 import BankStatementDetailModal from "@/components/BankStatementDetailModal";
 import OpenBankingModal from "@/components/OpenBankingModal";
+import SmartReconciliationSuggestionsModal from "@/components/SmartReconciliationSuggestionsModal";
 import {
   BankBalancesStrip,
   type FilteredAccountCardStat,
@@ -76,6 +78,22 @@ function formatIsoDateRo(iso?: string | null): string {
   return String(iso);
 }
 
+function formatSignedFxRon(val: number): string {
+  const rounded = Math.round(val * 100) / 100;
+  const sign = rounded > 0.004 ? "+" : rounded < -0.004 ? "-" : "";
+  const absStr = Math.abs(rounded).toLocaleString("ro-RO", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+  return `${sign}${absStr} RON`;
+}
+
+function getInvoiceHref(table: string, id: number): string {
+  if (table === "emitted") return `/facturi-emise-nou/view/${id}`;
+  if (table === "reinvoice") return `/re-facturi/${id}`;
+  return `/facturi-primite/${id}`;
+}
+
 const OP_TYPE_LABELS: Record<string, string> = {
   incasare: "Încasare",
   plata: "Plată",
@@ -92,6 +110,7 @@ export default function BankLedger() {
   const [collapsedMonths, setCollapsedMonths] = useState<Record<string, boolean>>({});
   const [detailStatementId, setDetailStatementId] = useState<number | null>(null);
   const [showOpenBankingModal, setShowOpenBankingModal] = useState(false);
+  const [showSmartReconcileModal, setShowSmartReconcileModal] = useState(false);
   const [previewDoc, setPreviewDoc] = useState<{
     isOpen: boolean;
     title: string;
@@ -111,6 +130,11 @@ export default function BankLedger() {
       refetchInterval: 60 * 1000,
     }
   );
+  const smartProposalsQuery =
+    trpc.bankStatements.smartReconciliationProposals.useQuery(undefined, {
+      refetchOnWindowFocus: true,
+    });
+  const smartProposalsCount = smartProposalsQuery.data?.summary?.total || 0;
   const obStatusQuery = trpc.openBanking.getStatus.useQuery(undefined, {
     refetchOnWindowFocus: true,
     refetchInterval: 60 * 1000,
@@ -492,7 +516,19 @@ export default function BankLedger() {
       "IBAN Partener": t.counterpartyIban || "",
       "Detalii / Referință": t.reference || "",
       "Factură bifată automat": t.matchedInvoice
-        ? `${t.matchedInvoice.direction === "in" ? "Achitat" : "Încasat"}: ${t.matchedInvoice.invoiceNumber}`
+        ? `${t.matchedInvoice.direction === "in" ? "Achitat" : "Încasat"}: ${
+            Array.isArray(t.matchedInvoice.matchedInvoices) &&
+            t.matchedInvoice.matchedInvoices.length > 1
+              ? t.matchedInvoice.matchedInvoices
+                  .map((i: any) => i.invoiceNumber)
+                  .join(" + ")
+              : t.matchedInvoice.invoiceNumber
+          }${
+            t.matchedInvoice.fxSagaAccount &&
+            Math.abs(Number(t.matchedInvoice.fxDiffRon || 0)) >= 0.01
+              ? ` (${formatSignedFxRon(Number(t.matchedInvoice.fxDiffRon))} Cont ${t.matchedInvoice.fxSagaAccount})`
+              : ""
+          }`
         : "",
       "Debit (Plată)": t.debit !== null ? Number(t.debit.toFixed(2)) : "",
       "Credit (Încasare)": t.credit !== null ? Number(t.credit.toFixed(2)) : "",
@@ -559,6 +595,29 @@ export default function BankLedger() {
         </div>
 
         <div className="flex items-center gap-1.5 flex-wrap">
+          <button
+            type="button"
+            onClick={() => setShowSmartReconcileModal(true)}
+            title={
+              smartProposalsCount > 0
+                ? `Reconciliere Smart (${smartProposalsCount}): Plăți Grupate (Multi-Factură) & Diferențe Curs BNR (665/765)`
+                : "Reconciliere Smart: Plăți Grupate (Multi-Factură) & Diferențe Curs BNR (665/765)"
+            }
+            aria-label={
+              smartProposalsCount > 0
+                ? `Reconciliere Smart (${smartProposalsCount} propuneri)`
+                : "Reconciliere Smart: Plăți Grupate și Diferențe Curs BNR"
+            }
+            className="relative apple-btn-glass w-9 h-9 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer"
+          >
+            <Sparkles className="w-4 h-4" aria-hidden="true" />
+            {smartProposalsCount > 0 && (
+              <span className="absolute -top-1 -right-1 min-w-[17px] h-[17px] px-1 rounded-full bg-emerald-600 text-white text-[10px] font-bold leading-none font-sans tabular-nums inline-flex items-center justify-center shadow-sm">
+                {smartProposalsCount > 99 ? "99+" : smartProposalsCount}
+              </span>
+            )}
+          </button>
+
           <button
             type="button"
             onClick={() => setShowOpenBankingModal(true)}
@@ -1121,25 +1180,77 @@ export default function BankLedger() {
                           </div>
 
                           {tx.matchedInvoice && (
-                            <div className="mt-2">
-                              <Link
-                                href={
-                                  tx.matchedInvoice.invoiceTable === "emitted"
-                                    ? `/facturi-emise-nou/view/${tx.matchedInvoice.invoiceId}`
-                                    : tx.matchedInvoice.invoiceTable === "reinvoice"
-                                      ? `/re-facturi/${tx.matchedInvoice.invoiceId}`
-                                      : `/facturi-primite/${tx.matchedInvoice.invoiceId}`
-                                }
-                                onClick={(e) => e.stopPropagation()}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium leading-none tabular-nums bg-black/[0.045] hover:bg-black/[0.08] text-[#1d1d1f] border border-black/[0.09] dark:bg-white/[0.08] dark:hover:bg-white/[0.13] dark:text-[#f5f5f7] dark:border-white/[0.13] transition-colors cursor-pointer"
-                                title="Factură bifată automat pe baza acestei tranzacții"
-                              >
-                                <FileText className="w-3 h-3 shrink-0 opacity-75" aria-hidden="true" />
-                                <span>
-                                  {tx.matchedInvoice.direction === "in" ? "Achitat" : "Încasat"}:{" "}
-                                  {tx.matchedInvoice.invoiceNumber}
-                                </span>
-                              </Link>
+                            <div className="mt-2 flex items-center gap-1 flex-wrap font-sans tabular-nums">
+                              {Array.isArray(tx.matchedInvoice.matchedInvoices) &&
+                              tx.matchedInvoice.matchedInvoices.length > 1 ? (
+                                tx.matchedInvoice.matchedInvoices.map(
+                                  (item: any, iIdx: number) => (
+                                    <Link
+                                      key={`${item.invoiceTable}:${item.invoiceId}`}
+                                      href={getInvoiceHref(
+                                        item.invoiceTable,
+                                        item.invoiceId
+                                      )}
+                                      onClick={(e) => e.stopPropagation()}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium leading-none tabular-nums bg-black/[0.045] hover:bg-black/[0.08] text-[#1d1d1f] border border-black/[0.09] dark:bg-white/[0.08] dark:hover:bg-white/[0.13] dark:text-[#f5f5f7] dark:border-white/[0.13] transition-colors cursor-pointer"
+                                      title={`OP Grupat (${tx.matchedInvoice.matchedInvoices.length} facturi) — deschide ${item.invoiceNumber}`}
+                                    >
+                                      <FileText
+                                        className="w-3 h-3 shrink-0 opacity-75"
+                                        aria-hidden="true"
+                                      />
+                                      <span>
+                                        {iIdx === 0
+                                          ? `${tx.matchedInvoice.direction === "in" ? "Achitat" : "Încasat"} (${tx.matchedInvoice.matchedInvoices.length}): ${item.invoiceNumber}`
+                                          : `+ ${item.invoiceNumber}`}
+                                      </span>
+                                    </Link>
+                                  )
+                                )
+                              ) : (
+                                <Link
+                                  href={getInvoiceHref(
+                                    tx.matchedInvoice.invoiceTable,
+                                    tx.matchedInvoice.invoiceId
+                                  )}
+                                  onClick={(e) => e.stopPropagation()}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium leading-none tabular-nums bg-black/[0.045] hover:bg-black/[0.08] text-[#1d1d1f] border border-black/[0.09] dark:bg-white/[0.08] dark:hover:bg-white/[0.13] dark:text-[#f5f5f7] dark:border-white/[0.13] transition-colors cursor-pointer"
+                                  title="Factură bifată automat pe baza acestei tranzacții"
+                                >
+                                  <FileText
+                                    className="w-3 h-3 shrink-0 opacity-75"
+                                    aria-hidden="true"
+                                  />
+                                  <span>
+                                    {tx.matchedInvoice.direction === "in"
+                                      ? "Achitat"
+                                      : "Încasat"}
+                                    : {tx.matchedInvoice.invoiceNumber}
+                                  </span>
+                                </Link>
+                              )}
+
+                              {tx.matchedInvoice.fxSagaAccount &&
+                                Math.abs(Number(tx.matchedInvoice.fxDiffRon || 0)) >=
+                                  0.01 && (
+                                  <span
+                                    className={`inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-semibold leading-none tabular-nums border ${
+                                      tx.matchedInvoice.fxSagaAccount === "765"
+                                        ? "bg-emerald-500/10 text-emerald-700 border-emerald-500/25 dark:bg-emerald-400/15 dark:text-emerald-300"
+                                        : "bg-amber-500/10 text-amber-800 border-amber-500/25 dark:bg-amber-400/15 dark:text-amber-300"
+                                    }`}
+                                    title={
+                                      tx.matchedInvoice.fxSagaAccount === "765"
+                                        ? "Cont SAGA 765 — Venituri din diferențe de curs valutar BNR"
+                                        : "Cont SAGA 665 — Cheltuieli din diferențe de curs valutar BNR"
+                                    }
+                                  >
+                                    {formatSignedFxRon(
+                                      Number(tx.matchedInvoice.fxDiffRon)
+                                    )}{" "}
+                                    · Cont {tx.matchedInvoice.fxSagaAccount}
+                                  </span>
+                                )}
                             </div>
                           )}
 
@@ -1382,25 +1493,82 @@ export default function BankLedger() {
                                   </div>
                                 )}
                                 {tx.matchedInvoice && (
-                                  <div className="mt-1">
-                                    <Link
-                                      href={
-                                        tx.matchedInvoice.invoiceTable === "emitted"
-                                          ? `/facturi-emise-nou/view/${tx.matchedInvoice.invoiceId}`
-                                          : tx.matchedInvoice.invoiceTable === "reinvoice"
-                                            ? `/re-facturi/${tx.matchedInvoice.invoiceId}`
-                                            : `/facturi-primite/${tx.matchedInvoice.invoiceId}`
-                                      }
-                                      onClick={(e) => e.stopPropagation()}
-                                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-medium leading-none tabular-nums bg-black/[0.045] hover:bg-black/[0.08] text-[#1d1d1f] border border-black/[0.09] dark:bg-white/[0.08] dark:hover:bg-white/[0.13] dark:text-[#f5f5f7] dark:border-white/[0.13] transition-colors cursor-pointer"
-                                      title="Factură bifată automat pe baza acestei tranzacții"
-                                    >
-                                      <FileText className="w-2.5 h-2.5 shrink-0 opacity-75" aria-hidden="true" />
-                                      <span>
-                                        {tx.matchedInvoice.direction === "in" ? "Achitat" : "Încasat"}:{" "}
-                                        {tx.matchedInvoice.invoiceNumber}
-                                      </span>
-                                    </Link>
+                                  <div className="mt-1 flex items-center gap-1 flex-wrap font-sans tabular-nums">
+                                    {Array.isArray(
+                                      tx.matchedInvoice.matchedInvoices
+                                    ) &&
+                                    tx.matchedInvoice.matchedInvoices.length > 1 ? (
+                                      tx.matchedInvoice.matchedInvoices.map(
+                                        (item: any, iIdx: number) => (
+                                          <Link
+                                            key={`${item.invoiceTable}:${item.invoiceId}`}
+                                            href={getInvoiceHref(
+                                              item.invoiceTable,
+                                              item.invoiceId
+                                            )}
+                                            onClick={(e) => e.stopPropagation()}
+                                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-medium leading-none tabular-nums bg-black/[0.045] hover:bg-black/[0.08] text-[#1d1d1f] border border-black/[0.09] dark:bg-white/[0.08] dark:hover:bg-white/[0.13] dark:text-[#f5f5f7] dark:border-white/[0.13] transition-colors cursor-pointer"
+                                            title={`OP Grupat (${tx.matchedInvoice.matchedInvoices.length} facturi) — deschide ${item.invoiceNumber}`}
+                                          >
+                                            <FileText
+                                              className="w-2.5 h-2.5 shrink-0 opacity-75"
+                                              aria-hidden="true"
+                                            />
+                                            <span>
+                                              {iIdx === 0
+                                                ? `${tx.matchedInvoice.direction === "in" ? "Achitat" : "Încasat"} (${tx.matchedInvoice.matchedInvoices.length}): ${item.invoiceNumber}`
+                                                : `+ ${item.invoiceNumber}`}
+                                            </span>
+                                          </Link>
+                                        )
+                                      )
+                                    ) : (
+                                      <Link
+                                        href={getInvoiceHref(
+                                          tx.matchedInvoice.invoiceTable,
+                                          tx.matchedInvoice.invoiceId
+                                        )}
+                                        onClick={(e) => e.stopPropagation()}
+                                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-medium leading-none tabular-nums bg-black/[0.045] hover:bg-black/[0.08] text-[#1d1d1f] border border-black/[0.09] dark:bg-white/[0.08] dark:hover:bg-white/[0.13] dark:text-[#f5f5f7] dark:border-white/[0.13] transition-colors cursor-pointer"
+                                        title="Factură bifată automat pe baza acestei tranzacții"
+                                      >
+                                        <FileText
+                                          className="w-2.5 h-2.5 shrink-0 opacity-75"
+                                          aria-hidden="true"
+                                        />
+                                        <span>
+                                          {tx.matchedInvoice.direction === "in"
+                                            ? "Achitat"
+                                            : "Încasat"}
+                                          : {tx.matchedInvoice.invoiceNumber}
+                                        </span>
+                                      </Link>
+                                    )}
+
+                                    {tx.matchedInvoice.fxSagaAccount &&
+                                      Math.abs(
+                                        Number(tx.matchedInvoice.fxDiffRon || 0)
+                                      ) >= 0.01 && (
+                                        <span
+                                          className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10.5px] font-semibold leading-none tabular-nums border ${
+                                            tx.matchedInvoice.fxSagaAccount ===
+                                            "765"
+                                              ? "bg-emerald-500/10 text-emerald-700 border-emerald-500/25 dark:bg-emerald-400/15 dark:text-emerald-300"
+                                              : "bg-amber-500/10 text-amber-800 border-amber-500/25 dark:bg-amber-400/15 dark:text-amber-300"
+                                          }`}
+                                          title={
+                                            tx.matchedInvoice.fxSagaAccount ===
+                                            "765"
+                                              ? "Cont SAGA 765 — Venituri din diferențe de curs valutar BNR"
+                                              : "Cont SAGA 665 — Cheltuieli din diferențe de curs valutar BNR"
+                                          }
+                                        >
+                                          {formatSignedFxRon(
+                                            Number(tx.matchedInvoice.fxDiffRon)
+                                          )}{" "}
+                                          · Cont {tx.matchedInvoice.fxSagaAccount}
+                                        </span>
+                                      )}
                                   </div>
                                 )}
                               </td>
@@ -1464,6 +1632,20 @@ export default function BankLedger() {
           })}
         </div>
       )}
+
+      {/* Smart Multi-Invoice & BNR FX Reconciliation Modal */}
+      <SmartReconciliationSuggestionsModal
+        open={showSmartReconcileModal}
+        onClose={() => setShowSmartReconcileModal(false)}
+        onReconciled={() => {
+          refetch();
+          smartProposalsQuery.refetch();
+          utils.bankStatements.list.invalidate();
+          utils.emittedInvoice.list.invalidate();
+          utils.invoiceArchive.list.invalidate();
+          utils.reinvoice.list.invalidate();
+        }}
+      />
 
       {/* Open Banking PSD2 Modal */}
       <OpenBankingModal

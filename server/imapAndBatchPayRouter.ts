@@ -21,6 +21,7 @@ import {
   type IngestExternalInvoiceResult,
 } from "./imapExternalInvoicesAndBatchPayService";
 import { tenantOf } from "./tenant";
+import { assertBankingAndPnlAccess } from "./webauthnPasskeysAndTeamService";
 
 async function assertTenantWriteAccess(
   ctx: any,
@@ -50,6 +51,7 @@ const inboxUploadFileSchema = z.object({
 
 export const imapAndBatchPayRouter = router({
   getBatchPayables: protectedProcedure.query(async ({ ctx }) => {
+    await assertBankingAndPnlAccess(ctx);
     const db = await getDb();
     if (!db) {
       return {
@@ -83,6 +85,7 @@ export const imapAndBatchPayRouter = router({
       })
     )
     .mutation(async ({ input, ctx }) => {
+      await assertBankingAndPnlAccess(ctx);
       const db = await getDb();
       if (!db) {
         throw new TRPCError({
@@ -119,6 +122,7 @@ export const imapAndBatchPayRouter = router({
       })
     )
     .mutation(async ({ input, ctx }) => {
+      await assertBankingAndPnlAccess(ctx);
       const db = await getDb();
       if (!db) {
         throw new TRPCError({
@@ -189,6 +193,7 @@ export const imapAndBatchPayRouter = router({
       })
     )
     .mutation(async ({ input, ctx }) => {
+      await assertBankingAndPnlAccess(ctx);
       const db = await getDb();
       if (!db) {
         throw new TRPCError({
@@ -216,6 +221,7 @@ export const imapAndBatchPayRouter = router({
         .optional()
     )
     .mutation(async ({ input, ctx }) => {
+      await assertBankingAndPnlAccess(ctx);
       const db = await getDb();
       if (!db) {
         throw new TRPCError({
@@ -303,6 +309,7 @@ export const imapAndBatchPayRouter = router({
       })
     )
     .mutation(async ({ input, ctx }) => {
+      await assertBankingAndPnlAccess(ctx);
       const db = await getDb();
       if (!db) {
         throw new TRPCError({

@@ -4,6 +4,8 @@ import { COOKIE_NAME } from "../shared/const";
 import { z } from "zod";
 import { authenticateAccount, createAccount, getAccountByEmail, generatePasswordResetToken, resetPasswordWithToken, changePassword, createGoogleAccount, getAccountById } from "./auth";
 import { createSessionToken } from "./session";
+import { resolveVerifiedAccountTenant } from "./tenant";
+import { resolveUserTeamPermissions } from "./webauthnPasskeysAndTeamService";
 import { Resend } from "resend";
 import { OAuth2Client } from "google-auth-library";
 
@@ -39,7 +41,19 @@ async function resolveSuperadminLoginTenantId(account: {
   tenantId: number | null;
 }): Promise<number | null> {
   let activeTenantId = account.tenantId;
-  if (account.role !== "superadmin") return activeTenantId;
+  if (account.role !== "superadmin") {
+    try {
+      const { getDb } = await import("./db");
+      const db = await getDb();
+      if (db) {
+        const resolved = await resolveVerifiedAccountTenant(db, account);
+        if (resolved.tenantId) {
+          return resolved.tenantId;
+        }
+      }
+    } catch {}
+    return activeTenantId;
+  }
   if (account.email !== "jeka7ro@gmail.com" && account.email !== "contact@getapp.ro") {
     return activeTenantId;
   }
@@ -207,54 +221,63 @@ export const authRouter = router({
   me: protectedProcedure.query(async ({ ctx }) => {
     const user = ctx.user;
     if (!user) return null;
-    
+
+    let db: any = null;
+    try {
+      const { getDb } = await import("./db");
+      db = await getDb();
+    } catch (_) {}
+
+    const teamPermissions = await resolveUserTeamPermissions(db, user);
+    const enrichedBase = {
+      ...user,
+      teamRole: teamPermissions.teamRole,
+      teamPermissions,
+    };
+
     // Attach tenant name + CUI + logo for sidebar and navbar display
-    if (user.tenantId) {
+    if (user.tenantId && db) {
       try {
-        const { getDb } = await import("./db");
-        const db = await getDb();
-        if (db) {
-          const { tenants } = await import("../drizzle/schema");
-          const { eq } = await import("drizzle-orm");
-          const [tenant] = await db
-            .select({ name: tenants.name, cui: tenants.cui, settings: tenants.settings })
-            .from(tenants)
-            .where(eq(tenants.id, user.tenantId));
-          if (tenant) {
-            let tenantLogo: string | null = null;
-            let logoHasBackground = false;
-            let logoBgColor: string | null = null;
-            let parsedS: any = {};
-            if (tenant.settings) {
-              try {
-                const rawParsed =
-                  typeof tenant.settings === "string" ? JSON.parse(tenant.settings) : tenant.settings;
-                parsedS =
-                  rawParsed && typeof rawParsed === "object" && !Array.isArray(rawParsed)
-                    ? rawParsed
-                    : {};
-                tenantLogo = parsedS.logoBase64 || null;
-                logoHasBackground = Boolean(parsedS.logoHasBackground);
-                logoBgColor = parsedS.logoBgColor || null;
-              } catch (_) {}
-            }
-            const cleanCode = String(tenant.cui || "").replace(/^RO/i, "").trim();
-            const tenantEntityType: "pj" | "pf" =
-              parsedS?.entityType === "pf" || /^\d{13}$/.test(cleanCode) ? "pf" : "pj";
-            return {
-              ...user,
-              tenantName: tenant.name,
-              tenantCUI: tenant.cui,
-              tenantEntityType,
-              tenantLogo,
-              logoHasBackground,
-              logoBgColor,
-            };
+        const { tenants } = await import("../drizzle/schema");
+        const { eq } = await import("drizzle-orm");
+        const [tenant] = await db
+          .select({ name: tenants.name, cui: tenants.cui, settings: tenants.settings })
+          .from(tenants)
+          .where(eq(tenants.id, user.tenantId));
+        if (tenant) {
+          let tenantLogo: string | null = null;
+          let logoHasBackground = false;
+          let logoBgColor: string | null = null;
+          let parsedS: any = {};
+          if (tenant.settings) {
+            try {
+              const rawParsed =
+                typeof tenant.settings === "string" ? JSON.parse(tenant.settings) : tenant.settings;
+              parsedS =
+                rawParsed && typeof rawParsed === "object" && !Array.isArray(rawParsed)
+                  ? rawParsed
+                  : {};
+              tenantLogo = parsedS.logoBase64 || null;
+              logoHasBackground = Boolean(parsedS.logoHasBackground);
+              logoBgColor = parsedS.logoBgColor || null;
+            } catch (_) {}
           }
+          const cleanCode = String(tenant.cui || "").replace(/^RO/i, "").trim();
+          const tenantEntityType: "pj" | "pf" =
+            parsedS?.entityType === "pf" || /^\d{13}$/.test(cleanCode) ? "pf" : "pj";
+          return {
+            ...enrichedBase,
+            tenantName: tenant.name,
+            tenantCUI: tenant.cui,
+            tenantEntityType,
+            tenantLogo,
+            logoHasBackground,
+            logoBgColor,
+          };
         }
       } catch (_) {}
     }
-    return user;
+    return enrichedBase;
   }),
 
   /**

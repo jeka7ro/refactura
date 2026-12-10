@@ -10,8 +10,17 @@ import {
   Layers,
   Eye,
   EyeOff,
+  Fingerprint,
+  ScanFace,
 } from "lucide-react";
 import { trpc } from "@/lib/trpc";
+import {
+  formatWebAuthnError,
+  getBiometricMethodLabel,
+  getPasskeysAndTeamTrpc,
+  isWebAuthnSupported,
+  startBrowserPasskeyAuthentication,
+} from "@/lib/webauthnClient";
 import { Button } from "@/components/ui/button";
 import {
   InputGroup,
@@ -34,12 +43,20 @@ export default function Login() {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [isLoading, setIsLoading] = useState(false);
+  const [isPasskeyLoading, setIsPasskeyLoading] = useState(false);
   const [isForgotPassword, setIsForgotPassword] = useState(false);
   const [forgotPasswordSuccess, setForgotPasswordSuccess] = useState(false);
 
   const loginMutation = trpc.auth.login.useMutation();
   const forgotPasswordMutation = trpc.auth.forgotPassword.useMutation();
   const googleLoginMutation = trpc.auth.googleLogin.useMutation();
+  const passkeysTrpc = getPasskeysAndTeamTrpc(trpc);
+  const beginPasskeyLoginMutation = passkeysTrpc.beginPasskeyLogin.useMutation();
+  const finishPasskeyLoginMutation = passkeysTrpc.finishPasskeyLogin.useMutation();
+
+  const webAuthnAvailable = isWebAuthnSupported();
+  const biometric = getBiometricMethodLabel();
+  const BiometricIcon = biometric.kind === "faceId" ? ScanFace : Fingerprint;
 
   useEffect(() => {
     // Dacă utilizatorul are deja un token (sesiune activă), redirecționează-l automat
@@ -124,6 +141,42 @@ export default function Login() {
       setError(cleanErrorMessage(err, "A apărut o eroare."));
     } finally {
       setIsLoading(false);
+    }
+  };
+
+  const handlePasskeyLogin = async () => {
+    setError("");
+    setIsPasskeyLoading(true);
+    try {
+      const cleanEmail = email.trim();
+      const options = await beginPasskeyLoginMutation.mutateAsync({
+        email: cleanEmail || undefined,
+      });
+      const assertion = await startBrowserPasskeyAuthentication(options);
+      const result = await finishPasskeyLoginMutation.mutateAsync(assertion);
+      if (result.success) {
+        localStorage.setItem("authToken", result.token);
+        sessionStorage.clear();
+        if (rememberMe && result.account?.email) {
+          localStorage.setItem(
+            "savedCredentials",
+            JSON.stringify({ email: result.account.email })
+          );
+        }
+        window.location.href = "/dashboard";
+      }
+    } catch (err) {
+      const parsed = formatWebAuthnError(
+        err,
+        "Autentificarea biometrică a eșuat."
+      );
+      if (parsed.cancelled) {
+        toast.info(parsed.message);
+      } else {
+        setError(cleanErrorMessage(err, parsed.message));
+      }
+    } finally {
+      setIsPasskeyLoading(false);
     }
   };
 
@@ -238,13 +291,13 @@ export default function Login() {
                     id="login-email"
                     name="email"
                     type="email"
-                    autoComplete="email"
+                    autoComplete="username webauthn"
                     required
                     value={email}
                     onChange={e => setEmail(e.target.value)}
                     placeholder="email@companie.ro"
-                    disabled={isLoading}
-                    className="py-6 rounded-full"
+                    disabled={isLoading || isPasskeyLoading}
+                    className="py-6 rounded-full text-[16px] sm:text-[13.5px]"
                   />
                 </InputGroup>
               </div>
@@ -282,8 +335,8 @@ export default function Login() {
                     value={password}
                     onChange={e => setPassword(e.target.value)}
                     placeholder="••••••••"
-                    disabled={isLoading}
-                    className="py-6 rounded-full"
+                    disabled={isLoading || isPasskeyLoading}
+                    className="py-6 rounded-full text-[16px] sm:text-[13.5px]"
                   />
                   <button
                     type="button"
@@ -338,7 +391,7 @@ export default function Login() {
 
               <Button
                 type="submit"
-                disabled={isLoading}
+                disabled={isLoading || isPasskeyLoading}
                 className="w-full py-6 mt-2 text-base font-bold shadow-lg shadow-primary/20 !rounded-full"
               >
                 {isLoading ? (
@@ -365,6 +418,27 @@ export default function Login() {
               </div>
 
               <div className="flex flex-col gap-3">
+                {webAuthnAvailable && (
+                  <button
+                    type="button"
+                    onClick={handlePasskeyLogin}
+                    disabled={isLoading || isPasskeyLoading}
+                    className="w-full h-11 px-5 rounded-full bg-[#1d1d1f] hover:bg-[#2c2c2e] active:scale-[0.99] text-white text-[14px] font-semibold inline-flex items-center justify-center gap-2.5 shadow-sm transition-all disabled:opacity-60 cursor-pointer touch-manipulation"
+                  >
+                    {isPasskeyLoading ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>Verificare {biometric.shortLabel}...</span>
+                      </>
+                    ) : (
+                      <>
+                        <BiometricIcon className="w-4 h-4 text-[#64d2ff]" />
+                        <span>{biometric.buttonLoginLabel}</span>
+                      </>
+                    )}
+                  </button>
+                )}
+
                 <div className="flex justify-center w-full">
                   <GoogleLogin
                     onSuccess={handleGoogleSuccess}
@@ -401,7 +475,7 @@ export default function Login() {
                     onChange={e => setEmail(e.target.value)}
                     placeholder="email@companie.ro"
                     disabled={isLoading || forgotPasswordSuccess}
-                    className="py-6 rounded-full"
+                    className="py-6 rounded-full text-[16px] sm:text-[13.5px]"
                   />
                 </InputGroup>
               </div>

@@ -158,4 +158,17 @@ _Avoid_: Descărcare și atașare manuală pentru fiecare abonament SaaS extern
 Generatorul de fișiere de plăți multiple (`ISO 20022 pain.001.001.03 XML` și `CSV` optimizat pentru **UniCredit BusinessNet** și băncile din România) protejat prin validare `ISO 13616 Mod-97` și prin compararea IBAN-ului de pe **Factura SPV** cu contul IBAN istoric în care furnizorul a fost plătit anterior în bancă (**IBAN Spoofing Guard**).
 _Avoid_: Copiere manuală a IBAN-urilor în internet banking fără verificarea schimbării contului
 
+**Scanare AI OCR Bon / Factură & Cuplare POS**:
+Fluxul mobil și desktop prin care o fotografie făcută cu camera telefonului sau un fișier PDF este extras automat cu AI multimodal (comerciant, CUI furnizor separat de CUI cumpărător, dată, total, TVA, categorie fiscală), salvat ca **Bon Fiscal cu CUI** sau **Factură Externă** și cuplat în 1 tap cu tranzacția de card POS din **Extrasul de Cont** PSD2.
+_Avoid_: Transcriere manuală a bonurilor de combustibil sau protocol
+
+**Reconciliere Multi-Factură & Diferențe Curs BNR (Cont 665 / 765)**:
+Motorul contabil care detectează atât ordinele de plată grupate (`1` tranzacție bancară care stinge `2..6` facturi ale aceluiași **Partener**), cât și diferențele de curs valutar BNR dintre data emiterii facturii și data decontării bancare, clasificându-le conform OMFP 1802 pe conturile SAGA **`765`** (*Venituri din diferențe de curs valutar*) și **`665`** (*Cheltuieli din diferențe de curs valutar*).
+_Avoid_: Facturi rămase deschise din cauza câtorva lei diferență de curs BNR
+
+**Apple Passkey Biometric & Roluri Granulare Echipă**:
+Autentificarea criptografică FIDO2 / WebAuthn fără parolă (**Face ID** pe iPhone/iPad și **Touch ID** pe Mac) combinată cu controlul accesului per **Tenant** pe `4` profiluri operaționale (`admin`, `facturare` fără solduri bancare & P&L, `gestiune` fără solduri bancare & P&L, `contabil` citire & export complet).
+_Avoid_: Partajarea aceleiași parole de administrator cu toți colegii
+
+
 

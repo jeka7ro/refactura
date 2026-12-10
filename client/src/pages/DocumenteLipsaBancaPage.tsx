@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  Camera,
   Check,
   CheckCircle2,
   ChevronLeft,
@@ -20,6 +21,9 @@ import {
 import * as XLSX from "xlsx";
 import { toast } from "sonner";
 import DocumentModalPreview from "@/components/DocumentModalPreview";
+import ReceiptCameraOcrModal, {
+  type ReceiptCameraTargetTx,
+} from "@/components/ReceiptCameraOcrModal";
 import { buildAuthenticatedPdfFetchInit } from "@/components/MobilePdfCanvasViewer";
 import {
   Dialog,
@@ -294,6 +298,28 @@ export default function DocumenteLipsaBancaPage() {
     null
   );
   const [exemptNote, setExemptNote] = useState("");
+
+  // Camera AI OCR modal state (global or pre-targeted to a specific missing bank payment)
+  const [cameraOcrOpen, setCameraOcrOpen] = useState(false);
+  const [cameraOcrTargetTx, setCameraOcrTargetTx] =
+    useState<ReceiptCameraTargetTx | null>(null);
+
+  const openCameraOcrForTx = (tx: MissingBankTxRow | null) => {
+    setCameraOcrTargetTx(
+      tx
+        ? {
+            id: tx.transactionId,
+            txDate: tx.txDate,
+            amount: tx.amount,
+            currency: tx.currency,
+            merchantLabel: tx.merchantName || tx.rawDescription,
+            bankName: tx.bankName,
+            suggestedDocKind: tx.suggestedDocKind,
+          }
+        : null
+    );
+    setCameraOcrOpen(true);
+  };
 
   const analysisQuery = missingDocsApi.list.useQuery(undefined, {
     refetchOnWindowFocus: false,
@@ -771,6 +797,16 @@ export default function DocumenteLipsaBancaPage() {
         <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
+            onClick={() => openCameraOcrForTx(null)}
+            title="Scanează bon / factură cu Camera AI și cuplează automat cu banca"
+            aria-label="Scanează bon / factură cu Camera AI și cuplează automat cu banca"
+            className="apple-btn-glass w-9 h-9 rounded-full inline-flex items-center justify-center text-[#0071e3] dark:text-[#409cff] cursor-pointer touch-manipulation"
+          >
+            <Camera className="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
             disabled={analysisQuery.isFetching}
             onClick={() => analysisQuery.refetch()}
             title="Rescanează extrasele bancare și documentele"
@@ -1085,6 +1121,16 @@ export default function DocumenteLipsaBancaPage() {
                         <>
                           <button
                             type="button"
+                            onClick={() => openCameraOcrForTx(tx)}
+                            title="Fotografiază / Scanează bonul cu AI pentru această plată"
+                            aria-label="Fotografiază / Scanează bonul cu AI pentru această plată"
+                            className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#0071e3] dark:text-[#409cff] cursor-pointer touch-manipulation"
+                          >
+                            <Camera className="w-3.5 h-3.5" />
+                          </button>
+
+                          <button
+                            type="button"
                             onClick={() => openQuickUploadModal(tx)}
                             title="Încarcă factura sau bonul lipsă"
                             aria-label="Încarcă factura sau bonul lipsă"
@@ -1368,6 +1414,16 @@ export default function DocumenteLipsaBancaPage() {
                         <div className="inline-flex items-center justify-end gap-1.5">
                           {tx.status === "missing" ? (
                             <>
+                              <button
+                                type="button"
+                                onClick={() => openCameraOcrForTx(tx)}
+                                title="Fotografiază / Scanează bonul cu AI pentru această plată"
+                                aria-label="Fotografiază / Scanează bonul cu AI pentru această plată"
+                                className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#0071e3] dark:text-[#409cff] cursor-pointer touch-manipulation"
+                              >
+                                <Camera className="w-3.5 h-3.5" />
+                              </button>
+
                               <button
                                 type="button"
                                 onClick={() => openQuickUploadModal(tx)}
@@ -2144,6 +2200,19 @@ export default function DocumenteLipsaBancaPage() {
         title={previewDoc.title}
         pdfUrl={previewDoc.pdfUrl}
         filename={previewDoc.filename}
+      />
+
+      {/* Camera AI OCR Scan & Auto-Couple Modal */}
+      <ReceiptCameraOcrModal
+        open={cameraOcrOpen}
+        onOpenChange={(open) => {
+          setCameraOcrOpen(open);
+          if (!open) setCameraOcrTargetTx(null);
+        }}
+        targetTransaction={cameraOcrTargetTx}
+        onSuccess={() => {
+          invalidateRelatedQueries();
+        }}
       />
     </div>
   );

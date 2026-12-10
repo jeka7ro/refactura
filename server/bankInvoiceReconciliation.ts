@@ -65,6 +65,18 @@ export interface InvoiceBankPaymentInfo {
   currency: string;
   matchReason: string;
   autoMarkedPaid: boolean;
+  fxDiffRon?: number | null;
+  fxSagaAccount?: "665" | "765" | null;
+  groupMatchId?: string | null;
+  groupInvoiceCount?: number;
+}
+
+export interface MatchedInvoiceSummaryItem {
+  invoiceTable: ReconcilableInvoiceTable;
+  invoiceId: number;
+  invoiceNumber: string;
+  amount: number;
+  currency: string;
 }
 
 export interface TransactionMatchedInvoiceInfo {
@@ -73,6 +85,10 @@ export interface TransactionMatchedInvoiceInfo {
   invoiceNumber: string;
   direction: "in" | "out";
   autoMarkedPaid: boolean;
+  invoiceCount?: number;
+  matchedInvoices?: MatchedInvoiceSummaryItem[];
+  fxDiffRon?: number | null;
+  fxSagaAccount?: "665" | "765" | null;
 }
 
 const LEGAL_SUFFIX_WORDS = new Set([
@@ -158,7 +174,7 @@ const NON_INVOICE_TX_REGEX =
 const EXPLICIT_INVOICE_HINT_REGEX =
   /\b(?:fact(?:ura|urii|uri)?|fcat|fct|inv(?:oice)?|ff)\b/i;
 
-function stripDiacritics(input?: string | null): string {
+export function stripDiacritics(input?: string | null): string {
   return String(input || "")
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
@@ -174,7 +190,7 @@ export function normalizeReconciliationCurrency(cur?: string | null): string {
   return c;
 }
 
-function normalizeIsoDate(raw?: string | null): string | null {
+export function normalizeIsoDate(raw?: string | null): string | null {
   if (!raw) return null;
   const s = String(raw).trim();
   const iso = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
@@ -184,7 +200,7 @@ function normalizeIsoDate(raw?: string | null): string | null {
   return null;
 }
 
-function diffDaysBetweenIso(txIso: string | null, invIso: string | null): number | null {
+export function diffDaysBetweenIso(txIso: string | null, invIso: string | null): number | null {
   if (!txIso || !invIso) return null;
   const txMs = Date.parse(`${txIso}T00:00:00Z`);
   const invMs = Date.parse(`${invIso}T00:00:00Z`);
@@ -377,7 +393,7 @@ export function doesPartnerNameMatch(
   return false;
 }
 
-function sanitizeBankTextForInvoiceLookup(
+export function sanitizeBankTextForInvoiceLookup(
   reference?: string | null,
   rawDescription?: string | null
 ): string {
@@ -392,7 +408,7 @@ function sanitizeBankTextForInvoiceLookup(
     .replace(/\b20\d{2}[./-]\d{2}[./-]\d{2}\b/g, " "); // ISO dates
 }
 
-function buildInvoiceCodeVariants(
+export function buildInvoiceCodeVariants(
   invoiceNumber?: string | null,
   series?: string | null
 ): {
@@ -503,7 +519,7 @@ export function doesInvoiceNumberMatchInTx(opts: {
   return null;
 }
 
-function normalizeLogicalDocKey(
+export function normalizeLogicalDocKey(
   invoiceNumber?: string | null,
   series?: string | null,
   partnerCui?: string | null,
@@ -787,13 +803,104 @@ export async function ensureBankInvoiceReconciliationsTable(db: any): Promise<vo
         autoMarkedPaid TINYINT(1) NOT NULL DEFAULT 0,
         previousStatus VARCHAR(32) NULL,
         dismissed TINYINT(1) NOT NULL DEFAULT 0,
+        fxDiffRon DECIMAL(12, 2) NULL DEFAULT NULL,
+        fxSagaAccount VARCHAR(16) NULL DEFAULT NULL,
+        fxInvoiceRate DECIMAL(12, 4) NULL DEFAULT NULL,
+        fxSettlementRate DECIMAL(12, 4) NULL DEFAULT NULL,
+        groupMatchId VARCHAR(64) NULL DEFAULT NULL,
         createdAt TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
         updatedAt TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
         UNIQUE KEY uk_bir_tenant_inv (tenantId, invoiceTable, invoiceId),
-        UNIQUE KEY uk_bir_tenant_tx_tbl (tenantId, transactionId, invoiceTable),
+        INDEX idx_bir_tenant_tx_tbl (tenantId, transactionId, invoiceTable),
         INDEX idx_bir_tenant_stmt (tenantId, statementId)
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
     `);
+
+    // Idempotent migration 1: drop legacy UNIQUE KEY uk_bir_tenant_tx_tbl so 1 bank OP can reconcile 2..N invoices in the same table
+    try {
+      const [ukRows]: any = await db.execute(sql`
+        SELECT COUNT(*) AS cnt
+        FROM INFORMATION_SCHEMA.STATISTICS
+        WHERE TABLE_SCHEMA = DATABASE()
+          AND TABLE_NAME = 'bankInvoiceReconciliations'
+          AND INDEX_NAME = 'uk_bir_tenant_tx_tbl'
+          AND NON_UNIQUE = 0
+      `);
+      if (Number(ukRows?.[0]?.cnt || 0) > 0) {
+        const [idxRows]: any = await db.execute(sql`
+          SELECT COUNT(*) AS cnt
+          FROM INFORMATION_SCHEMA.STATISTICS
+          WHERE TABLE_SCHEMA = DATABASE()
+            AND TABLE_NAME = 'bankInvoiceReconciliations'
+            AND INDEX_NAME = 'idx_bir_tenant_tx_tbl'
+        `);
+        if (Number(idxRows?.[0]?.cnt || 0) > 0) {
+          await db.execute(
+            sql`ALTER TABLE bankInvoiceReconciliations DROP INDEX uk_bir_tenant_tx_tbl`
+          );
+        } else {
+          await db.execute(sql`
+            ALTER TABLE bankInvoiceReconciliations
+              DROP INDEX uk_bir_tenant_tx_tbl,
+              ADD INDEX idx_bir_tenant_tx_tbl (tenantId, transactionId, invoiceTable)
+          `);
+        }
+      }
+    } catch {
+      // Safe fallback on engines without INFORMATION_SCHEMA.STATISTICS or already migrated
+    }
+
+    // Idempotent migration 2: ensure FX difference (665/765) and multi-invoice groupMatchId columns exist
+    try {
+      const [colRows]: any = await db.execute(sql`
+        SELECT COLUMN_NAME AS colName
+        FROM INFORMATION_SCHEMA.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE()
+          AND TABLE_NAME = 'bankInvoiceReconciliations'
+      `);
+      const existingCols = new Set<string>(
+        (colRows || []).map((r: any) => String(r.colName || r.COLUMN_NAME || "").toLowerCase())
+      );
+
+      if (!existingCols.has("fxdiffron")) {
+        await db
+          .execute(
+            sql`ALTER TABLE bankInvoiceReconciliations ADD COLUMN fxDiffRon DECIMAL(12, 2) NULL DEFAULT NULL`
+          )
+          .catch(() => {});
+      }
+      if (!existingCols.has("fxsagaaccount")) {
+        await db
+          .execute(
+            sql`ALTER TABLE bankInvoiceReconciliations ADD COLUMN fxSagaAccount VARCHAR(16) NULL DEFAULT NULL`
+          )
+          .catch(() => {});
+      }
+      if (!existingCols.has("fxinvoicerate")) {
+        await db
+          .execute(
+            sql`ALTER TABLE bankInvoiceReconciliations ADD COLUMN fxInvoiceRate DECIMAL(12, 4) NULL DEFAULT NULL`
+          )
+          .catch(() => {});
+      }
+      if (!existingCols.has("fxsettlementrate")) {
+        await db
+          .execute(
+            sql`ALTER TABLE bankInvoiceReconciliations ADD COLUMN fxSettlementRate DECIMAL(12, 4) NULL DEFAULT NULL`
+          )
+          .catch(() => {});
+      }
+      if (!existingCols.has("groupmatchid")) {
+        await db
+          .execute(
+            sql`ALTER TABLE bankInvoiceReconciliations ADD COLUMN groupMatchId VARCHAR(64) NULL DEFAULT NULL`
+          )
+          .catch(() => {});
+      }
+    } catch {
+      // Safe fallback
+    }
+
     _reconciliationsTableEnsured = true;
   } catch (err: any) {
     console.error("[BankReconciliation] Failed to ensure table:", err?.message || err);
@@ -961,11 +1068,19 @@ export async function reconcileTenantBankTransactions(
     );
     const existingByInvKey = new Map<string, any>();
     const dismissedKeys = new Set<string>();
+    const lockedSmartTxIds = new Set<number>();
+    const lockedSmartInvKeys = new Set<string>();
     for (const r of existingRecRows || []) {
       const k = `${r.invoiceTable}:${r.invoiceId}`;
       existingByInvKey.set(k, r);
       if (Number(r.dismissed) === 1) {
         dismissedKeys.add(k);
+      } else if (
+        r.groupMatchId ||
+        String(r.matchReason || "").startsWith("smart_")
+      ) {
+        lockedSmartTxIds.add(Number(r.transactionId));
+        lockedSmartInvKeys.add(k);
       }
     }
 
@@ -1087,13 +1202,18 @@ export async function reconcileTenantBankTransactions(
       });
     }
 
+    const singlePassTxs = transactions.filter((t) => !lockedSmartTxIds.has(t.id));
+    const singlePassExcludeKeys = new Set<string>(dismissedKeys);
+    lockedSmartInvKeys.forEach((k) => singlePassExcludeKeys.add(k));
+
     const matches = matchBankTransactionsToInvoices(
-      transactions,
+      singlePassTxs,
       invoices,
-      dismissedKeys
+      singlePassExcludeKeys
     );
 
     let newlyMarkedCount = 0;
+    let smartAutoMatchedCount = 0;
     const newlyMarkedForStatement: ReconcileTenantResult["newlyMarkedForStatement"] = [];
 
     for (const m of matches) {
@@ -1212,10 +1332,86 @@ export async function reconcileTenantBankTransactions(
       `);
     }
 
+    // Auto-reconcile deterministic exact-sum grouped multi-invoice OPs (autoApplicable && |fxDiffRon| <= 0.05)
+    try {
+      const usedTxIds = new Set<number>(lockedSmartTxIds);
+      const usedInvKeys = new Set<string>(dismissedKeys);
+      lockedSmartInvKeys.forEach((k) => usedInvKeys.add(k));
+      for (const r of existingRecRows || []) {
+        if (Number(r.dismissed) === 0) {
+          usedTxIds.add(Number(r.transactionId));
+          usedInvKeys.add(`${r.invoiceTable}:${r.invoiceId}`);
+        }
+      }
+      for (const m of matches) {
+        usedTxIds.add(m.transactionId);
+        usedInvKeys.add(`${m.invoiceTable}:${m.invoiceId}`);
+      }
+
+      const remainingTxs = transactions.filter((t) => !usedTxIds.has(t.id));
+      const remainingOpenInvoices = invoices.filter((inv) => {
+        const k = `${inv.table}:${inv.id}`;
+        if (usedInvKeys.has(k)) return false;
+        const st = String(inv.status || "").toLowerCase();
+        return (
+          st !== "paid" &&
+          st !== "processed" &&
+          st !== "refactured" &&
+          st !== "cancelled" &&
+          st !== "archived" &&
+          st !== "storno"
+        );
+      });
+
+      if (remainingTxs.length > 0 && remainingOpenInvoices.length >= 2) {
+        const {
+          findMultiInvoiceGroupedMatches,
+          applyTenantSmartReconciliationProposal,
+        } = await import("./smartMultiInvoiceAndFxReconciliationService");
+
+        const groupedProposals = findMultiInvoiceGroupedMatches(
+          remainingTxs,
+          remainingOpenInvoices
+        );
+        const autoGrouped = groupedProposals.filter(
+          (p) => p.autoApplicable === true && Math.abs(p.fxDiffRon || 0) <= 0.05
+        );
+
+        for (const prop of autoGrouped) {
+          const applied = await applyTenantSmartReconciliationProposal(
+            db,
+            tenantId,
+            {
+              transactionId: prop.transaction.id,
+              invoices: prop.invoices.map((i) => ({
+                invoiceTable: i.invoiceTable,
+                invoiceId: i.invoiceId,
+              })),
+            }
+          );
+          smartAutoMatchedCount += applied.reconciledCount;
+          newlyMarkedCount += applied.newlyMarkedCount;
+          if (
+            options?.focusStatementId &&
+            prop.transaction.statementId === options.focusStatementId
+          ) {
+            for (const item of applied.newlyMarkedInvoices) {
+              newlyMarkedForStatement.push(item);
+            }
+          }
+        }
+      }
+    } catch (groupedErr: any) {
+      console.warn(
+        "[BankReconciliation] Grouped OP auto-reconcile pass warning:",
+        groupedErr?.message || groupedErr
+      );
+    }
+
     _reconciledOnceTenants.add(tenantId);
 
     return {
-      totalMatched: matches.length,
+      totalMatched: matches.length + lockedSmartInvKeys.size + smartAutoMatchedCount,
       newlyMarkedCount,
       newlyMarkedForStatement,
     };
@@ -1354,42 +1550,126 @@ export async function getTenantBankReconciliationMaps(
   `
   );
 
-  const countedStmtTx = new Set<string>();
-
+  const rowsByTxId = new Map<number, any[]>();
   for (const r of rows || []) {
-    const table = String(r.invoiceTable) as ReconcilableInvoiceTable;
-    const invId = Number(r.invoiceId);
     const txId = Number(r.transactionId);
-    const stmtId = Number(r.statementId);
-    const autoMarked = Number(r.autoMarkedPaid) === 1;
+    const list = rowsByTxId.get(txId);
+    if (list) list.push(r);
+    else rowsByTxId.set(txId, [r]);
+  }
 
-    byInvoiceKey.set(`${table}:${invId}`, {
-      statementId: stmtId,
-      transactionId: txId,
-      txDate: String(r.txDate || ""),
-      bankName: String(r.bankName || "Cont Bancar"),
-      amount: Number(r.matchedAmount || 0),
-      currency: String(r.currency || "RON"),
-      matchReason: String(r.matchReason || "invoice_number"),
-      autoMarkedPaid: autoMarked,
-    });
+  const normInvCode = (raw: unknown): string =>
+    stripDiacritics(String(raw || ""))
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, "")
+      .replace(/^0+/, "");
 
-    // Prefer primary emitted/reinvoice entry over archive mirror when displaying on the transaction side
-    const existingTxMatch = byTransactionId.get(txId);
-    if (!existingTxMatch || existingTxMatch.invoiceTable === "archive") {
-      byTransactionId.set(txId, {
-        invoiceTable: table,
-        invoiceId: invId,
-        invoiceNumber: String(r.invoiceNumber || `#${invId}`),
-        direction: String(r.invoiceDirection || "out") === "in" ? "in" : "out",
-        autoMarkedPaid: autoMarked,
-      });
+  for (const [txId, txRows] of Array.from(rowsByTxId.entries())) {
+    const primaryOutNums = new Set<string>(
+      txRows
+        .filter(
+          (r) => r.invoiceTable === "emitted" || r.invoiceTable === "reinvoice"
+        )
+        .map((r) => normInvCode(r.invoiceNumber))
+        .filter(Boolean)
+    );
+
+    let primaryRows = txRows.filter(
+      (r) =>
+        !(
+          r.invoiceTable === "archive" &&
+          String(r.invoiceDirection || "out") === "out" &&
+          primaryOutNums.has(normInvCode(r.invoiceNumber))
+        )
+    );
+    if (primaryRows.length === 0) {
+      primaryRows = txRows;
     }
 
-    const stmtTxKey = `${stmtId}:${txId}`;
-    if (!countedStmtTx.has(stmtTxKey)) {
-      countedStmtTx.add(stmtTxKey);
-      countByStatementId.set(stmtId, (countByStatementId.get(stmtId) || 0) + 1);
+    const matchedInvoices: MatchedInvoiceSummaryItem[] = primaryRows.map((r) => ({
+      invoiceTable: String(r.invoiceTable) as ReconcilableInvoiceTable,
+      invoiceId: Number(r.invoiceId),
+      invoiceNumber: String(r.invoiceNumber || `#${r.invoiceId}`),
+      amount: Number(r.matchedAmount || 0),
+      currency: String(r.currency || "RON"),
+    }));
+
+    let sumFx = 0;
+    let hasFx = false;
+    let sagaAcc: "665" | "765" | null = null;
+    for (const r of primaryRows) {
+      if (
+        r.fxDiffRon !== null &&
+        r.fxDiffRon !== undefined &&
+        Number.isFinite(Number(r.fxDiffRon))
+      ) {
+        const v = Number(r.fxDiffRon);
+        sumFx += v;
+        if (Math.abs(v) >= 0.005) hasFx = true;
+      }
+      if (!sagaAcc && (r.fxSagaAccount === "665" || r.fxSagaAccount === "765")) {
+        sagaAcc = r.fxSagaAccount;
+      }
+    }
+    const aggFxDiff = hasFx ? Math.round(sumFx * 100) / 100 : null;
+    if (!sagaAcc && aggFxDiff !== null && Math.abs(aggFxDiff) >= 0.01) {
+      sagaAcc = aggFxDiff > 0 ? "765" : "665";
+    }
+
+    let displayInvoiceNumber = matchedInvoices[0]?.invoiceNumber || "";
+    if (matchedInvoices.length === 2) {
+      displayInvoiceNumber = `${matchedInvoices[0].invoiceNumber} + ${matchedInvoices[1].invoiceNumber}`;
+    } else if (matchedInvoices.length >= 3) {
+      displayInvoiceNumber = `${matchedInvoices[0].invoiceNumber} + ${matchedInvoices[1].invoiceNumber} (+${matchedInvoices.length - 2})`;
+    }
+
+    const first = primaryRows[0];
+    byTransactionId.set(txId, {
+      invoiceTable: String(first.invoiceTable) as ReconcilableInvoiceTable,
+      invoiceId: Number(first.invoiceId),
+      invoiceNumber: displayInvoiceNumber,
+      direction: String(first.invoiceDirection || "out") === "in" ? "in" : "out",
+      autoMarkedPaid: primaryRows.some((r) => Number(r.autoMarkedPaid) === 1),
+      invoiceCount: matchedInvoices.length,
+      matchedInvoices,
+      fxDiffRon: aggFxDiff,
+      fxSagaAccount: sagaAcc,
+    });
+
+    const stmtId = Number(first.statementId);
+    countByStatementId.set(
+      stmtId,
+      (countByStatementId.get(stmtId) || 0) + matchedInvoices.length
+    );
+
+    for (const r of txRows) {
+      const table = String(r.invoiceTable) as ReconcilableInvoiceTable;
+      const invId = Number(r.invoiceId);
+      const rowFx =
+        r.fxDiffRon !== null &&
+        r.fxDiffRon !== undefined &&
+        Number.isFinite(Number(r.fxDiffRon))
+          ? Number(r.fxDiffRon)
+          : null;
+      const rowSaga =
+        r.fxSagaAccount === "665" || r.fxSagaAccount === "765"
+          ? r.fxSagaAccount
+          : null;
+
+      byInvoiceKey.set(`${table}:${invId}`, {
+        statementId: Number(r.statementId),
+        transactionId: txId,
+        txDate: String(r.txDate || ""),
+        bankName: String(r.bankName || "Cont Bancar"),
+        amount: Number(r.matchedAmount || 0),
+        currency: String(r.currency || "RON"),
+        matchReason: String(r.matchReason || "invoice_number"),
+        autoMarkedPaid: Number(r.autoMarkedPaid) === 1,
+        fxDiffRon: rowFx,
+        fxSagaAccount: rowSaga,
+        groupMatchId: r.groupMatchId ? String(r.groupMatchId) : null,
+        groupInvoiceCount: matchedInvoices.length,
+      });
     }
   }
 

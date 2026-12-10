@@ -31,6 +31,7 @@ import {
 import { monthEndAndSpvWatchdogRouter } from "./monthEndAndSpvWatchdogRouter";
 import { receivablesAndPnlRouter } from "./receivablesAndPnlRouter";
 import { imapAndBatchPayRouter } from "./imapAndBatchPayRouter";
+import { passkeysAndTeamRouter } from "./webauthnAndTeamRouter";
 import { z } from "zod";
 import { generateReInvoicePDF } from "./pdf";
 import {
@@ -8919,6 +8920,7 @@ export const appRouter = router({
   monthEndAndSpvWatchdog: monthEndAndSpvWatchdogRouter,
   receivablesAndPnl: receivablesAndPnlRouter,
   imapAndBatchPay: imapAndBatchPayRouter,
+  passkeysAndTeam: passkeysAndTeamRouter,
 
 });
 

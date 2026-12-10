@@ -3,7 +3,13 @@ import { z } from "zod";
 import fs from "fs";
 import path from "path";
 import { eq, and, desc, sql, inArray } from "drizzle-orm";
-import { protectedProcedure, router } from "./_core/trpc";
+import { protectedProcedure as baseProtectedProcedure, router } from "./_core/trpc";
+import { assertBankingAndPnlAccess } from "./webauthnPasskeysAndTeamService";
+
+const protectedProcedure = baseProtectedProcedure.use(async ({ ctx, next }) => {
+  await assertBankingAndPnlAccess(ctx);
+  return next({ ctx });
+});
 import { tenantOf } from "./tenant";
 import { getDb, getUserRole } from "./db";
 import { bankStatements, tenants } from "../drizzle/schema";
@@ -20,6 +26,10 @@ import {
   reconcileTenantBankTransactions,
   rollbackReconciliationsForStatements,
 } from "./bankInvoiceReconciliation";
+import {
+  applyTenantSmartReconciliationProposal,
+  detectTenantSmartReconciliationProposals,
+} from "./smartMultiInvoiceAndFxReconciliationService";
 
 let _bankStatementsTableEnsured = false;
 
@@ -354,7 +364,11 @@ export const bankStatementsRouter = router({
           reference: t.reference || null,
           operationRef: t.operationRef || null,
           rawDescription: String(t.rawDescription || ""),
-          matchedInvoiceNumber: matchedInv?.invoiceNumber || null,
+          matchedInvoiceNumber:
+            matchedInv?.matchedInvoices && matchedInv.matchedInvoices.length > 1
+              ? matchedInv.matchedInvoices.map((i) => i.invoiceNumber).join(" + ")
+              : matchedInv?.invoiceNumber || null,
+          matchedInvoice: matchedInv,
         };
         const arr = txsByStatementId.get(sid);
         if (arr) arr.push(entry);
@@ -801,6 +815,7 @@ export const bankStatementsRouter = router({
 
     const items = (txRows || []).map((t: any) => {
       const parent = stmtMap.get(Number(t.statementId));
+      const matchedInv = byTransactionId.get(Number(t.id)) || null;
       return {
         id: Number(t.id),
         statementId: Number(t.statementId),
@@ -829,7 +844,11 @@ export const bankStatementsRouter = router({
         rawDescription: String(t.rawDescription || ""),
         statementFileName: parent?.fileName || "",
         statementFileType: parent?.fileType || "pdf",
-        matchedInvoice: byTransactionId.get(Number(t.id)) || null,
+        matchedInvoiceNumber:
+          matchedInv?.matchedInvoices && matchedInv.matchedInvoices.length > 1
+            ? matchedInv.matchedInvoices.map((i) => i.invoiceNumber).join(" + ")
+            : matchedInv?.invoiceNumber || null,
+        matchedInvoice: matchedInv,
       };
     });
 
@@ -1397,6 +1416,159 @@ export const bankStatementsRouter = router({
       newlyMarkedCount: res.newlyMarkedCount,
     };
   }),
+
+  smartReconciliationProposals: protectedProcedure
+    .input(
+      z
+        .object({
+          statementId: z.number().int().positive().optional(),
+        })
+        .optional()
+    )
+    .query(async ({ input, ctx }) => {
+      const db = await getDb();
+      if (!db) {
+        return {
+          proposals: [],
+          summary: { total: 0, multiInvoiceCount: 0, fxDiffCount: 0 },
+        };
+      }
+      const tenantId = tenantOf(ctx);
+      await ensureBankStatementsTable(db);
+      await ensureTenantStatementsIndexed(db, tenantId);
+      const proposals = await detectTenantSmartReconciliationProposals(
+        db,
+        tenantId,
+        input?.statementId ? { statementId: input.statementId } : undefined
+      );
+      const multiInvoiceCount = proposals.filter(
+        (p) => p.kind === "multi_invoice" || p.kind === "multi_invoice_fx"
+      ).length;
+      const fxDiffCount = proposals.filter(
+        (p) => p.kind === "fx_diff" || p.kind === "multi_invoice_fx"
+      ).length;
+
+      return {
+        proposals,
+        summary: {
+          total: proposals.length,
+          multiInvoiceCount,
+          fxDiffCount,
+        },
+      };
+    }),
+
+  applySmartReconciliation: protectedProcedure
+    .input(
+      z.object({
+        transactionId: z.number().int().positive(),
+        invoices: z
+          .array(
+            z.object({
+              invoiceTable: z.enum(["emitted", "archive", "reinvoice"]),
+              invoiceId: z.number().int().positive(),
+            })
+          )
+          .min(1)
+          .max(8),
+      })
+    )
+    .mutation(async ({ input, ctx }) => {
+      const db = await getDb();
+      if (!db) {
+        throw new TRPCError({
+          code: "INTERNAL_SERVER_ERROR",
+          message: "Baza de date indisponibilă",
+        });
+      }
+      const tenantId = tenantOf(ctx);
+      await assertWriteRole(ctx, tenantId);
+      await ensureBankStatementsTable(db);
+
+      try {
+        const res = await applyTenantSmartReconciliationProposal(
+          db,
+          tenantId,
+          input
+        );
+        return {
+          success: true,
+          ...res,
+        };
+      } catch (err: any) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message:
+            err?.message || "Eroare la aplicarea reconcilierii inteligente.",
+        });
+      }
+    }),
+
+  applyAllSmartReconciliations: protectedProcedure
+    .input(
+      z.object({
+        proposals: z
+          .array(
+            z.object({
+              transactionId: z.number().int().positive(),
+              invoices: z
+                .array(
+                  z.object({
+                    invoiceTable: z.enum(["emitted", "archive", "reinvoice"]),
+                    invoiceId: z.number().int().positive(),
+                  })
+                )
+                .min(1)
+                .max(8),
+            })
+          )
+          .min(1)
+          .max(50),
+      })
+    )
+    .mutation(async ({ input, ctx }) => {
+      const db = await getDb();
+      if (!db) {
+        throw new TRPCError({
+          code: "INTERNAL_SERVER_ERROR",
+          message: "Baza de date indisponibilă",
+        });
+      }
+      const tenantId = tenantOf(ctx);
+      await assertWriteRole(ctx, tenantId);
+      await ensureBankStatementsTable(db);
+
+      let appliedProposals = 0;
+      let reconciledInvoicesCount = 0;
+      let newlyMarkedCount = 0;
+
+      try {
+        for (const prop of input.proposals) {
+          const res = await applyTenantSmartReconciliationProposal(
+            db,
+            tenantId,
+            prop
+          );
+          appliedProposals++;
+          reconciledInvoicesCount += res.reconciledCount;
+          newlyMarkedCount += res.newlyMarkedCount;
+        }
+      } catch (err: any) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message:
+            err?.message ||
+            "Eroare la aplicarea în lot a reconcilierilor inteligente.",
+        });
+      }
+
+      return {
+        success: true,
+        appliedProposals,
+        reconciledInvoicesCount,
+        newlyMarkedCount,
+      };
+    }),
 
   accountBalances: protectedProcedure.query(async ({ ctx }) => {
     const db = await getDb();

@@ -1,5 +1,5 @@
-import { useEffect, useRef } from "react";
-import { Loader2, X, Eye, Download, FileText, Printer } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Loader2, X, Eye, Download, FileText, Printer, Sparkles, Check } from "lucide-react";
 import { Link } from "wouter";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
@@ -29,6 +29,22 @@ function formatIsoDateRo(iso?: string | null): string {
   return String(iso);
 }
 
+function formatSignedFxRon(val: number): string {
+  const rounded = Math.round(val * 100) / 100;
+  const sign = rounded > 0.004 ? "+" : rounded < -0.004 ? "-" : "";
+  const absStr = Math.abs(rounded).toLocaleString("ro-RO", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+  return `${sign}${absStr} RON`;
+}
+
+function getInvoiceRouteHref(table: string, id: number): string {
+  if (table === "emitted") return `/facturi-emise-nou/view/${id}`;
+  if (table === "reinvoice") return `/re-facturi/${id}`;
+  return `/facturi-primite/${id}`;
+}
+
 const OP_TYPE_LABELS: Record<string, string> = {
   incasare: "Încasare",
   plata: "Plată",
@@ -45,10 +61,83 @@ export default function BankStatementDetailModal({
   onDownloadFile,
 }: BankStatementDetailModalProps) {
   const modalBodyRef = useRef<HTMLDivElement>(null);
+  const [applyingTxId, setApplyingTxId] = useState<number | null>(null);
+  const utils = trpc.useUtils();
+
   const { data, isLoading } = trpc.bankStatements.getDetails.useQuery(
     { id: statementId ?? 0 },
     { enabled: Boolean(statementId && statementId > 0) }
   );
+
+  const smartProposalsQuery =
+    trpc.bankStatements.smartReconciliationProposals.useQuery(
+      { statementId: statementId ?? 0 },
+      {
+        enabled: Boolean(statementId && statementId > 0),
+        refetchOnWindowFocus: false,
+      }
+    );
+
+  const invalidateAfterSmartReconcile = async () => {
+    await Promise.all([
+      utils.bankStatements.getDetails.invalidate(),
+      utils.bankStatements.smartReconciliationProposals.invalidate(),
+      utils.bankStatements.list.invalidate(),
+      utils.bankStatements.listTransactions.invalidate(),
+      utils.accountantPortal.getData.invalidate(),
+      utils.emittedInvoice.list.invalidate(),
+      utils.invoiceArchive.list.invalidate(),
+      utils.invoiceArchive.stats.invalidate(),
+      utils.reinvoice.list.invalidate(),
+    ]);
+  };
+
+  const applyOneSmartMutation =
+    trpc.bankStatements.applySmartReconciliation.useMutation({
+      onSuccess: async (res) => {
+        setApplyingTxId(null);
+        await invalidateAfterSmartReconcile();
+        const fxInfo =
+          res.fxSagaAccount && Math.abs(res.fxDiffRon || 0) >= 0.01
+            ? ` (${formatSignedFxRon(res.fxDiffRon)} → Cont ${res.fxSagaAccount})`
+            : "";
+        toast.success(
+          `Reconciliat: ${res.reconciledCount} ${
+            res.reconciledCount === 1 ? "factură" : "facturi"
+          }${fxInfo}.`
+        );
+      },
+      onError: (err) => {
+        setApplyingTxId(null);
+        toast.error(err.message);
+      },
+    });
+
+  const applyAllSmartMutation =
+    trpc.bankStatements.applyAllSmartReconciliations.useMutation({
+      onSuccess: async (res) => {
+        await invalidateAfterSmartReconcile();
+        toast.success(
+          `${res.appliedProposals} ${
+            res.appliedProposals === 1
+              ? "propunere reconciliată"
+              : "propuneri reconciliate"
+          } (${res.reconciledInvoicesCount} ${
+            res.reconciledInvoicesCount === 1 ? "factură" : "facturi"
+          }).`
+        );
+      },
+      onError: (err) => toast.error(err.message),
+    });
+
+  const statementProposals = smartProposalsQuery.data?.proposals || [];
+  const proposalByTxId = useMemo(() => {
+    const map = new Map<number, any>();
+    for (const p of statementProposals) {
+      map.set(Number(p.transaction.id), p);
+    }
+    return map;
+  }, [statementProposals]);
 
   useEffect(() => {
     if (!statementId) return;
@@ -152,6 +241,161 @@ export default function BankStatementDetailModal({
     stmt?.totalDebit !== null && stmt?.totalDebit !== undefined
       ? stmt.totalDebit
       : computedDebit;
+
+  const isSmartBusy =
+    applyOneSmartMutation.isPending || applyAllSmartMutation.isPending;
+
+  const handleApplyProposal = (proposal: any) => {
+    setApplyingTxId(Number(proposal.transaction.id));
+    applyOneSmartMutation.mutate({
+      transactionId: Number(proposal.transaction.id),
+      invoices: proposal.invoices.map((i: any) => ({
+        invoiceTable: i.invoiceTable,
+        invoiceId: Number(i.invoiceId),
+      })),
+    });
+  };
+
+  const handleApplyAllStatementProposals = () => {
+    if (statementProposals.length === 0) return;
+    applyAllSmartMutation.mutate({
+      proposals: statementProposals.slice(0, 50).map((p: any) => ({
+        transactionId: Number(p.transaction.id),
+        invoices: p.invoices.map((i: any) => ({
+          invoiceTable: i.invoiceTable,
+          invoiceId: Number(i.invoiceId),
+        })),
+      })),
+    });
+  };
+
+  const renderMatchedInvoicePills = (matchedInvoice: any, mobile = false) => {
+    if (!matchedInvoice) return null;
+    const multiList =
+      Array.isArray(matchedInvoice.matchedInvoices) &&
+      matchedInvoice.matchedInvoices.length > 1
+        ? matchedInvoice.matchedInvoices
+        : null;
+    const prefix = matchedInvoice.direction === "in" ? "Achitat" : "Încasat";
+    const hasFx =
+      Boolean(matchedInvoice.fxSagaAccount) &&
+      matchedInvoice.fxDiffRon !== null &&
+      matchedInvoice.fxDiffRon !== undefined &&
+      Math.abs(Number(matchedInvoice.fxDiffRon)) >= 0.01;
+    const isGain765 = matchedInvoice.fxSagaAccount === "765";
+    const sizeCls = mobile
+      ? "px-2.5 py-1 text-[11px]"
+      : "px-2 py-0.5 text-[10.5px]";
+    const iconCls = mobile ? "w-3 h-3" : "w-2.5 h-2.5";
+
+    return (
+      <div className="flex items-center gap-1 flex-wrap font-sans tabular-nums">
+        {multiList ? (
+          multiList.map((item: any, iIdx: number) => (
+            <Link
+              key={`${item.invoiceTable}:${item.invoiceId}`}
+              href={getInvoiceRouteHref(item.invoiceTable, item.invoiceId)}
+              onClick={() => onClose()}
+              className={`inline-flex items-center gap-1 ${sizeCls} rounded-full font-medium leading-none tabular-nums bg-black/[0.045] hover:bg-black/[0.08] text-[#1d1d1f] border border-black/[0.09] dark:bg-white/[0.08] dark:hover:bg-white/[0.13] dark:text-[#f5f5f7] dark:border-white/[0.13] transition-colors cursor-pointer`}
+              title={`OP Grupat (${multiList.length} facturi) — deschide ${item.invoiceNumber}`}
+            >
+              <FileText
+                className={`${iconCls} shrink-0 opacity-75`}
+                aria-hidden="true"
+              />
+              <span>
+                {iIdx === 0
+                  ? `${prefix} (${multiList.length}): ${item.invoiceNumber}`
+                  : `+ ${item.invoiceNumber}`}
+              </span>
+            </Link>
+          ))
+        ) : (
+          <Link
+            href={getInvoiceRouteHref(
+              matchedInvoice.invoiceTable,
+              matchedInvoice.invoiceId
+            )}
+            onClick={() => onClose()}
+            className={`inline-flex items-center gap-1 ${sizeCls} rounded-full font-medium leading-none tabular-nums bg-black/[0.045] hover:bg-black/[0.08] text-[#1d1d1f] border border-black/[0.09] dark:bg-white/[0.08] dark:hover:bg-white/[0.13] dark:text-[#f5f5f7] dark:border-white/[0.13] transition-colors cursor-pointer`}
+            title="Factură bifată automat pe baza acestei tranzacții"
+          >
+            <FileText
+              className={`${iconCls} shrink-0 opacity-75`}
+              aria-hidden="true"
+            />
+            <span>
+              {prefix}: {matchedInvoice.invoiceNumber}
+            </span>
+          </Link>
+        )}
+
+        {hasFx && (
+          <span
+            className={`inline-flex items-center ${sizeCls} rounded-full font-semibold leading-none tabular-nums border ${
+              isGain765
+                ? "bg-emerald-500/10 text-emerald-700 border-emerald-500/25 dark:bg-emerald-400/15 dark:text-emerald-300"
+                : "bg-amber-500/10 text-amber-800 border-amber-500/25 dark:bg-amber-400/15 dark:text-amber-300"
+            }`}
+            title={
+              isGain765
+                ? "Cont SAGA 765 — Venituri din diferențe de curs valutar BNR"
+                : "Cont SAGA 665 — Cheltuieli din diferențe de curs valutar BNR"
+            }
+          >
+            {formatSignedFxRon(Number(matchedInvoice.fxDiffRon))} · Cont{" "}
+            {matchedInvoice.fxSagaAccount}
+          </span>
+        )}
+      </div>
+    );
+  };
+
+  const renderInlineTxProposal = (txId: number) => {
+    const proposal = proposalByTxId.get(Number(txId));
+    if (!proposal) return null;
+    const invSummary = proposal.invoices
+      .slice(0, 2)
+      .map((i: any) => i.invoiceNumber)
+      .join(" + ");
+    const extraCount =
+      proposal.invoices.length > 2 ? ` (+${proposal.invoices.length - 2})` : "";
+    const hasFx =
+      Boolean(proposal.fxSagaAccount) &&
+      Math.abs(Number(proposal.fxDiffRon || 0)) >= 0.01;
+    const isApplying =
+      applyOneSmartMutation.isPending && applyingTxId === Number(txId);
+
+    return (
+      <div className="mt-1.5 flex items-center gap-1.5 flex-wrap font-sans tabular-nums">
+        <button
+          type="button"
+          onClick={() => handleApplyProposal(proposal)}
+          disabled={isSmartBusy}
+          title={`Reconciliază în 1 click: ${invSummary}${extraCount}${
+            hasFx
+              ? ` (${formatSignedFxRon(proposal.fxDiffRon)} → Cont ${proposal.fxSagaAccount})`
+              : ""
+          }`}
+          aria-label={`Reconciliază ${invSummary}${extraCount}`}
+          className="apple-btn-prominent w-7 h-7 rounded-full inline-flex items-center justify-center text-white shrink-0 cursor-pointer disabled:opacity-50"
+        >
+          {isApplying ? (
+            <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+          ) : (
+            <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+          )}
+        </button>
+        <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-300 bg-emerald-500/10 dark:bg-emerald-400/15 border border-emerald-500/20 px-2 py-0.5 rounded-full">
+          Propunere Smart: {invSummary}
+          {extraCount}
+          {hasFx
+            ? ` · ${formatSignedFxRon(proposal.fxDiffRon)} (Cont ${proposal.fxSagaAccount})`
+            : ""}
+        </span>
+      </div>
+    );
+  };
 
   return (
     <div
@@ -313,6 +557,45 @@ export default function BankStatementDetailModal({
                 </div>
               </div>
 
+              {/* Inline 1-Click Smart Reconciliation Banner when proposals exist on this statement */}
+              {statementProposals.length > 0 && (
+                <div className="rounded-[14px] border border-emerald-500/25 bg-emerald-500/[0.07] dark:bg-emerald-400/[0.11] px-3.5 py-2.5 flex items-center justify-between gap-3 flex-wrap font-sans tabular-nums">
+                  <div className="flex items-center gap-2 min-w-0 flex-1">
+                    <Sparkles
+                      className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0"
+                      aria-hidden="true"
+                    />
+                    <span className="text-[12.5px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] break-words">
+                      <strong>{statementProposals.length}</strong>{" "}
+                      {statementProposals.length === 1
+                        ? "propunere Smart detectată"
+                        : "propuneri Smart detectate"}{" "}
+                      pe acest extras (plăți grupate multi-factură / diferențe curs BNR Cont 665·765).
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleApplyAllStatementProposals}
+                    disabled={isSmartBusy}
+                    className="apple-btn-prominent h-8 px-3.5 rounded-full inline-flex items-center gap-1.5 text-[12px] font-semibold text-white shrink-0 cursor-pointer disabled:opacity-50"
+                  >
+                    {applyAllSmartMutation.isPending ? (
+                      <Loader2
+                        className="w-3.5 h-3.5 animate-spin"
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                    )}
+                    <span>
+                      {statementProposals.length === 1
+                        ? "Reconciliază acum"
+                        : `Reconciliază toate (${statementProposals.length})`}
+                    </span>
+                  </button>
+                </div>
+              )}
+
               {/* Transactions Table */}
               {transactions.length === 0 ? (
                 <div className="rounded-[16px] border border-black/[0.06] dark:border-white/[0.08] p-10 text-center space-y-2">
@@ -390,27 +673,12 @@ export default function BankStatementDetailModal({
                             </div>
                           </div>
 
-                          {tx.matchedInvoice && (
+                          {tx.matchedInvoice ? (
                             <div className="mt-2">
-                              <Link
-                                href={
-                                  tx.matchedInvoice.invoiceTable === "emitted"
-                                    ? `/facturi-emise-nou/view/${tx.matchedInvoice.invoiceId}`
-                                    : tx.matchedInvoice.invoiceTable === "reinvoice"
-                                      ? `/re-facturi/${tx.matchedInvoice.invoiceId}`
-                                      : `/facturi-primite/${tx.matchedInvoice.invoiceId}`
-                                }
-                                onClick={() => onClose()}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium leading-none tabular-nums bg-black/[0.045] hover:bg-black/[0.08] text-[#1d1d1f] border border-black/[0.09] dark:bg-white/[0.08] dark:hover:bg-white/[0.13] dark:text-[#f5f5f7] dark:border-white/[0.13] transition-colors cursor-pointer"
-                                title="Factură bifată automat pe baza acestei tranzacții"
-                              >
-                                <FileText className="w-3 h-3 shrink-0 opacity-75" aria-hidden="true" />
-                                <span>
-                                  {tx.matchedInvoice.direction === "in" ? "Achitat" : "Încasat"}:{" "}
-                                  {tx.matchedInvoice.invoiceNumber}
-                                </span>
-                              </Link>
+                              {renderMatchedInvoicePills(tx.matchedInvoice, true)}
                             </div>
+                          ) : (
+                            renderInlineTxProposal(tx.id)
                           )}
 
                           {tx.rawDescription && (
@@ -494,27 +762,12 @@ export default function BankStatementDetailModal({
                                   {tx.reference}
                                 </div>
                               )}
-                              {tx.matchedInvoice && (
+                              {tx.matchedInvoice ? (
                                 <div className="mt-1">
-                                  <Link
-                                    href={
-                                      tx.matchedInvoice.invoiceTable === "emitted"
-                                        ? `/facturi-emise-nou/view/${tx.matchedInvoice.invoiceId}`
-                                        : tx.matchedInvoice.invoiceTable === "reinvoice"
-                                          ? `/re-facturi/${tx.matchedInvoice.invoiceId}`
-                                          : `/facturi-primite/${tx.matchedInvoice.invoiceId}`
-                                    }
-                                    onClick={() => onClose()}
-                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-medium leading-none tabular-nums bg-black/[0.045] hover:bg-black/[0.08] text-[#1d1d1f] border border-black/[0.09] dark:bg-white/[0.08] dark:hover:bg-white/[0.13] dark:text-[#f5f5f7] dark:border-white/[0.13] transition-colors cursor-pointer"
-                                    title="Factură bifată automat pe baza acestei tranzacții"
-                                  >
-                                    <FileText className="w-2.5 h-2.5 shrink-0 opacity-75" aria-hidden="true" />
-                                    <span>
-                                      {tx.matchedInvoice.direction === "in" ? "Achitat" : "Încasat"}:{" "}
-                                      {tx.matchedInvoice.invoiceNumber}
-                                    </span>
-                                  </Link>
+                                  {renderMatchedInvoicePills(tx.matchedInvoice, false)}
                                 </div>
+                              ) : (
+                                renderInlineTxProposal(tx.id)
                               )}
                             </td>
                             <td className="px-3 py-3 text-[12px] text-[#3a3a3c] dark:text-[#d1d1d6] leading-relaxed break-words">

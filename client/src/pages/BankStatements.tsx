@@ -27,6 +27,7 @@ import {
   ArrowUp,
   ArrowDown,
   ArrowUpDown,
+  Sparkles,
 } from "lucide-react";
 import { Link, useSearch } from "wouter";
 import { toast } from "sonner";
@@ -35,6 +36,7 @@ import { trpc } from "@/lib/trpc";
 import DocumentModalPreview from "@/components/DocumentModalPreview";
 import BankStatementDetailModal from "@/components/BankStatementDetailModal";
 import OpenBankingModal from "@/components/OpenBankingModal";
+import SmartReconciliationSuggestionsModal from "@/components/SmartReconciliationSuggestionsModal";
 import {
   BankBalancesStrip,
   type FilteredAccountCardStat,
@@ -215,6 +217,7 @@ export default function BankStatements() {
   const [collapsedMonths, setCollapsedMonths] = useState<Record<string, boolean>>({});
   const [downloadingMonthZip, setDownloadingMonthZip] = useState<string | null>(null);
   const [showOpenBankingModal, setShowOpenBankingModal] = useState(false);
+  const [showSmartReconcileModal, setShowSmartReconcileModal] = useState(false);
   const [printQueueItems, setPrintQueueItems] = useState<PrintableStatementItem[]>([]);
   const [showPrintQueue, setShowPrintQueue] = useState(false);
 
@@ -235,6 +238,7 @@ export default function BankStatements() {
       utils.accountantPortal.getData.invalidate(),
       utils.bankStatements.list.invalidate(),
       utils.bankStatements.listTransactions.invalidate(),
+      utils.bankStatements.smartReconciliationProposals.invalidate(),
       utils.bankStatements.accountBalances.invalidate(),
       utils.bankStatements.accountBalances.refetch(),
       utils.openBanking.getStatus.invalidate(),
@@ -245,6 +249,11 @@ export default function BankStatements() {
       utils.reinvoice.list.invalidate(),
     ]);
   };
+  const smartProposalsQuery =
+    trpc.bankStatements.smartReconciliationProposals.useQuery(undefined, {
+      refetchOnWindowFocus: true,
+    });
+  const smartProposalsCount = smartProposalsQuery.data?.summary?.total || 0;
   const { data, isLoading, refetch } = trpc.bankStatements.list.useQuery(
     undefined,
     {
@@ -1192,6 +1201,29 @@ export default function BankStatements() {
         </div>
 
         <div className="flex items-center gap-1.5 flex-wrap">
+          <button
+            type="button"
+            onClick={() => setShowSmartReconcileModal(true)}
+            title={
+              smartProposalsCount > 0
+                ? `Reconciliere Smart (${smartProposalsCount}): Plăți Grupate (Multi-Factură) & Diferențe Curs BNR (665/765)`
+                : "Reconciliere Smart: Plăți Grupate (Multi-Factură) & Diferențe Curs BNR (665/765)"
+            }
+            aria-label={
+              smartProposalsCount > 0
+                ? `Reconciliere Smart (${smartProposalsCount} propuneri)`
+                : "Reconciliere Smart: Plăți Grupate și Diferențe Curs BNR"
+            }
+            className="relative apple-btn-glass w-9 h-9 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer"
+          >
+            <Sparkles className="w-4 h-4" aria-hidden="true" />
+            {smartProposalsCount > 0 && (
+              <span className="absolute -top-1 -right-1 min-w-[17px] h-[17px] px-1 rounded-full bg-emerald-600 text-white text-[10px] font-bold leading-none font-sans tabular-nums inline-flex items-center justify-center shadow-sm">
+                {smartProposalsCount > 99 ? "99+" : smartProposalsCount}
+              </span>
+            )}
+          </button>
+
           <button
             type="button"
             onClick={() => setShowOpenBankingModal(true)}
@@ -3406,6 +3438,17 @@ export default function BankStatements() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      {/* Smart Multi-Invoice & BNR FX Reconciliation Modal */}
+      <SmartReconciliationSuggestionsModal
+        open={showSmartReconcileModal}
+        onClose={() => setShowSmartReconcileModal(false)}
+        onReconciled={() => {
+          refetch();
+          smartProposalsQuery.refetch();
+          invalidateBankAndInvoices();
+        }}
+      />
 
       {/* Open Banking PSD2 Modal */}
       <OpenBankingModal
