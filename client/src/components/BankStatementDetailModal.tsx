@@ -162,10 +162,10 @@ export default function BankStatementDetailModal({
     >
       <div className="bg-white dark:bg-[#1c1c1e] border border-black/[0.08] dark:border-white/[0.10] rounded-[22px] shadow-2xl w-full max-w-6xl max-h-[calc(100dvh-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px)-20px)] sm:max-h-[92vh] flex flex-col overflow-hidden overscroll-contain">
         {/* Header */}
-        <div className="px-4 sm:px-5 py-3.5 border-b border-black/[0.06] dark:border-white/[0.08] flex items-center justify-between gap-3 flex-wrap shrink-0">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2 flex-wrap">
-              <h2 className="text-[16px] sm:text-[17px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] truncate">
+        <div className="px-4 sm:px-5 py-3.5 border-b border-black/[0.06] dark:border-white/[0.08] flex items-start justify-between gap-2.5 sm:gap-3 shrink-0">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2 min-w-0">
+              <h2 className="text-[15.5px] sm:text-[17px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] truncate">
                 {stmt
                   ? `${stmt.bankName} — ${formatStatementPeriodLabel(
                       stmt.periodStart,
@@ -175,22 +175,30 @@ export default function BankStatementDetailModal({
                   : "Detalii extras de cont"}
               </h2>
               {stmt?.currency && (
-                <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#f2f2f7] dark:bg-[#2c2c2e] text-[#1d1d1f] dark:text-[#f5f5f7] tabular-nums">
+                <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#f2f2f7] dark:bg-[#2c2c2e] text-[#1d1d1f] dark:text-[#f5f5f7] tabular-nums shrink-0">
                   {stmt.currency}
                 </span>
               )}
             </div>
             {stmt && (
-              <div className="text-[12px] text-[#6e6e73] dark:text-[#98989d] mt-0.5 flex items-center gap-2 flex-wrap tabular-nums">
-                {stmt.iban && <span>IBAN: {stmt.iban}</span>}
-                {header?.companyName && <span>· {header.companyName}</span>}
-                {header?.branch && <span>· {header.branch}</span>}
-                <span>· {stmt.fileName}</span>
+              <div className="text-[11.5px] sm:text-[12px] text-[#6e6e73] dark:text-[#98989d] mt-0.5 flex items-center gap-x-2 gap-y-0.5 flex-wrap tabular-nums min-w-0">
+                {stmt.iban && (
+                  <span className="truncate max-w-full">IBAN: {stmt.iban}</span>
+                )}
+                {header?.companyName && (
+                  <span className="truncate max-w-full">· {header.companyName}</span>
+                )}
+                {header?.branch && (
+                  <span className="truncate max-w-full">· {header.branch}</span>
+                )}
+                <span className="truncate max-w-full" title={stmt.fileName}>
+                  · {stmt.fileName}
+                </span>
               </div>
             )}
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
             {stmt && (isPdf || isPsd2) && onOpenPdf && (
               <button
                 type="button"

@@ -3431,8 +3431,8 @@ export default function EmitInvoice() {
             className="w-full max-w-5xl h-[90vh] bg-white dark:bg-[#1c1c1e] border border-black/[0.08] dark:border-white/[0.10] rounded-2xl shadow-2xl flex flex-col overflow-hidden"
             onClick={e => e.stopPropagation()}
           >
-            <div className="px-4 py-3 border-b border-black/[0.06] dark:border-white/[0.08] flex items-center justify-between gap-3 flex-wrap bg-[#fafafa] dark:bg-[#242426]">
-              <div className="flex items-center gap-2.5 min-w-0 flex-wrap">
+            <div className="px-4 py-3 border-b border-black/[0.06] dark:border-white/[0.08] flex items-center justify-between gap-3 bg-[#fafafa] dark:bg-[#242426] shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0 flex-1 flex-wrap">
                 <span className="text-[14px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] truncate">
                   Previzualizare Factură {fullInvoiceNumber || series}
                 </span>

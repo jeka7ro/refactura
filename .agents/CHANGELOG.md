@@ -1,5 +1,14 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-10 10:02 — Ancorare fixă în colțul dreapta-sus a butonului de închidere (`✕`) în fereastra de detalii extras de cont (`BankStatementDetailModal`)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **Cauza rădăcină:** Antetul modalului `BankStatementDetailModal.tsx` avea `flex-wrap` pe rândul exterior fără `flex-1` pe blocul de titlu/metadate, astfel încât pe extrasele PDF cu nume lung de fișier + sucursală + IBAN (precum și pe mobil) bara de butoane `[👁] [🖨] [⬇] [✕]` cădea pe un rând nou în partea stângă în loc să rămână în colțul dreapta-sus.
+  - **Rezoluție (`client/src/components/BankStatementDetailModal.tsx`, `client/src/pages/EmitInvoice.tsx`):** Eliminat `flex-wrap` de pe containerul exterior al antetului (`flex items-start justify-between shrink-0`), adăugat `min-w-0 flex-1` cu trunchiere internă controlată pe metadate și ancorat grupul de acțiuni + butonul `✕` în colțul dreapta-sus pe orice rezoluție (`320px`–`1920px`).
+- **Fișiere:** `client/src/components/BankStatementDetailModal.tsx`, `client/src/pages/EmitInvoice.tsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npm run build` (`0` erori) și verificare geometrică Playwright (`rightOffset = 17–21px`, `topOffset = 15px` pe Desktop `1280×800` și Mobil `440px` / `375px` / `320px`, `0` overflow).
+
 ### 2026-12-10 09:57 — Căutare smart în profunzime prin tranzacțiile din `Extrase de Cont`, `Evidență Bancă` și `Portal Contabil`
 - **Autor:** Antigravity
 - **Ce s-a făcut:**
