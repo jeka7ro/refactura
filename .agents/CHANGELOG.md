@@ -1,5 +1,15 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-10 17:01 — Grupare contoare `Toate / Emise / Primite` în primul card KPI și carduri dedicate per valută (`Total RON`, `Total EUR`, `Total USD`) în `Facturi`
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **`client/src/pages/AllInvoices.tsx` (`/facturi`):**
+    - Grupat primele 3 carduri de contoare (`Toate facturile` cu badge `noi`, plus butoanele interactive de filtrare `Emise` și `Primite`) într-un singur card compact în stânga.
+    - Alocat restul cardurilor KPI dedicat pe fiecare valută (`Total RON`, `Total EUR`, `Total USD`, cu steagul monedei, numărul de facturi, suma totală completă și defalcarea clară `Emise` vs `Primite`), fiecare card de valută fiind totodată clicabil pentru filtrarea instantă a tabelului după acea monedă.
+- **Fișiere:** `client/src/pages/AllInvoices.tsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npm run build` (`0` erori) și verificare vizuală + geometrică Playwright pe Desktop (`1440px` Light, `1280px` Dark) și Mobil (`440px` iPhone 17 Pro Max, `320px`: `clipped = []`, `scrollWidth === clientWidth`).
+
 ### 2026-12-10 16:51 — Afișare pe rânduri verticale separate a monedelor (`RON`, `EUR`, `USD`) fără trunchiere și fără semnul `+` în cardul KPI `Valoare totală` din `Facturi` și `Proforme & Avize`
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

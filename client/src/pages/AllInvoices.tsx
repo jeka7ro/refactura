@@ -36,6 +36,7 @@ import { useTableSort } from "@/hooks/useTableSort";
 import { toast } from "sonner";
 import SpvDeadlineBadge from "@/components/SpvDeadlineBadge";
 import BankAutoPaidBadge, { type BankPaymentMeta } from "@/components/BankAutoPaidBadge";
+import { RoFlag, EuFlag, UsFlag, GbFlag } from "@/components/CurrencyFlags";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -229,6 +230,7 @@ export default function AllInvoices() {
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const [isBulkDeleting, setIsBulkDeleting] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [currencyFilter, setCurrencyFilter] = useState<string>("all");
   const { data: bnrRatesData } = trpc.system.getBnrRates.useQuery(undefined, {
     staleTime: 10 * 60 * 1000,
   });
@@ -775,7 +777,7 @@ export default function AllInvoices() {
     return { unread, read };
   }, [allRows]);
 
-  const filtered = useMemo(() => {
+  const rowsBeforeCurrencyFilter = useMemo(() => {
     let rows =
       typeFilter === "all"
         ? allRows
@@ -858,6 +860,15 @@ export default function AllInvoices() {
     customTo,
   ]);
 
+  const filtered = useMemo(() => {
+    if (currencyFilter === "all") return rowsBeforeCurrencyFilter;
+    return rowsBeforeCurrencyFilter.filter(r => {
+      const c = (r.currency || "RON").toUpperCase();
+      const norm = c === "LEI" ? "RON" : c;
+      return norm === currencyFilter;
+    });
+  }, [rowsBeforeCurrencyFilter, currencyFilter]);
+
   const { sortedData, handleSort, getSortIcon } = useTableSort(
     filtered,
     "all_invoices"
@@ -892,37 +903,57 @@ export default function AllInvoices() {
     return { spv, manual, external, other, unpaid };
   }, [allRows]);
 
-  const filteredTotals = useMemo(() => {
-    const sums: Record<string, number> = {};
-    let totalRonEquivalent = 0;
-    const fxMap: Record<string, number> = {
-      RON: 1,
-      LEI: 1,
-      EUR: bnrRatesData?.rates?.EUR || 4.977,
-      USD: bnrRatesData?.rates?.USD || 4.58,
-      GBP: bnrRatesData?.rates?.GBP || 5.85,
-      CHF: bnrRatesData?.rates?.CHF || 5.32,
+  const currencyCards = useMemo(() => {
+    const byCurr: Record<
+      string,
+      { total: number; emis: number; primit: number; count: number; emisCount: number; primitCount: number }
+    > = {};
+    const ensure = (c: string) => {
+      if (!byCurr[c]) {
+        byCurr[c] = { total: 0, emis: 0, primit: 0, count: 0, emisCount: 0, primitCount: 0 };
+      }
+      return byCurr[c];
     };
-    for (const r of filtered) {
-      const c = (r.currency || "RON").toUpperCase();
-      const val = Number(r.total) || 0;
-      sums[c] = (sums[c] || 0) + val;
-      totalRonEquivalent += val * (fxMap[c] || 1);
+
+    // Always seed the standard currencies present in the workspace (RON, EUR, USD)
+    ensure("RON");
+    ensure("EUR");
+    ensure("USD");
+    for (const r of allRows) {
+      const rawC = (r.currency || "RON").toUpperCase();
+      ensure(rawC === "LEI" ? "RON" : rawC);
     }
-    const entries = Object.entries(sums).sort((a, b) => {
-      if (a[0] === "RON") return -1;
-      if (b[0] === "RON") return 1;
-      return b[1] - a[1];
-    });
-    const hasForeignCurrency = entries.some(([curr]) => curr !== "RON" && curr !== "LEI");
-    return {
-      sums,
-      entries,
-      totalRonEquivalent,
-      hasForeignCurrency,
-      isFiltered: filtered.length !== allRows.length,
-    };
-  }, [filtered, allRows.length, bnrRatesData]);
+
+    for (const r of rowsBeforeCurrencyFilter) {
+      const rawC = (r.currency || "RON").toUpperCase();
+      const c = rawC === "LEI" ? "RON" : rawC;
+      const val = Number(r.total) || 0;
+      const bucket = ensure(c);
+      bucket.total += val;
+      bucket.count += 1;
+      if (r.type === "emis") {
+        bucket.emis += val;
+        bucket.emisCount += 1;
+      } else {
+        bucket.primit += val;
+        bucket.primitCount += 1;
+      }
+    }
+
+    const orderPriority: Record<string, number> = { RON: 0, EUR: 1, USD: 2, GBP: 3, CHF: 4 };
+    return Object.entries(byCurr)
+      .filter(([curr, b]) => curr === "RON" || curr === "EUR" || curr === "USD" || b.count > 0)
+      .sort((a, b) => {
+        const pa = orderPriority[a[0]] ?? 99;
+        const pb = orderPriority[b[0]] ?? 99;
+        if (pa !== pb) return pa - pb;
+        return b[1].total - a[1].total;
+      })
+      .map(([currency, stats]) => ({
+        currency,
+        ...stats,
+      }));
+  }, [allRows, rowsBeforeCurrencyFilter]);
 
   const handleDownloadReInvoicePDF = async (row: UnifiedRow) => {
     await downloadFile(`/api/pdf/reinvoice/${row.id}?download=1`, `${row.number}.pdf`);
@@ -977,6 +1008,7 @@ export default function AllInvoices() {
   const hasActiveFilters =
     search.trim() !== "" ||
     typeFilter !== "all" ||
+    currencyFilter !== "all" ||
     nirFilter !== "all" ||
     readFilter !== "all" ||
     filterStatus !== "all" ||
@@ -986,6 +1018,7 @@ export default function AllInvoices() {
   const resetAllFilters = () => {
     setSearch("");
     setTypeFilter("all");
+    setCurrencyFilter("all");
     setNirFilter("all");
     setReadFilter("all");
     setFilterStatus("all");
@@ -1118,123 +1151,186 @@ export default function AllInvoices() {
         </div>
       </div>
 
-      {/* Compact KPI Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 tabular-nums">
-        {/* Card 1: Toate Facturile */}
-        <div
-          role="button"
-          tabIndex={0}
-          onClick={() => {
-            setTypeFilter("all");
-            setPage(1);
-          }}
-          onKeyDown={e => {
-            if (e.key === "Enter" || e.key === " ") {
-              e.preventDefault();
+      {/* Compact KPI Strip: Card 1 groups counts (Toate / Emise / Primite) + Dedicated Currency Cards (RON / EUR / USD) */}
+      <div
+        className={`grid grid-cols-2 ${
+          currencyCards.length >= 4 ? "lg:grid-cols-5" : "lg:grid-cols-4"
+        } gap-2.5 tabular-nums`}
+      >
+        {/* Card 1: Toate Facturile + Emise & Primite grupate */}
+        <div className="apple-surface px-2.5 min-[380px]:px-3.5 py-2.5 flex flex-col justify-between gap-2 min-w-0 select-none">
+          <div
+            role="button"
+            tabIndex={0}
+            onClick={() => {
               setTypeFilter("all");
               setPage(1);
-            }
-          }}
-          className="apple-surface outline-none px-3.5 py-2.5 flex flex-col justify-start gap-1 transition-all hover:shadow-sm cursor-pointer select-none min-w-0"
-        >
-          <span className="text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
-            Toate facturile
-          </span>
-          <div className="flex items-baseline gap-1.5">
-            <span className="text-[17px] sm:text-[18px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-[-0.02em] leading-tight">
-              {allRows.length}
+            }}
+            onKeyDown={e => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                setTypeFilter("all");
+                setPage(1);
+              }
+            }}
+            className="outline-none cursor-pointer flex flex-col gap-0.5 min-w-0"
+          >
+            <span className="text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
+              Toate facturile
             </span>
-            {readCounts.unread > 0 && (
-              <span className="text-[11px] font-semibold text-[#0071e3] dark:text-[#64d2ff]">
-                ({readCounts.unread} noi)
+            <div className="flex items-baseline gap-1.5 min-w-0">
+              <span className="text-[18px] sm:text-[20px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-[-0.02em] leading-tight">
+                {allRows.length}
               </span>
-            )}
+              {readCounts.unread > 0 && (
+                <span className="text-[11px] font-semibold text-[#0071e3] dark:text-[#64d2ff] truncate">
+                  ({readCounts.unread} noi)
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 min-[370px]:grid-cols-2 gap-1.5 min-w-0">
+            <button
+              type="button"
+              onClick={() => {
+                setTypeFilter(typeFilter === "emis" ? "all" : "emis");
+                setPage(1);
+              }}
+              style={
+                typeFilter === "emis"
+                  ? { backgroundColor: "var(--tenant-theme-color, #0071e3)" }
+                  : undefined
+              }
+              className={`px-2 py-1 rounded-lg text-[11px] font-semibold flex items-center justify-between gap-1 min-w-0 transition-all cursor-pointer touch-manipulation ${
+                typeFilter === "emis"
+                  ? "text-white shadow-2xs"
+                  : "bg-black/[0.04] hover:bg-black/[0.07] text-[#3a3a3c] dark:bg-white/[0.06] dark:hover:bg-white/[0.11] dark:text-[#ebebf5]"
+              }`}
+            >
+              <span className="truncate">Emise</span>
+              <span className="font-bold shrink-0">{counts.emis}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setTypeFilter(typeFilter === "primit" ? "all" : "primit");
+                setPage(1);
+              }}
+              style={
+                typeFilter === "primit"
+                  ? { backgroundColor: "var(--tenant-theme-color, #0071e3)" }
+                  : undefined
+              }
+              className={`px-2 py-1 rounded-lg text-[11px] font-semibold flex items-center justify-between gap-1 min-w-0 transition-all cursor-pointer touch-manipulation ${
+                typeFilter === "primit"
+                  ? "text-white shadow-2xs"
+                  : "bg-black/[0.04] hover:bg-black/[0.07] text-[#3a3a3c] dark:bg-white/[0.06] dark:hover:bg-white/[0.11] dark:text-[#ebebf5]"
+              }`}
+            >
+              <span className="truncate">Primite</span>
+              <span className="font-bold shrink-0">{counts.primit}</span>
+            </button>
           </div>
         </div>
 
-        {/* Card 2: Facturi Emise */}
-        <div
-          role="button"
-          tabIndex={0}
-          onClick={() => {
-            setTypeFilter(typeFilter === "emis" ? "all" : "emis");
-            setPage(1);
-          }}
-          onKeyDown={e => {
-            if (e.key === "Enter" || e.key === " ") {
-              e.preventDefault();
-              setTypeFilter(typeFilter === "emis" ? "all" : "emis");
-              setPage(1);
-            }
-          }}
-          className="apple-surface outline-none px-3.5 py-2.5 flex flex-col justify-start gap-1 transition-all hover:shadow-sm cursor-pointer select-none min-w-0"
-        >
-          <span className="text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
-            Facturi emise
-          </span>
-          <span className="text-[17px] sm:text-[18px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-[-0.02em] leading-tight">
-            {counts.emis}
-          </span>
-        </div>
-
-        {/* Card 3: Facturi Primite */}
-        <div
-          role="button"
-          tabIndex={0}
-          onClick={() => {
-            setTypeFilter(typeFilter === "primit" ? "all" : "primit");
-            setPage(1);
-          }}
-          onKeyDown={e => {
-            if (e.key === "Enter" || e.key === " ") {
-              e.preventDefault();
-              setTypeFilter(typeFilter === "primit" ? "all" : "primit");
-              setPage(1);
-            }
-          }}
-          className="apple-surface outline-none px-3.5 py-2.5 flex flex-col justify-start gap-1 transition-all hover:shadow-sm cursor-pointer select-none min-w-0"
-        >
-          <span className="text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
-            Facturi primite
-          </span>
-          <span className="text-[17px] sm:text-[18px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-[-0.02em] leading-tight">
-            {counts.primit}
-          </span>
-        </div>
-
-        {/* Card 4: Valoare Totală — fiecare monedă pe propriul rând vertical, fără trunchiere și fără semnul + */}
-        <div className="apple-surface px-3.5 py-2.5 flex flex-col justify-start gap-1 min-w-0">
-          <span className="text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
-            {typeFilter === "emis"
-              ? "Valoare facturi emise"
-              : typeFilter === "primit"
-                ? "Valoare facturi primite"
-                : filteredTotals.isFiltered
-                  ? "Valoare totală (filtrat)"
-                  : "Valoare totală"}
-          </span>
-          <div className="flex flex-col gap-0.5 min-w-0">
-            {filteredTotals.entries.length === 0 ? (
-              <div className="text-[16px] sm:text-[17px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-[-0.02em] leading-tight">
-                0,00 RON
+        {/* Cards 2..N: Dedicated Currency Cards (RON, EUR, USD) */}
+        {currencyCards.map(card => {
+          const isCurrActive = currencyFilter === card.currency;
+          const FlagComp =
+            card.currency === "RON"
+              ? RoFlag
+              : card.currency === "EUR"
+                ? EuFlag
+                : card.currency === "USD"
+                  ? UsFlag
+                  : card.currency === "GBP"
+                    ? GbFlag
+                    : null;
+          return (
+            <div
+              key={card.currency}
+              role="button"
+              tabIndex={0}
+              onClick={() => {
+                setCurrencyFilter(isCurrActive ? "all" : card.currency);
+                setPage(1);
+              }}
+              onKeyDown={e => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  setCurrencyFilter(isCurrActive ? "all" : card.currency);
+                  setPage(1);
+                }
+              }}
+              className={`apple-surface outline-none px-2.5 min-[380px]:px-3.5 py-2.5 flex flex-col justify-between gap-1.5 transition-all hover:shadow-sm cursor-pointer select-none min-w-0 ${
+                isCurrActive
+                  ? "ring-2 ring-[var(--tenant-theme-color,#0071e3)]"
+                  : ""
+              }`}
+            >
+              <div className="flex items-center justify-between gap-1 min-w-0">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d] min-w-0">
+                  {FlagComp && (
+                    <FlagComp className="w-3.5 h-2.5 rounded-[2px] shrink-0 shadow-2xs" />
+                  )}
+                  <span className="truncate">
+                    <span className="hidden min-[370px]:inline">Total </span>
+                    {card.currency}
+                  </span>
+                </span>
+                <span className="text-[10.5px] font-medium text-[#8e8e93] shrink-0">
+                  {card.count}
+                  <span className="hidden min-[370px]:inline">
+                    {" "}
+                    {card.count === 1 ? "factură" : "facturi"}
+                  </span>
+                </span>
               </div>
-            ) : (
-              filteredTotals.entries.map(([curr, val], idx) => (
-                <div
-                  key={curr}
-                  className={`${
-                    idx === 0
-                      ? "text-[13.5px] min-[380px]:text-[15.5px] sm:text-[17px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7]"
-                      : "text-[12.5px] min-[380px]:text-[13px] sm:text-[13.5px] font-semibold text-[#3a3a3c] dark:text-[#d1d1d6]"
-                  } tracking-[-0.015em] leading-tight truncate`}
-                  title={formatCurrency(val, (curr as Currency) || "RON")}
-                >
-                  {formatCurrency(val, (curr as Currency) || "RON")}
-                </div>
-              ))
-            )}
-          </div>
-        </div>
+
+              <div
+                className="text-[13.5px] min-[370px]:text-[16.5px] sm:text-[18.5px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-[-0.022em] leading-tight truncate"
+                title={formatCurrency(card.total, card.currency as Currency)}
+              >
+                {formatCurrency(card.total, card.currency as Currency)}
+              </div>
+
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-0.5 sm:gap-2 text-[10.5px] text-[#6e6e73] dark:text-[#98989d] min-w-0">
+                {typeFilter === "emis" ? (
+                  <span className="truncate text-emerald-600 dark:text-emerald-400 font-medium">
+                    Emise ({card.emisCount})
+                  </span>
+                ) : typeFilter === "primit" ? (
+                  <span className="truncate font-medium">
+                    Primite ({card.primitCount})
+                  </span>
+                ) : (
+                  <>
+                    <span className="flex items-center justify-between sm:inline gap-1 min-w-0">
+                      <span>Emise:</span>{" "}
+                      <span className="font-semibold text-emerald-600 dark:text-emerald-400 truncate">
+                        {card.emis.toLocaleString("ro-RO", {
+                          minimumFractionDigits: 2,
+                          maximumFractionDigits: 2,
+                        })}
+                      </span>
+                    </span>
+                    <span className="flex items-center justify-between sm:inline gap-1 min-w-0">
+                      <span>Primite:</span>{" "}
+                      <span className="font-semibold text-[#3a3a3c] dark:text-[#d1d1d6] truncate">
+                        {card.primit.toLocaleString("ro-RO", {
+                          minimumFractionDigits: 2,
+                          maximumFractionDigits: 2,
+                        })}
+                      </span>
+                    </span>
+                  </>
+                )}
+              </div>
+            </div>
+          );
+        })}
       </div>
 
       {/* Single-Row Unified Toolbar on Desktop + Comfortable Search & Dropdowns on Mobile */}
