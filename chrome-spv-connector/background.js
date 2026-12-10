@@ -10,12 +10,17 @@ const APP_TAB_PATTERNS = [
   "http://localhost:3000/*",
   "http://127.0.0.1:3000/*",
   "https://refactura.up.railway.app/*",
+  "https://facturaspv.ro/*",
+  "https://*.facturaspv.ro/*",
 ];
 
 const ALLOWED_APP_ORIGINS = new Set([
   "http://localhost:3000",
   "http://127.0.0.1:3000",
   "https://refactura.up.railway.app",
+  "https://facturaspv.ro",
+  "https://www.facturaspv.ro",
+  "https://app.facturaspv.ro",
 ]);
 
 function isTrustedAppSender(sender) {
@@ -24,7 +29,10 @@ function isTrustedAppSender(sender) {
   if (!tabUrl) return false;
   try {
     const parsed = new URL(tabUrl);
-    return ALLOWED_APP_ORIGINS.has(parsed.origin);
+    return (
+      ALLOWED_APP_ORIGINS.has(parsed.origin) ||
+      (parsed.protocol === "https:" && parsed.hostname.endsWith(".facturaspv.ro"))
+    );
   } catch {
     return false;
   }
@@ -87,6 +95,10 @@ async function reinjectAppBridgeTabs() {
 }
 
 chrome.runtime.onInstalled.addListener(() => {
+  reinjectAppBridgeTabs();
+});
+
+chrome.runtime.onStartup?.addListener(() => {
   reinjectAppBridgeTabs();
 });
 
@@ -208,6 +220,38 @@ async function readListJsonFromTab(tabId) {
   });
 
   return results?.[0]?.result || { parsed: null, isHangupPage: false, preview: "" };
+}
+
+async function fetchExplicitCifMessagesInTab(tabId, zile, cif) {
+  if (!tabId || !cif) return [];
+  try {
+    const results = await chrome.scripting.executeScript({
+      target: { tabId },
+      args: [Number(zile) || 60, String(cif)],
+      func: async (z, targetCifArg) => {
+        try {
+          const url = `https://webserviced.anaf.ro/SPVWS2/rest/listaMesaje?zile=${encodeURIComponent(
+            String(z)
+          )}&cif=${encodeURIComponent(targetCifArg)}`;
+          const resp = await fetch(url, {
+            credentials: "include",
+            cache: "no-store",
+          });
+          if (!resp.ok) return [];
+          const txt = await resp.text();
+          const trimmed = (txt || "").trim();
+          if (!trimmed.startsWith("{")) return [];
+          const parsed = JSON.parse(trimmed);
+          return Array.isArray(parsed?.mesaje) ? parsed.mesaje : [];
+        } catch {
+          return [];
+        }
+      },
+    });
+    return Array.isArray(results?.[0]?.result) ? results[0].result : [];
+  } catch {
+    return [];
+  }
 }
 
 async function downloadDocumentInTab(tabId, messageId) {
@@ -607,7 +651,14 @@ async function handleSpvSync(msg, appTabId, appWindowId) {
       allowedCifs = getAllowedCifs(listData);
     }
 
-    if (listData.eroare) {
+    // Also query SPVWS2 explicitly with &cif=<targetCif> in the authenticated session so personal CNP or multi-CUI messages omitted from the unfiltered list are always included
+    const explicitCifMessages = await fetchExplicitCifMessagesInTab(
+      workerTabId,
+      zileUsed,
+      targetCif
+    );
+
+    if (listData.eroare && explicitCifMessages.length === 0) {
       const errText = String(listData.eroare);
       if (allowedCifs.includes(targetCif)) {
         await setStoredLastCifs(allowedCifs);
@@ -626,6 +677,7 @@ async function handleSpvSync(msg, appTabId, appWindowId) {
             rawTotal: 0,
             matchedTotal: 0,
             zileUsed,
+            allowedCifs,
           },
         });
       }
@@ -636,24 +688,88 @@ async function handleSpvSync(msg, appTabId, appWindowId) {
           rawTotal: 0,
           matchedTotal: 0,
           zileUsed,
+          allowedCifs,
         },
       });
     }
 
-    const allMessages = Array.isArray(listData.mesaje) ? listData.mesaje : [];
+    const baseMessages = Array.isArray(listData?.mesaje) ? listData.mesaje : [];
+    const mergedById = new Map();
+    for (const m of baseMessages) {
+      const key = m?.id ? String(m.id) : JSON.stringify(m);
+      mergedById.set(key, { ...m, _fromExplicitCifQuery: false });
+    }
+    for (const m of explicitCifMessages) {
+      const key = m?.id ? String(m.id) : JSON.stringify(m);
+      const prev = mergedById.get(key);
+      mergedById.set(key, { ...(prev || {}), ...m, _fromExplicitCifQuery: true });
+    }
+    const allMessages = Array.from(mergedById.values());
+
     const targetCifBoundaryRe = new RegExp(
       `(?:^|\\D)(?:RO)?${escapeRegExp(targetCif)}(?:$|\\D)`,
       "i"
     );
+    const otherAllowedCifs = allowedCifs.filter((c) => c && c !== targetCif);
+    const otherCifRegexes = otherAllowedCifs.map(
+      (oc) => new RegExp(`(?:^|\\D)(?:RO)?${escapeRegExp(oc)}(?:$|\\D)`, "i")
+    );
+    const isTargetPersonalCnp = /^\d{13}$/.test(targetCif);
+    const certHolderCnp = normalizeCif(listData?.cnp);
+
+    const unmatchedItems = [];
     const matched = allMessages.filter((m) => {
       const msgCif = normalizeCif(m?.cif || m?.cnp || m?.cui);
       const detaliiText = String(m?.detalii || "");
       const tipUpper = String(m?.tip || "")
         .toUpperCase()
         .trim();
-      const matchesTarget =
-        msgCif === targetCif || (!msgCif && targetCifBoundaryRe.test(detaliiText));
-      return matchesTarget && !E_FACTURA_TIPS.has(tipUpper);
+
+      if (E_FACTURA_TIPS.has(tipUpper)) {
+        unmatchedItems.push({
+          id: String(m?.id || ""),
+          tip: tipUpper,
+          cif: msgCif || "-",
+          data: String(m?.data_creare || ""),
+          reason: "efactura_tab",
+        });
+        return false;
+      }
+
+      const mentionsOtherCif = otherCifRegexes.some((re) => re.test(detaliiText));
+
+      let matchesTarget = false;
+      if (msgCif) {
+        matchesTarget = msgCif === targetCif;
+      } else if (targetCifBoundaryRe.test(detaliiText)) {
+        matchesTarget = true;
+      } else if (m?._fromExplicitCifQuery && !mentionsOtherCif) {
+        matchesTarget = true;
+      } else if (
+        !mentionsOtherCif &&
+        allowedCifs.length === 1 &&
+        allowedCifs[0] === targetCif
+      ) {
+        matchesTarget = true;
+      } else if (
+        !mentionsOtherCif &&
+        isTargetPersonalCnp &&
+        (certHolderCnp === targetCif || allowedCifs.includes(targetCif))
+      ) {
+        // Personal SPV messages (informări / notificări / comunicări PF) sent to the certificate titular without an explicit company CIF
+        matchesTarget = true;
+      }
+
+      if (!matchesTarget) {
+        unmatchedItems.push({
+          id: String(m?.id || ""),
+          tip: tipUpper,
+          cif: msgCif || "-",
+          data: String(m?.data_creare || ""),
+          reason: msgCif ? "other_cif" : "no_cif_match",
+        });
+      }
+      return matchesTarget;
     });
 
     if (
@@ -760,8 +876,11 @@ async function handleSpvSync(msg, appTabId, appWindowId) {
       certSerial: listData.serial ? String(listData.serial) : null,
       diagnostics: {
         rawTotal: allMessages.length,
+        explicitCifCount: explicitCifMessages.length,
         matchedTotal: matched.length,
         zileUsed,
+        allowedCifs,
+        unmatchedItems: unmatchedItems.slice(0, 25),
       },
     });
   } finally {

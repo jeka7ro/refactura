@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Factura/SPV — Conector Certificat USB ANAF",
   "description": "Conecteaza certificatul digital USB din Chrome la serviciul webserviced.anaf.ro/SPVWS2 pentru descarcarea automata a documentelor oficiale PDF/ZIP semnate de ANAF.",
-  "version": "1.5.1",
+  "version": "1.5.2",
   "incognito": "spanning",
   "permissions": ["tabs", "scripting", "cookies", "browsingData", "storage"],
   "host_permissions": [
@@ -10,7 +10,9 @@
     "https://webserviced.anaf.ro/*",
     "http://localhost:3000/*",
     "http://127.0.0.1:3000/*",
-    "https://refactura.up.railway.app/*"
+    "https://refactura.up.railway.app/*",
+    "https://facturaspv.ro/*",
+    "https://*.facturaspv.ro/*"
   ],
   "background": {
     "service_worker": "background.js"
@@ -20,7 +22,9 @@
       "matches": [
         "http://localhost:3000/*",
         "http://127.0.0.1:3000/*",
-        "https://refactura.up.railway.app/*"
+        "https://refactura.up.railway.app/*",
+        "https://facturaspv.ro/*",
+        "https://*.facturaspv.ro/*"
       ],
       "js": ["app-bridge.js"],
       "run_at": "document_idle"

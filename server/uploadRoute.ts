@@ -2624,9 +2624,16 @@ export function registerUploadRoute(app: Express) {
         : "-";
       const verLabel = extVersion ? String(extVersion) : "-";
       const incognitoFlag = Boolean(diagnostics?.incognitoPopup);
+      const explicitCifCount = Number(diagnostics?.explicitCifCount || 0);
+      const unmatchedSummary = Array.isArray(diagnostics?.unmatchedItems)
+        ? diagnostics.unmatchedItems
+            .slice(0, 12)
+            .map((u: any) => `${u.id}:${u.tip}:${u.cif}:${u.reason}`)
+            .join(";")
+        : "";
 
       console.log(
-        `[SPV USB Connector] tenant=${tenantId} ver=${verLabel} incognito=${incognitoFlag} ok=${Boolean(ok)} raw=${rawTotal} matched=${Number(matchedTotal || 0)} downloaded=${Number(downloaded || 0)} alreadySaved=${Number(alreadySaved || 0)} failed=${Number(failed || 0)} zile=${zileUsed} allowed=${allowed}${emptyNotice ? ` notice=${String(emptyNotice).slice(0, 120)}` : ""}${error ? ` err=${String(error).slice(0, 180)}` : ""}`
+        `[SPV USB Connector] tenant=${tenantId} ver=${verLabel} incognito=${incognitoFlag} ok=${Boolean(ok)} raw=${rawTotal} explicitCif=${explicitCifCount} matched=${Number(matchedTotal || 0)} downloaded=${Number(downloaded || 0)} alreadySaved=${Number(alreadySaved || 0)} failed=${Number(failed || 0)} zile=${zileUsed} allowed=${allowed}${unmatchedSummary ? ` skipped=[${unmatchedSummary}]` : ""}${emptyNotice ? ` notice=${String(emptyNotice).slice(0, 120)}` : ""}${error ? ` err=${String(error).slice(0, 180)}` : ""}`
       );
       res.json({ ok: true });
     } catch (err: any) {

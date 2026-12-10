@@ -1,5 +1,16 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-10 18:02 — Upgrade Conector USB SPV la `v1.5.2`: interogare explicită `&cif=<CNP/CUI>`, preluare mesaje personale PF fără câmp `cif` în `SPVWS2` și permisiuni pentru `facturaspv.ro`
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **Cauza rădăcină:** Logul live al conectorului pe profilul PF `Cazmal Eugeniu` (`CNP 1801102430126`, `tenantId = 10`) arăta `raw=13 matched=9 downloaded=0` (`allowed=1801102430126,28633533`): extensia `chrome-spv-connector` `v1.5.1` apela `SPVWS2/rest/listaMesaje?zile=60` fără parametrul `&cif=1801102430126` și filtra mesajele personale ale titularului PF unde ANAF lasă câmpul `m.cif` gol și nu repetă CNP-ul de 13 cifre în `detalii`. În plus, `manifest.json` nu includea domeniul de producție `https://facturaspv.ro/*`.
+  - **Rezoluție (`chrome-spv-connector/{manifest.json,background.js,app-bridge.js}`, `client/src/pages/SpvHub.tsx`, `server/spvPortalSync.ts`, `server/uploadRoute.ts`):**
+    - Actualizat conectorul la `v1.5.2` (cu auto-reload automat din `SpvHub.tsx`), adăugat `https://facturaspv.ro/*` și `https://*.facturaspv.ro/*`, interogare dublă unificată în sesiunea autentificată (`listaMesaje?zile=60` + `listaMesaje?zile=60&cif=<CNP/CUI>`) și potrivire a mesajelor personale PF fără `m.cif` adresate titularului certificatului (excluzând orice mesaj care menționează alt CUI de firmă de pe stick).
+    - Salvare persistentă și în `stored_files` (`saveStoredFile`) la descărcarea documentelor SPV + afișare transparentă a eventualelor erori USB la apăsarea `Sync SPV`.
+- **Fișiere:** `chrome-spv-connector/manifest.json`, `chrome-spv-connector/app-bridge.js`, `chrome-spv-connector/background.js`, `client/src/pages/SpvHub.tsx`, `server/spvPortalSync.ts`, `server/uploadRoute.ts`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `node --check` pe extensie, validare JSON `manifest.json`, `npx tsc --noEmit` (`0` erori) și `npm run build` (`0` erori).
+
 ### 2026-12-10 17:01 — Grupare contoare `Toate / Emise / Primite` în primul card KPI și carduri dedicate per valută (`Total RON`, `Total EUR`, `Total USD`) în `Facturi`
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

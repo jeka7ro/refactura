@@ -1,5 +1,5 @@
 (() => {
-  const EXTENSION_VERSION = "1.5.1";
+  const EXTENSION_VERSION = "1.5.2";
   const APP_SOURCE = "smart-invoice-app";
   const EXT_SOURCE = "smart-invoice-extension";
 

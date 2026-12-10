@@ -176,7 +176,7 @@ export default function SpvHub() {
       if (detected) {
         setConnectorVersion(detected);
         setConnectorReady(true);
-        if (detected === "1.5.0" && !hasAutoReloadedExtRef.current) {
+        if (detected < "1.5.2" && !hasAutoReloadedExtRef.current) {
           hasAutoReloadedExtRef.current = true;
           window.postMessage(
             { source: "smart-invoice-app", type: "SPV_CONNECTOR_RELOAD" },
@@ -294,16 +294,20 @@ export default function SpvHub() {
         invRes.status === "fulfilled" ? invRes.value?.imported || 0 : 0;
       const usbDownloaded = Number(usbOutcome?.downloaded || 0);
 
-      if (msgRes.status === "rejected" && invRes.status === "rejected" && !usbOutcome?.ok) {
-        if (!usbOutcome?.error) {
-          toast.error(
-            msgRes.reason?.message || "Eroare la sincronizarea cu ANAF."
-          );
-        }
+      if (usbOutcome && !usbOutcome.ok && usbOutcome.error) {
+        toast.error(usbOutcome.error);
+      } else if (msgRes.status === "rejected" && invRes.status === "rejected" && !usbOutcome?.ok) {
+        toast.error(
+          msgRes.reason?.message || "Eroare la sincronizarea cu ANAF."
+        );
       } else if (usbDownloaded > 0) {
         toast.success(`Actualizat din SPV (${usbDownloaded} documente noi).`);
       } else if (importedInvoices > 0) {
         toast.success(`Actualizat din SPV (${importedInvoices} facturi noi).`);
+      } else if (!connectorReady) {
+        toast.info(
+          "Mesajele e-Factura OAuth sunt la zi. Pentru mesajele și notificările din portalul SPV (CNP / Declarații), folosește butonul Stick USB sau Încarcă."
+        );
       } else if (!usbOutcome || usbOutcome.ok) {
         toast.success("Datele din SPV au fost actualizate.");
       }

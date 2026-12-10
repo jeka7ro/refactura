@@ -2,6 +2,7 @@ import fs from "fs";
 import path from "path";
 import AdmZip from "adm-zip";
 import { sql } from "drizzle-orm";
+import { saveStoredFile } from "./fileStore";
 
 export interface SyncPortalResult {
   success: boolean;
@@ -91,8 +92,24 @@ export async function saveRealSpvDocument(
     };
   }
 
-  const isPdf = rawBuf.slice(0, 5).toString("utf8") === "%PDF-";
-  const isZip = rawBuf.slice(0, 4).toString("hex") === "504b0304";
+  // Trim any leading ASCII whitespace before checking %PDF- / PK ZIP magic bytes
+  let cleanRawBuf = rawBuf;
+  let leadIdx = 0;
+  while (
+    leadIdx < Math.min(rawBuf.length, 32) &&
+    (rawBuf[leadIdx] === 0x20 ||
+      rawBuf[leadIdx] === 0x09 ||
+      rawBuf[leadIdx] === 0x0a ||
+      rawBuf[leadIdx] === 0x0d)
+  ) {
+    leadIdx++;
+  }
+  if (leadIdx > 0) {
+    cleanRawBuf = rawBuf.subarray(leadIdx);
+  }
+
+  const isPdf = cleanRawBuf.slice(0, 5).toString("utf8") === "%PDF-";
+  const isZip = cleanRawBuf.slice(0, 4).toString("hex") === "504b0304";
   if (!isPdf && !isZip) {
     return {
       ok: false,
@@ -116,7 +133,7 @@ export async function saveRealSpvDocument(
   const normDetalii = String(item?.detalii || "").trim();
   const safeTip = normTip.replace(/[^a-zA-Z0-9_-]/g, "_");
 
-  let finalBuf: Buffer = rawBuf;
+  let finalBuf: Buffer = cleanRawBuf;
   let finalFileName = "";
   if (isPdf) {
     const requestedBase = item?.originalFileName
@@ -127,7 +144,7 @@ export async function saveRealSpvDocument(
         ? requestedBase
         : `${safeTip}_${normAnafId}.pdf`;
   } else {
-    const zip = new AdmZip(rawBuf);
+    const zip = new AdmZip(cleanRawBuf);
     const pdfEntry = zip
       .getEntries()
       .find((e) => !e.isDirectory && e.entryName.toLowerCase().endsWith(".pdf"));
@@ -154,6 +171,12 @@ export async function saveRealSpvDocument(
   await fs.promises.writeFile(path.join(uploadDirDist, diskKey), finalBuf);
   await fs.promises.writeFile(path.join(uploadDirClient, diskKey), finalBuf).catch(() => {});
   const fileUrl = `/uploads/spv_documents/${diskKey}`;
+  await saveStoredFile({
+    tenantId,
+    fileUrl,
+    fileName: finalFileName,
+    buffer: finalBuf,
+  }).catch(() => {});
 
   const rawDepunere = String(item?.dataCreare || "").trim();
   const [sameDayRows]: any = await db.execute(
@@ -376,9 +399,14 @@ export function classifySpvCategory(tip: string, detalii: string): string {
   }
   if (
     tUpper.includes("NOTIFICARE") ||
+    tUpper.includes("INFORMARE") ||
+    tUpper.includes("COMUNICARE") ||
     tUpper.includes("SOMAT") ||
     tUpper === "ADRESE" ||
+    tUpper === "MESAJ" ||
     dUpper.includes("NOTIFICARE") ||
+    dUpper.includes("INFORMARE") ||
+    dUpper.includes("COMUNICARE") ||
     dUpper.includes("SOMATIE") ||
     dUpper.includes("SOMAȚIE") ||
     dUpper.includes("POPRIR")
