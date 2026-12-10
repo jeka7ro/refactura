@@ -1,5 +1,14 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-10 16:51 — Afișare pe rânduri verticale separate a monedelor (`RON`, `EUR`, `USD`) fără trunchiere și fără semnul `+` în cardul KPI `Valoare totală` din `Facturi` și `Proforme & Avize`
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **Cauza rădăcină:** În `AllInvoices.tsx` (`/facturi`), containerul sumelor din cardul `Valoare totală` folosea `md:flex-row` cu `shrink-0` pe valutele secundare (`+ 3.703,37 EUR`, `+ 349,38 USD`) și `truncate` pe suma principală în lei, ceea ce tăia suma principală la `50.75...` pe Desktop (ascunzând atât cifrele, cât și moneda `RON`).
+  - **Rezoluție (`client/src/pages/AllInvoices.tsx`, `client/src/pages/ProformeAvizePage.tsx`):** Eliminat `md:flex-row` / `sm:flex-row` și prefixul `+ `, afișând fiecare monedă pe propriul rând vertical complet lizibil (`50.752,76 RON`, `3.703,37 EUR`, `349,38 USD`) și adaptând titlul cardului la filtrul activ (`Valoare facturi emise` / `Valoare facturi primite` / `Valoare totală`).
+- **Fișiere:** `client/src/pages/AllInvoices.tsx`, `client/src/pages/ProformeAvizePage.tsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npm run build` (`0` erori) și verificare geometrică Playwright pe `/facturi` (`1440px`, `1280px`, `440px`, `320px`: `truncatedInCard4 = []`, `scrollWidth === clientWidth`).
+
 ### 2026-12-10 10:42 — Implementare completă a modulelor #2 (Camera AI OCR → Cuplare POS Bancă), #4 (Reconciliere Smart Multi-Factură & Diferențe Curs BNR 665/765) și #5 (Apple Passkeys Face ID / Touch ID & Roluri Granulare pe Echipă)
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

@@ -1284,19 +1284,23 @@ export default function ProformeAvizePage() {
           </span>
         </div>
 
-        {/* KPI 2: Valoare activă (stacked per currency on mobile) */}
-        <div className="apple-surface px-3.5 py-2.5 flex flex-col justify-center gap-0.5 min-w-0">
+        {/* KPI 2: Valoare activă (fiecare monedă pe propriul rând vertical) */}
+        <div className="apple-surface px-3.5 py-2.5 flex flex-col justify-start gap-1 min-w-0">
           <span className="text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
             Valoare activă
           </span>
-          <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-baseline sm:gap-x-2.5 gap-y-0.5 min-w-0">
-            {kpiStats.activeCurrencies.map(([cur, sum]) => (
-              <span
+          <div className="flex flex-col gap-0.5 min-w-0">
+            {kpiStats.activeCurrencies.map(([cur, sum], idx) => (
+              <div
                 key={cur}
-                className="text-[15px] sm:text-[17px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-[-0.02em] leading-tight truncate"
+                className={`${
+                  idx === 0
+                    ? "text-[13.5px] min-[380px]:text-[15.5px] sm:text-[17px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7]"
+                    : "text-[12.5px] min-[380px]:text-[13px] sm:text-[13.5px] font-semibold text-[#3a3a3c] dark:text-[#d1d1d6]"
+                } tracking-[-0.015em] leading-tight truncate`}
               >
                 {formatAmount(sum, cur)}
-              </span>
+              </div>
             ))}
           </div>
         </div>

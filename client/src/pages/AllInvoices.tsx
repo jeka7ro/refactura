@@ -1135,7 +1135,7 @@ export default function AllInvoices() {
               setPage(1);
             }
           }}
-          className="apple-surface outline-none px-3.5 py-2 flex flex-col justify-center gap-0.5 transition-all hover:shadow-sm cursor-pointer select-none min-w-0"
+          className="apple-surface outline-none px-3.5 py-2.5 flex flex-col justify-start gap-1 transition-all hover:shadow-sm cursor-pointer select-none min-w-0"
         >
           <span className="text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
             Toate facturile
@@ -1167,7 +1167,7 @@ export default function AllInvoices() {
               setPage(1);
             }
           }}
-          className="apple-surface outline-none px-3.5 py-2 flex flex-col justify-center gap-0.5 transition-all hover:shadow-sm cursor-pointer select-none min-w-0"
+          className="apple-surface outline-none px-3.5 py-2.5 flex flex-col justify-start gap-1 transition-all hover:shadow-sm cursor-pointer select-none min-w-0"
         >
           <span className="text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
             Facturi emise
@@ -1192,7 +1192,7 @@ export default function AllInvoices() {
               setPage(1);
             }
           }}
-          className="apple-surface outline-none px-3.5 py-2 flex flex-col justify-center gap-0.5 transition-all hover:shadow-sm cursor-pointer select-none min-w-0"
+          className="apple-surface outline-none px-3.5 py-2.5 flex flex-col justify-start gap-1 transition-all hover:shadow-sm cursor-pointer select-none min-w-0"
         >
           <span className="text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
             Facturi primite
@@ -1202,33 +1202,36 @@ export default function AllInvoices() {
           </span>
         </div>
 
-        {/* Card 4: Valoare Totală (fără echiv. BNR și fără subtexte; pe mobil monedele pe rânduri separate ca să nu trunchieze RON) */}
-        <div className="apple-surface px-3.5 py-2 flex flex-col justify-center gap-0.5 min-w-0">
+        {/* Card 4: Valoare Totală — fiecare monedă pe propriul rând vertical, fără trunchiere și fără semnul + */}
+        <div className="apple-surface px-3.5 py-2.5 flex flex-col justify-start gap-1 min-w-0">
           <span className="text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
-            Valoare totală
+            {typeFilter === "emis"
+              ? "Valoare facturi emise"
+              : typeFilter === "primit"
+                ? "Valoare facturi primite"
+                : filteredTotals.isFiltered
+                  ? "Valoare totală (filtrat)"
+                  : "Valoare totală"}
           </span>
-          <div className="flex flex-col md:flex-row md:items-baseline gap-0 md:gap-1.5 min-w-0">
+          <div className="flex flex-col gap-0.5 min-w-0">
             {filteredTotals.entries.length === 0 ? (
-              <span className="text-[17px] sm:text-[18px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-[-0.02em] leading-tight">
+              <div className="text-[16px] sm:text-[17px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-[-0.02em] leading-tight">
                 0,00 RON
-              </span>
+              </div>
             ) : (
-              <>
-                <span className="text-[15.5px] sm:text-[18px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-[-0.02em] leading-tight truncate">
-                  {formatCurrency(
-                    filteredTotals.entries[0][1],
-                    (filteredTotals.entries[0][0] as Currency) || "RON"
-                  )}
-                </span>
-                {filteredTotals.entries.slice(1).map(([curr, val]) => (
-                  <span
-                    key={curr}
-                    className="text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d] leading-tight truncate shrink-0"
-                  >
-                    + {formatCurrency(val, (curr as Currency) || "EUR")}
-                  </span>
-                ))}
-              </>
+              filteredTotals.entries.map(([curr, val], idx) => (
+                <div
+                  key={curr}
+                  className={`${
+                    idx === 0
+                      ? "text-[13.5px] min-[380px]:text-[15.5px] sm:text-[17px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7]"
+                      : "text-[12.5px] min-[380px]:text-[13px] sm:text-[13.5px] font-semibold text-[#3a3a3c] dark:text-[#d1d1d6]"
+                  } tracking-[-0.015em] leading-tight truncate`}
+                  title={formatCurrency(val, (curr as Currency) || "RON")}
+                >
+                  {formatCurrency(val, (curr as Currency) || "RON")}
+                </div>
+              ))
             )}
           </div>
         </div>
