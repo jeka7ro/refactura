@@ -90,6 +90,14 @@ export default function AccountantPortal() {
     }
   });
 
+  // Asigură că niciun overflow rezidual de la modale anterioare nu blochează scroll-ul pe pagina publică a portalului
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    document.body.style.removeProperty("overflow");
+    document.body.style.removeProperty("pointer-events");
+    document.body.removeAttribute("data-scroll-locked");
+  }, []);
+
   // Re-hidratare automată a token-ului de sesiune dacă router-ul a montat componenta
   useEffect(() => {
     if (token && !sessionToken && typeof window !== "undefined") {
@@ -1359,7 +1367,10 @@ export default function AccountantPortal() {
       {/* ZONA PRINCIPALĂ DE CONȚINUT */}
       <div className="flex-1 flex flex-col min-w-0">
         {/* Bara Mobilă (sub md:) */}
-        <div className="md:hidden bg-white/90 dark:bg-[#18181a] backdrop-blur-xl border-b border-black/[0.06] dark:border-white/[0.08] px-3 py-2.5 space-y-2 min-w-0">
+        <div
+          className="md:hidden bg-white/90 dark:bg-[#18181a] backdrop-blur-xl border-b border-black/[0.06] dark:border-white/[0.08] px-3 pb-2.5 space-y-2 min-w-0"
+          style={{ paddingTop: "calc(env(safe-area-inset-top, 0px) + 10px)" }}
+        >
           <div className="flex items-center justify-between gap-2 min-w-0">
             <div className="min-w-0 flex-1">
               <div className="text-[13px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] truncate">

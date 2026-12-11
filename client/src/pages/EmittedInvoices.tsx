@@ -133,6 +133,7 @@ export default function EmittedInvoices() {
     name: string;
     cui: string | null;
     focusInvoiceId?: number;
+    focusDocKey?: string;
   } | null>(null);
   const [page, setPage] = useState(1);
   const [rowsPerPage, setRowsPerPage] = usePersistentRowsPerPage("emitted_invoices", 15);
@@ -1043,6 +1044,49 @@ export default function EmittedInvoices() {
                             <Download className="w-3.5 h-3.5" />
                           </button>
 
+                          {row._source !== "archive" && (
+                            <button
+                              type="button"
+                              aria-label="Trimite pe WhatsApp"
+                              title="Trimite pe WhatsApp"
+                              onClick={() =>
+                                setWhatsappTarget({
+                                  docId: row.id,
+                                  docNumber: row.number,
+                                  clientId: row.clientId || null,
+                                  clientName: row.clientName || "Client",
+                                  clientCUI: row.clientCUI || row.clientCui || null,
+                                  isOverdue: row.status === "overdue",
+                                })
+                              }
+                              className="w-8 h-8 rounded-full apple-btn-glass text-emerald-600 dark:text-emerald-400 flex items-center justify-center transition-colors cursor-pointer touch-manipulation"
+                            >
+                              <MessageCircle className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            aria-label="Portal Client Self-Service"
+                            title="Portal Client Self-Service"
+                            onClick={() =>
+                              setPortalClientTarget({
+                                id: getClientId(row) || row.clientId || null,
+                                name: row.clientName || "Client",
+                                cui: row.clientCUI || row.clientCui || null,
+                                focusInvoiceId:
+                                  row._source !== "archive" ? row.id : undefined,
+                                focusDocKey:
+                                  row._source === "archive"
+                                    ? `archive-${row.id}`
+                                    : `emitted-${row.id}`,
+                              })
+                            }
+                            className="w-8 h-8 rounded-full apple-btn-glass text-[#3a3a3c] dark:text-[#ebebf5] flex items-center justify-center transition-colors cursor-pointer touch-manipulation"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                          </button>
+
                           {row._source !== "archive" &&
                             !isExternalInvoice(row) &&
                             (!row.spvStatus ||
@@ -1395,44 +1439,47 @@ export default function EmittedInvoices() {
                         </button>
 
                         {row._source !== "archive" && (
-                          <>
-                            <button
-                              type="button"
-                              aria-label="Trimite pe WhatsApp"
-                              title="Trimite pe WhatsApp"
-                              onClick={() =>
-                                setWhatsappTarget({
-                                  docId: row.id,
-                                  docNumber: row.number,
-                                  clientId: row.clientId || null,
-                                  clientName: row.clientName || "Client",
-                                  clientCUI: row.clientCUI || row.clientCui || null,
-                                  isOverdue: row.status === "overdue",
-                                })
-                              }
-                              className="w-8 h-8 rounded-full apple-btn-glass text-emerald-600 dark:text-emerald-400 flex items-center justify-center transition-colors cursor-pointer"
-                            >
-                              <MessageCircle className="w-3.5 h-3.5" />
-                            </button>
-
-                            <button
-                              type="button"
-                              aria-label="Portal Client Self-Service"
-                              title="Portal Client Self-Service"
-                              onClick={() =>
-                                setPortalClientTarget({
-                                  id: row.clientId || null,
-                                  name: row.clientName || "Client",
-                                  cui: row.clientCUI || row.clientCui || null,
-                                  focusInvoiceId: row.id,
-                                })
-                              }
-                              className="w-8 h-8 rounded-full apple-btn-glass text-[#3a3a3c] dark:text-[#ebebf5] flex items-center justify-center transition-colors cursor-pointer"
-                            >
-                              <ExternalLink className="w-3.5 h-3.5" />
-                            </button>
-                          </>
+                          <button
+                            type="button"
+                            aria-label="Trimite pe WhatsApp"
+                            title="Trimite pe WhatsApp"
+                            onClick={() =>
+                              setWhatsappTarget({
+                                docId: row.id,
+                                docNumber: row.number,
+                                clientId: row.clientId || null,
+                                clientName: row.clientName || "Client",
+                                clientCUI: row.clientCUI || row.clientCui || null,
+                                isOverdue: row.status === "overdue",
+                              })
+                            }
+                            className="w-8 h-8 rounded-full apple-btn-glass text-emerald-600 dark:text-emerald-400 flex items-center justify-center transition-colors cursor-pointer"
+                          >
+                            <MessageCircle className="w-3.5 h-3.5" />
+                          </button>
                         )}
+
+                        <button
+                          type="button"
+                          aria-label="Portal Client Self-Service"
+                          title="Portal Client Self-Service"
+                          onClick={() =>
+                            setPortalClientTarget({
+                              id: getClientId(row) || row.clientId || null,
+                              name: row.clientName || "Client",
+                              cui: row.clientCUI || row.clientCui || null,
+                              focusInvoiceId:
+                                row._source !== "archive" ? row.id : undefined,
+                              focusDocKey:
+                                row._source === "archive"
+                                  ? `archive-${row.id}`
+                                  : `emitted-${row.id}`,
+                            })
+                          }
+                          className="w-8 h-8 rounded-full apple-btn-glass text-[#3a3a3c] dark:text-[#ebebf5] flex items-center justify-center transition-colors cursor-pointer"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                        </button>
 
                         {row._source !== "archive" &&
                           !isExternalInvoice(row) &&
@@ -1866,6 +1913,7 @@ export default function EmittedInvoices() {
             : null
         }
         focusInvoiceId={portalClientTarget?.focusInvoiceId}
+        focusDocKey={portalClientTarget?.focusDocKey}
       />
     </div>
   );

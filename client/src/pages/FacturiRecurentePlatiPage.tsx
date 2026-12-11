@@ -9,6 +9,7 @@ import {
   Copy,
   CreditCard,
   Download,
+  ExternalLink,
   FileCode2,
   FileSpreadsheet,
   Loader2,
@@ -34,6 +35,10 @@ import {
   type RecurringBillingFrequency,
 } from "@shared/clientRecurringProducts";
 import InvoicePartialPaymentsModal from "@/components/InvoicePartialPaymentsModal";
+import {
+  ClientPortalShareModal,
+  type ClientPortalShareTarget,
+} from "@/components/ClientPortalShareModal";
 import { Switch } from "@/components/ui/switch";
 import {
   Select,
@@ -299,6 +304,9 @@ export default function FacturiRecurentePlatiPage() {
     total: number;
     currency: string;
   } | null>(null);
+  const [portalClientTarget, setPortalClientTarget] = useState<
+    (ClientPortalShareTarget & { focusInvoiceId?: number }) | null
+  >(null);
 
   const [supplierQrTarget, setSupplierQrTarget] = useState<{
     id: number;
@@ -2172,6 +2180,24 @@ export default function FacturiRecurentePlatiPage() {
                           <button
                             type="button"
                             onClick={() =>
+                              setPortalClientTarget({
+                                id: inv.clientId || null,
+                                name: inv.clientName || "Client",
+                                cui: inv.clientCUI || null,
+                                email: inv.clientEmail || null,
+                                focusInvoiceId: inv.id,
+                              })
+                            }
+                            title="Portal Client Self-Service"
+                            aria-label="Portal Client Self-Service"
+                            className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer touch-manipulation"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() =>
                               setPartialModalTarget({
                                 targetType: "emitted",
                                 targetId: inv.id,
@@ -2300,6 +2326,24 @@ export default function FacturiRecurentePlatiPage() {
                           </td>
                           <td className="py-3 px-4">
                             <div className="flex items-center justify-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPortalClientTarget({
+                                    id: inv.clientId || null,
+                                    name: inv.clientName || "Client",
+                                    cui: inv.clientCUI || null,
+                                    email: inv.clientEmail || null,
+                                    focusInvoiceId: inv.id,
+                                  })
+                                }
+                                title="Portal Client Self-Service"
+                                aria-label="Portal Client Self-Service"
+                                className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer"
+                              >
+                                <ExternalLink className="w-3.5 h-3.5" />
+                              </button>
+
                               <button
                                 type="button"
                                 onClick={() =>
@@ -4373,6 +4417,15 @@ export default function FacturiRecurentePlatiPage() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      <ClientPortalShareModal
+        open={Boolean(portalClientTarget)}
+        onOpenChange={(open) => {
+          if (!open) setPortalClientTarget(null);
+        }}
+        client={portalClientTarget}
+        focusInvoiceId={portalClientTarget?.focusInvoiceId}
+      />
     </div>
   );
 }

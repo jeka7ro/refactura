@@ -109,219 +109,173 @@ function parseXmlNumber(node: any, fallback = 0): number {
 
 
 
-export function registerPdfRoute(app: any) {
-  const router = Router();
-  // Securitate: toate PDF-urile cer autentificare și aparțin firmei utilizatorului
-  router.use(requirePdfAccess);
-
-  // GET /api/pdf/contract/:id?download=1 — Contract comercial / Act Adițional PDF
-  router.get("/contract/:id", async (req: Request, res: Response) => {
-    try {
-      const id = parseInt(req.params.id, 10);
-      if (isNaN(id) || id <= 0) {
-        res.status(400).json({ error: "ID contract invalid." });
-        return;
-      }
-      const tenantId = resolveRequestTenant(req);
-      if (!tenantId) {
-        res.status(401).json({ error: "Sesiune invalidă." });
-        return;
-      }
-      const db = await getDb();
-      if (!db) {
-        res.status(500).json({ error: "Baza de date nu este disponibilă." });
-        return;
-      }
-      const { generateContractOrAddendumPdfBuffer } = await import(
-        "./tariffContractAddendumService"
-      );
-      const { buffer, filename } = await generateContractOrAddendumPdfBuffer(
-        db,
-        tenantId,
-        id
-      );
-      const isDownload = req.query.download === "1";
-      res.setHeader("Content-Type", "application/pdf");
-      res.setHeader(
-        "Content-Disposition",
-        `${isDownload ? "attachment" : "inline"}; filename="${safeHeaderFilename(filename)}"`
-      );
-      res.setHeader("Content-Length", buffer.length);
-      res.send(buffer);
-    } catch (err: any) {
-      const status =
-        err?.code === "NOT_FOUND"
-          ? 404
-          : err?.code === "FORBIDDEN"
-            ? 403
-            : 500;
-      res
-        .status(status)
-        .json({ error: err?.message || "Eroare la generarea PDF-ului." });
+export async function streamReinvoicePdfById(
+  req: Request,
+  res: Response,
+  id: number
+): Promise<void> {
+  try {
+    if (isNaN(id) || id <= 0) {
+      res.status(400).json({ error: "ID invalid" });
+      return;
     }
-  });
 
-  // GET /api/pdf/reinvoice/:id?download=1
-  // Returnează PDF ca stream. download=1 → attachment, altfel inline (previzualizare)
-  router.get("/reinvoice/:id", async (req: Request, res: Response) => {
+    const db = await getDb();
+    if (!db) {
+      res.status(500).json({ error: "DB unavailable" });
+      return;
+    }
+
+    const { reInvoices, reInvoiceLines } = await import("../drizzle/schema");
+    const { eq, and } = await import("drizzle-orm");
+
+    const [ri] = await db
+      .select()
+      .from(reInvoices)
+      .where(eq(reInvoices.id, id));
+    if (!ri) {
+      res.status(404).json({ error: "Re-factura nu a fost găsită" });
+      return;
+    }
+
+    const lines = await db
+      .select()
+      .from(reInvoiceLines)
+      .where(eq(reInvoiceLines.reInvoiceId, id));
+
+    const [tenant] = await db
+      .select()
+      .from(tenants)
+      .where(eq(tenants.id, ri.tenantId));
+    let settings: any = {};
     try {
-      const id = parseInt(req.params.id);
-      if (isNaN(id)) {
-        res.status(400).json({ error: "ID invalid" });
-        return;
-      }
+      settings = JSON.parse(tenant?.settings || "{}");
+    } catch {}
 
-      // Obținem sesiunea din cookie (dacă există) — fără auth strict pt simplitate
-      // Fetch re-invoice from DB direct
-      const db = await getDb();
-      if (!db) {
-        res.status(500).json({ error: "DB unavailable" });
-        return;
-      }
+    const isDownload = req.query.download === "1";
+    const filename = `${ri.number || `RF-${id}`}.pdf`;
 
-      // Import schema
-      const { reInvoices, reInvoiceLines } = await import("../drizzle/schema");
-      const { eq, and } = await import("drizzle-orm");
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader(
+      "Content-Disposition",
+      `${isDownload ? "attachment" : "inline"}; filename="${safeHeaderFilename(filename)}"`
+    );
 
-      const [ri] = await db
-        .select()
-        .from(reInvoices)
-        .where(eq(reInvoices.id, id));
-      if (!ri) {
-        res.status(404).json({ error: "Re-factura nu a fost găsită" });
-        return;
-      }
+    const logoBase64 = settings.logoBase64 || undefined;
+    const logoHasBackground = Boolean(settings.logoHasBackground);
+    const logoBgColor = settings.logoBgColor || "#0f172a";
+    const themeColor =
+      settings.themeColor ||
+      (settings.theme && THEME_MAP[settings.theme]) ||
+      "#2563eb";
 
-      // Fetch lines
-      const lines = await db
-        .select()
-        .from(reInvoiceLines)
-        .where(eq(reInvoiceLines.reInvoiceId, id));
+    let riClientCountry: string | null = (ri as any).clientCountry || null;
+    if (!riClientCountry && ri.clientId) {
+      const { clients } = await import("../drizzle/schema");
+      const [riClient] = await db
+        .select({ country: clients.country })
+        .from(clients)
+        .where(
+          and(eq(clients.id, ri.clientId), eq(clients.tenantId, ri.tenantId))
+        );
+      riClientCountry = riClient?.country || null;
+    }
+    const isForeign = isNonRomanianClient(riClientCountry, ri.clientCUI);
 
-      // Fetch tenant settings
-      const [tenant] = await db
-        .select()
-        .from(tenants)
-        .where(eq(tenants.id, ri.tenantId));
-      let settings: any = {};
+    const translatedLines = await Promise.all(
+      lines.map(async l => ({
+        description: l.description || "",
+        translatedDescription: isForeign
+          ? await translateProductDescription(l.description || "")
+          : undefined,
+        quantity: parseFloat(l.quantity || "1"),
+        unitPrice: parseFloat(l.unitPrice || "0"),
+        unit: l.unit || "buc",
+        vatRate:
+          l.vatRate !== undefined &&
+          l.vatRate !== null &&
+          String(l.vatRate).trim() !== ""
+            ? parseFloat(String(l.vatRate))
+            : 21,
+        total: parseFloat(l.total || "0"),
+      }))
+    );
+
+    const pdfStream = generateReInvoicePDF({
+      tenantId: ri.tenantId,
+      number: ri.number || `RF-${id}`,
+      date: ri.issueDate || new Date().toISOString().split("T")[0],
+      dueDate: ri.dueDate || "",
+      clientName: ri.clientName || "",
+      clientCUI: ri.clientCUI || "",
+      clientAddress: ri.clientAddress || "",
+      clientCity: ri.clientCity || "",
+      clientCounty: "",
+      clientCountry: (ri as any).clientCountry || "",
+      clientEmail: ri.clientEmail || "",
+      clientPhone: ri.clientPhone || "",
+      companyName: tenant?.name || "",
+      companyCUI: tenant?.cui || "",
+      companyAddress: tenant?.address || "",
+      companyCity: settings.city || "",
+      companyCounty: settings.county || "",
+      companyCountry: settings.country || "RO",
+      companyEmail: tenant?.email || "",
+      companyPhone: tenant?.phone || "",
+      companyIBAN: settings.iban || "",
+      companyBank: settings.bank || "",
+      logoBase64: logoBase64 || undefined,
+      logoHasBackground,
+      logoBgColor,
+      logoSubtitle:
+        Number(ri.tenantId) === 1
+          ? settings.logoSubtitle || "www.getapp.ro"
+          : settings.logoSubtitle || undefined,
+      themeColor,
+      template:
+        settings.invoiceTemplate === "modern"
+          ? "classic"
+          : settings.invoiceTemplate || "classic",
+      lines: translatedLines,
+      subtotal: parseFloat(ri.subtotal || "0"),
+      totalVAT: parseFloat(ri.totalVAT || "0"),
+      total: parseFloat(ri.total || "0"),
+      currency: ri.currency || "RON",
+      notes: ri.notes || undefined,
+      spvIndex: ri.spvIndex || undefined,
+    });
+
+    pdfStream.on("error", (err: any) => {
+      if (!res.headersSent) res.status(500).json({ error: err.message });
+    });
+    res.on("close", () => {
       try {
-        settings = JSON.parse(tenant?.settings || "{}");
+        pdfStream.destroy?.();
       } catch {}
+    });
+    pdfStream.pipe(res);
+  } catch (e: any) {
+    console.error("[PDF Route] Error:", e.message);
+    if (!res.headersSent) res.status(500).json({ error: e.message });
+  }
+}
 
-      const isDownload = req.query.download === "1";
-      const filename = `${ri.number || `RF-${id}`}.pdf`;
-
-      res.setHeader("Content-Type", "application/pdf");
-      res.setHeader(
-        "Content-Disposition",
-        `${isDownload ? "attachment" : "inline"}; filename="${safeHeaderFilename(filename)}"`
-      );
-
-      let logoBase64 = settings.logoBase64 || undefined;
-      let logoHasBackground = Boolean(settings.logoHasBackground);
-      let logoBgColor = settings.logoBgColor || "#0f172a";
-      let themeColor = settings.themeColor || (settings.theme && THEME_MAP[settings.theme]) || "#2563eb";
-
-      let riClientCountry: string | null = (ri as any).clientCountry || null;
-      if (!riClientCountry && ri.clientId) {
-        const { clients } = await import("../drizzle/schema");
-        const [riClient] = await db
-          .select({ country: clients.country })
-          .from(clients)
-          .where(and(eq(clients.id, ri.clientId), eq(clients.tenantId, ri.tenantId)));
-        riClientCountry = riClient?.country || null;
-      }
-      const isForeign = isNonRomanianClient(riClientCountry, ri.clientCUI);
-
-      const translatedLines = await Promise.all(
-        lines.map(async l => ({
-          description: l.description || "",
-          translatedDescription: isForeign
-            ? await translateProductDescription(l.description || "")
-            : undefined,
-          quantity: parseFloat(l.quantity || "1"),
-          unitPrice: parseFloat(l.unitPrice || "0"),
-          unit: l.unit || "buc",
-          vatRate:
-            l.vatRate !== undefined &&
-            l.vatRate !== null &&
-            String(l.vatRate).trim() !== ""
-              ? parseFloat(String(l.vatRate))
-              : 21,
-          total: parseFloat(l.total || "0"),
-        }))
-      );
-
-      const pdfStream = generateReInvoicePDF({
-        tenantId: ri.tenantId,
-        number: ri.number || `RF-${id}`,
-        date: ri.issueDate || new Date().toISOString().split("T")[0],
-        dueDate: ri.dueDate || "",
-        clientName: ri.clientName || "",
-        clientCUI: ri.clientCUI || "",
-        clientAddress: ri.clientAddress || "",
-        clientCity: ri.clientCity || "",
-        clientCounty: "",
-        clientCountry: (ri as any).clientCountry || "",
-        clientEmail: ri.clientEmail || "",
-        clientPhone: ri.clientPhone || "",
-        companyName: tenant?.name || "",
-        companyCUI: tenant?.cui || "",
-        companyAddress: tenant?.address || "",
-        companyCity: settings.city || "",
-        companyCounty: settings.county || "",
-        companyCountry: settings.country || "RO",
-        companyEmail: tenant?.email || "",
-        companyPhone: tenant?.phone || "",
-        companyIBAN: settings.iban || "",
-        companyBank: settings.bank || "",
-        logoBase64: logoBase64 || undefined,
-        logoHasBackground,
-        logoBgColor,
-        logoSubtitle:
-          Number(ri.tenantId) === 1
-            ? settings.logoSubtitle || "www.getapp.ro"
-            : settings.logoSubtitle || undefined,
-        themeColor,
-        template: settings.invoiceTemplate === "modern" ? "classic" : (settings.invoiceTemplate || "classic"),
-        lines: translatedLines,
-        subtotal: parseFloat(ri.subtotal || "0"),
-        totalVAT: parseFloat(ri.totalVAT || "0"),
-        total: parseFloat(ri.total || "0"),
-        currency: ri.currency || "RON",
-        notes: ri.notes || undefined,
-        spvIndex: ri.spvIndex || undefined,
-      });
-
-      pdfStream.on("error", (err: any) => {
-        if (!res.headersSent) res.status(500).json({ error: err.message });
-      });
-      res.on("close", () => {
-        try {
-          pdfStream.destroy?.();
-        } catch {}
-      });
-      pdfStream.pipe(res);
-    } catch (e: any) {
-      console.error("[PDF Route] Error:", e.message);
-      if (!res.headersSent) res.status(500).json({ error: e.message });
+export async function streamArchiveInvoicePdfById(
+  req: Request,
+  res: Response,
+  id: number
+): Promise<void> {
+  try {
+    if (isNaN(id) || id <= 0) {
+      res.status(400).json({ error: "ID invalid" });
+      return;
     }
-  });
 
-  // GET /api/pdf/archive/:id — Convert stored XML to PDF on-the-fly via ANAF
-  router.get("/archive/:id", async (req: Request, res: Response) => {
-    try {
-      const id = parseInt(req.params.id);
-      if (isNaN(id)) {
-        res.status(400).json({ error: "ID invalid" });
-        return;
-      }
-
-      const db = await getDb();
-      if (!db) {
-        res.status(500).json({ error: "DB unavailable" });
-        return;
-      }
+    const db = await getDb();
+    if (!db) {
+      res.status(500).json({ error: "DB unavailable" });
+      return;
+    }
 
       const { invoiceArchive, integrations } =
         await import("../drizzle/schema");
@@ -971,10 +925,72 @@ export function registerPdfRoute(app: any) {
         } catch {}
       });
       pdfStream.pipe(res);
-    } catch (e: any) {
-      console.error("[PDF Archive Route] Error:", e.message);
-      if (!res.headersSent) res.status(500).json({ error: e.message });
+  } catch (e: any) {
+    console.error("[PDF Archive Route] Error:", e.message);
+    if (!res.headersSent) res.status(500).json({ error: e.message });
+  }
+}
+
+export function registerPdfRoute(app: any) {
+  const router = Router();
+  // Securitate: toate PDF-urile cer autentificare și aparțin firmei utilizatorului
+  router.use(requirePdfAccess);
+
+  // GET /api/pdf/contract/:id?download=1 — Contract comercial / Act Adițional PDF
+  router.get("/contract/:id", async (req: Request, res: Response) => {
+    try {
+      const id = parseInt(req.params.id, 10);
+      if (isNaN(id) || id <= 0) {
+        res.status(400).json({ error: "ID contract invalid." });
+        return;
+      }
+      const tenantId = resolveRequestTenant(req);
+      if (!tenantId) {
+        res.status(401).json({ error: "Sesiune invalidă." });
+        return;
+      }
+      const db = await getDb();
+      if (!db) {
+        res.status(500).json({ error: "Baza de date nu este disponibilă." });
+        return;
+      }
+      const { generateContractOrAddendumPdfBuffer } = await import(
+        "./tariffContractAddendumService"
+      );
+      const { buffer, filename } = await generateContractOrAddendumPdfBuffer(
+        db,
+        tenantId,
+        id
+      );
+      const isDownload = req.query.download === "1";
+      res.setHeader("Content-Type", "application/pdf");
+      res.setHeader(
+        "Content-Disposition",
+        `${isDownload ? "attachment" : "inline"}; filename="${safeHeaderFilename(filename)}"`
+      );
+      res.setHeader("Content-Length", buffer.length);
+      res.send(buffer);
+    } catch (err: any) {
+      const status =
+        err?.code === "NOT_FOUND"
+          ? 404
+          : err?.code === "FORBIDDEN"
+            ? 403
+            : 500;
+      res
+        .status(status)
+        .json({ error: err?.message || "Eroare la generarea PDF-ului." });
     }
+  });
+
+  // GET /api/pdf/reinvoice/:id?download=1
+  router.get("/reinvoice/:id", async (req: Request, res: Response) => {
+    await streamReinvoicePdfById(req, res, parseInt(req.params.id, 10));
+  });
+
+  // GET /api/pdf/archive/:id — Convert stored XML to PDF on-the-fly
+  router.get("/archive/:id", async (req: Request, res: Response) => {
+    await streamArchiveInvoicePdfById(req, res, parseInt(req.params.id, 10));
   });
 
   // GET /api/pdf/emitted/:id

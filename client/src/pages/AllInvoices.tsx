@@ -237,7 +237,10 @@ export default function AllInvoices() {
   const [isBulkDeleting, setIsBulkDeleting] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [portalClientTarget, setPortalClientTarget] = useState<
-    (ClientPortalShareTarget & { focusInvoiceId?: number }) | null
+    (ClientPortalShareTarget & {
+      focusInvoiceId?: number;
+      focusDocKey?: string;
+    }) | null
   >(null);
   const [currencyFilter, setCurrencyFilter] = useState<string>("all");
   const { data: bnrRatesData } = trpc.system.getBnrRates.useQuery(undefined, {
@@ -2133,6 +2136,12 @@ export default function AllInvoices() {
                                   cui: row.partnerCui || null,
                                   focusInvoiceId:
                                     row.source === "manual" ? row.id : undefined,
+                                  focusDocKey:
+                                    row.source === "manual"
+                                      ? `emitted-${row.id}`
+                                      : row.source === "refactura"
+                                        ? `reinvoice-${row.id}`
+                                        : `archive-${row.id}`,
                                 })
                               }
                               className="apple-btn-glass flex items-center justify-center w-8 h-8 rounded-full text-[#3a3a3c] dark:text-[#ebebf5] hover:text-[#1d1d1f] dark:hover:text-white transition-all cursor-pointer"
@@ -2418,10 +2427,36 @@ export default function AllInvoices() {
                       </span>
                     </button>
 
-                    <div className="flex items-center gap-2 shrink-0">
+                    <div className="flex items-center gap-1.5 shrink-0">
                       <span className="text-[14px] font-bold text-[#1d1d1f] dark:text-white tabular-nums">
                         {formatCurrency(row.total, row.currency as Currency)}
                       </span>
+                      {row.type === "emis" && (
+                        <button
+                          type="button"
+                          data-testid={`all-invoices-mobile-portal-btn-${row.source}-${row.id}`}
+                          aria-label="Portal Client Self-Service"
+                          title="Portal Client Self-Service"
+                          onClick={() =>
+                            setPortalClientTarget({
+                              id: getClientId(row),
+                              name: row.partnerName || "Client",
+                              cui: row.partnerCui || null,
+                              focusInvoiceId:
+                                row.source === "manual" ? row.id : undefined,
+                              focusDocKey:
+                                row.source === "manual"
+                                  ? `emitted-${row.id}`
+                                  : row.source === "refactura"
+                                    ? `reinvoice-${row.id}`
+                                    : `archive-${row.id}`,
+                            })
+                          }
+                          className="apple-btn-glass flex items-center justify-center w-9 h-9 rounded-full text-[#3a3a3c] dark:text-[#ebebf5] cursor-pointer touch-manipulation"
+                        >
+                          <ExternalLink className="w-4 h-4" />
+                        </button>
+                      )}
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild>
                           <button
@@ -2506,6 +2541,12 @@ export default function AllInvoices() {
                                     row.source === "manual"
                                       ? row.id
                                       : undefined,
+                                  focusDocKey:
+                                    row.source === "manual"
+                                      ? `emitted-${row.id}`
+                                      : row.source === "refactura"
+                                        ? `reinvoice-${row.id}`
+                                        : `archive-${row.id}`,
                                 })
                               }
                               className="cursor-pointer"
@@ -2778,6 +2819,7 @@ export default function AllInvoices() {
         }}
         client={portalClientTarget}
         focusInvoiceId={portalClientTarget?.focusInvoiceId}
+        focusDocKey={portalClientTarget?.focusDocKey}
       />
     </div>
   );

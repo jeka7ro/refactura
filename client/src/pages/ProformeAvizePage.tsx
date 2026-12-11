@@ -5,6 +5,7 @@ import {
   Check,
   CheckCircle2,
   Download,
+  ExternalLink,
   Eye,
   FileCheck2,
   FileText,
@@ -49,6 +50,10 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { WhatsappSendModal } from "@/components/WhatsappSendModal";
+import {
+  ClientPortalShareModal,
+  type ClientPortalShareTarget,
+} from "@/components/ClientPortalShareModal";
 import {
   Select,
   SelectContent,
@@ -239,6 +244,9 @@ export default function ProformeAvizePage() {
   const [convertMarkPaid, setConvertMarkPaid] = useState<boolean>(false);
   const [whatsappDocTarget, setWhatsappDocTarget] =
     useState<CommercialDocumentItem | null>(null);
+  const [portalClientTarget, setPortalClientTarget] = useState<
+    (ClientPortalShareTarget & { focusProformaId?: number }) | null
+  >(null);
 
   // PDF Preview state (MobilePdfQuickLookSheet on <768px, clean Dialog on Desktop)
   const [pdfPreview, setPdfPreview] = useState<{
@@ -1693,15 +1701,35 @@ export default function ProformeAvizePage() {
                         </button>
 
                         {doc.docType === "proforma" && (
-                          <button
-                            type="button"
-                            onClick={() => setWhatsappDocTarget(doc)}
-                            title="Trimite proforma pe WhatsApp"
-                            aria-label="Trimite proforma pe WhatsApp"
-                            className="w-8 h-8 rounded-full apple-btn-glass text-emerald-600 dark:text-emerald-400 inline-flex items-center justify-center cursor-pointer touch-manipulation"
-                          >
-                            <MessageCircle className="w-3.5 h-3.5" aria-hidden="true" />
-                          </button>
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => setWhatsappDocTarget(doc)}
+                              title="Trimite proforma pe WhatsApp"
+                              aria-label="Trimite proforma pe WhatsApp"
+                              className="w-8 h-8 rounded-full apple-btn-glass text-emerald-600 dark:text-emerald-400 inline-flex items-center justify-center cursor-pointer touch-manipulation"
+                            >
+                              <MessageCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPortalClientTarget({
+                                  id: doc.clientId,
+                                  name: doc.clientName,
+                                  cui: doc.clientCUI,
+                                  email: doc.clientEmail,
+                                  focusProformaId: doc.id,
+                                })
+                              }
+                              title="Portal Client Self-Service"
+                              aria-label="Portal Client Self-Service"
+                              className="w-8 h-8 rounded-full apple-btn-glass text-[#1d1d1f] dark:text-[#f5f5f7] inline-flex items-center justify-center cursor-pointer touch-manipulation"
+                            >
+                              <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+                          </>
                         )}
 
                         {canConvert && (
@@ -1958,15 +1986,35 @@ export default function ProformeAvizePage() {
                           </button>
 
                           {doc.docType === "proforma" && (
-                            <button
-                              type="button"
-                              onClick={() => setWhatsappDocTarget(doc)}
-                              title="Trimite proforma pe WhatsApp"
-                              aria-label="Trimite proforma pe WhatsApp"
-                              className="w-8 h-8 rounded-full apple-btn-glass text-emerald-600 dark:text-emerald-400 inline-flex items-center justify-center cursor-pointer"
-                            >
-                              <MessageCircle className="w-3.5 h-3.5" aria-hidden="true" />
-                            </button>
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => setWhatsappDocTarget(doc)}
+                                title="Trimite proforma pe WhatsApp"
+                                aria-label="Trimite proforma pe WhatsApp"
+                                className="w-8 h-8 rounded-full apple-btn-glass text-emerald-600 dark:text-emerald-400 inline-flex items-center justify-center cursor-pointer"
+                              >
+                                <MessageCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPortalClientTarget({
+                                    id: doc.clientId,
+                                    name: doc.clientName,
+                                    cui: doc.clientCUI,
+                                    email: doc.clientEmail,
+                                    focusProformaId: doc.id,
+                                  })
+                                }
+                                title="Portal Client Self-Service"
+                                aria-label="Portal Client Self-Service"
+                                className="w-8 h-8 rounded-full apple-btn-glass text-[#1d1d1f] dark:text-[#f5f5f7] inline-flex items-center justify-center cursor-pointer"
+                              >
+                                <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                              </button>
+                            </>
                           )}
 
                           {canConvert && (
@@ -3260,6 +3308,15 @@ export default function ProformeAvizePage() {
         clientName={whatsappDocTarget?.clientName || ""}
         clientCUI={whatsappDocTarget?.clientCUI}
         defaultTemplate="new_invoice"
+      />
+
+      <ClientPortalShareModal
+        open={Boolean(portalClientTarget)}
+        onOpenChange={(open) => {
+          if (!open) setPortalClientTarget(null);
+        }}
+        client={portalClientTarget}
+        focusProformaId={portalClientTarget?.focusProformaId}
       />
     </div>
   );

@@ -5,6 +5,7 @@ import {
   Plus,
   Loader2,
   Eye,
+  ExternalLink,
   Download,
   Trash2,
   Mail,
@@ -15,6 +16,10 @@ import {
   X,
 } from "lucide-react";
 import { DataTable, DataTableColumn } from "@/components/DataTable";
+import {
+  ClientPortalShareModal,
+  type ClientPortalShareTarget,
+} from "@/components/ClientPortalShareModal";
 import SpvDeadlineBadge from "@/components/SpvDeadlineBadge";
 import BankAutoPaidBadge from "@/components/BankAutoPaidBadge";
 import SpvDeadlineBanner from "@/components/SpvDeadlineBanner";
@@ -55,6 +60,9 @@ export default function ReInvoicesSent() {
   );
   const [spvFilter, setSpvFilter] = useState<string>("all");
   const [deleteId, setDeleteId] = useState<number | null>(null);
+  const [portalClientTarget, setPortalClientTarget] = useState<
+    (ClientPortalShareTarget & { focusDocKey?: string }) | null
+  >(null);
   const [period, setPeriod] = useState<string>("all");
   const [customFrom, setCustomFrom] = useState(
     () => new Date().toISOString().split("T")[0]
@@ -629,6 +637,24 @@ export default function ReInvoicesSent() {
             >
               <Download className="w-3.5 h-3.5" />
             </a>
+            <button
+              type="button"
+              onClick={() =>
+                setPortalClientTarget({
+                  id: row.clientId || null,
+                  name: row.clientName || "Client",
+                  cui: row.clientCUI || null,
+                  email: row.clientEmail || null,
+                  phone: row.clientPhone || null,
+                  focusDocKey: `reinvoice-${row.id}`,
+                })
+              }
+              className="w-8 h-8 rounded-full apple-btn-glass text-[#3a3a3c] dark:text-[#ebebf5] flex items-center justify-center cursor-pointer"
+              title="Portal Client Self-Service"
+              aria-label="Portal Client Self-Service"
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+            </button>
             <a
               href={`mailto:${row.clientEmail || ""}?subject=Factura ${row.number}&body=Regăsiți atașată factura ${row.number}.`}
               className="w-8 h-8 rounded-full apple-btn-glass text-[#3a3a3c] dark:text-[#ebebf5] flex items-center justify-center cursor-pointer"
@@ -689,6 +715,15 @@ export default function ReInvoicesSent() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      <ClientPortalShareModal
+        open={Boolean(portalClientTarget)}
+        onOpenChange={open => {
+          if (!open) setPortalClientTarget(null);
+        }}
+        client={portalClientTarget}
+        focusDocKey={portalClientTarget?.focusDocKey}
+      />
     </div>
   );
 }

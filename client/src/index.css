@@ -286,9 +286,9 @@ input[type="search"]::-webkit-search-results-decoration {
 
 @media (max-width: 767px) and (display-mode: standalone),
        (max-width: 767px) and (display-mode: fullscreen) {
-  html,
-  body,
-  #root {
+  html:has(.app-shell-height),
+  html:has(.app-shell-height) body,
+  html:has(.app-shell-height) #root {
     height: 100vh;
     min-height: 100vh;
     overflow: hidden;
@@ -299,9 +299,9 @@ input[type="search"]::-webkit-search-results-decoration {
   }
 }
 
-html.ios-standalone,
-html.ios-standalone body,
-html.ios-standalone #root {
+html.ios-standalone:has(.app-shell-height),
+html.ios-standalone:has(.app-shell-height) body,
+html.ios-standalone:has(.app-shell-height) #root {
   height: 100vh;
   min-height: 100vh;
   overflow: hidden;

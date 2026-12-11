@@ -1,5 +1,20 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-11 21:34 — Audit complet & reparații pe Portalul Client, Portalul Contabil, scroll PWA global și acces 1-click Portal Client în toate vederile
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **Deblocare scroll vertical PWA pe toate paginile standalone (`client/src/index.css`, `client/src/pages/AccountantPortal.tsx`):**
+    - Izolat regula `height: 100vh; min-height: 100vh; overflow: hidden` din `html.ios-standalone` și `@media (display-mode: standalone)` strict la `:has(.app-shell-height)`, deblocând derularea verticală în modul PWA pe `AccountantPortal` (`/portal-contabil/:token`, Modern + SAGA Clasic), `Login`, `Register`, `ResetPassword`, `Landing`, `PrintInvoice`, `Terms/Privacy/DPA` și `Admin`, păstrând shell-ul `DashboardLayout` 100% blocat. Adăugat safe-area top padding pe antetul mobil din `AccountantPortal.tsx`.
+  - **Sincronizare 100% a Portalului Client cu reconcilierile bancare PSD2 și cu toate facturile emise (`server/clientSelfServicePortalService.ts`, `server/pdfRoute.ts`, `client/src/pages/ClientSelfServicePortal.tsx`):**
+    - Integrat `getTenantBankReconciliationMaps` (`byInvoiceKey`) în `getPublicClientPortalOverview` și `createPublicPortalStripeCheckout`, astfel încât facturile reconciliate prin extrase bancare apar întotdeauna ca **Achitate** (`remainingAmount = 0`), identic cu `Evidență Facturi`.
+    - Inclus în Portalul Client și facturile emise provenite din SPV / arhivă (`invoiceArchive` `direction = 'out'`) și `reInvoices` (cu deduplicare după `spvIndex` și număr document), plus rute publice securizate per client pentru PDF și XML (`/api/client-portal/:token/reinvoice/:id/{pdf,xml}` și `/api/client-portal/:token/archive/:id/{pdf,xml}`).
+    - Eliminat complet interogarea și expunerea abonamentelor din payload-ul JSON public al Portalului Client (`subscriptions: []`), adăugat fallback clipboard pentru WebViews și eliminat overflow-ul orizontal de `13px` la `320px`.
+  - **Buton 1-click `Portal Client Self-Service` în toate vederile cu documente/creanțe client (`client/src/components/ClientPortalShareModal.tsx`, `client/src/pages/AllInvoices.tsx`, `client/src/pages/EmittedInvoices.tsx`, `client/src/pages/ProformeAvizePage.tsx`, `client/src/pages/PnlSiCreantePage.tsx`, `client/src/pages/FacturiRecurentePlatiPage.tsx`, `client/src/pages/ReInvoicesSent.tsx`):**
+    - Adăugat suport `?doc=` și `?proforma=` în `ClientPortalShareModal.tsx` și conectat butonul rotund icon-only `Portal Client Self-Service` pe cardurile mobile din `Evidență Facturi` (`/facturi`) și `Facturi Emise` (`/facturi-emise-nou`, inclusiv pentru rândurile emise din SPV `archive`), în `Proforme & Avize` (`/proforme-avize`), `P&L & Creanțe` (`/pnl-si-creante?tab=receivables`), `Automatizări & Plăți` (`/automatizari-plati`) și `Re-Facturi` (`/re-facturi`).
+- **Fișiere:** `client/src/index.css`, `client/src/pages/AccountantPortal.tsx`, `client/src/pages/ClientSelfServicePortal.tsx`, `client/src/components/ClientPortalShareModal.tsx`, `client/src/pages/AllInvoices.tsx`, `client/src/pages/EmittedInvoices.tsx`, `client/src/pages/ProformeAvizePage.tsx`, `client/src/pages/PnlSiCreantePage.tsx`, `client/src/pages/FacturiRecurentePlatiPage.tsx`, `client/src/pages/ReInvoicesSent.tsx`, `server/clientSelfServicePortalService.ts`, `server/pdfRoute.ts`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npx vitest run` (`61/61` passed), `npm run build` (`0` erori) și audit end-to-end Playwright (`errors: []` pe Desktop `1440×900`, iPhone 17 Pro Max PWA `440×956` și `320px`, Light + Dark Mode, PDF `200 OK` `%PDF-`, XML `200 OK`).
+
 ### 2026-12-11 20:21 — Reparare scroll vertical în Portalul Client (`/portal-client/:token`), eliminare abonamente din Portal și buton direct Portal Client în `Evidență Facturi` (`/facturi`)
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

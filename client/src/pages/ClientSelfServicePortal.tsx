@@ -47,6 +47,7 @@ interface CurrencyTotalEntry {
 
 interface PortalInvoiceRow {
   id: number;
+  source?: "emitted" | "reinvoice" | "archive";
   series: string;
   number: string;
   displayNumber: string;
@@ -196,11 +197,12 @@ export default function ClientSelfServicePortal() {
     document.body.removeAttribute("data-scroll-locked");
   }, []);
 
-  // URL Deep-link query params (?invoice=123, ?proforma=45, ?stripe=success)
+  // URL Deep-link query params (?invoice=123, ?doc=archive-45, ?proforma=45, ?stripe=success)
   const initialUrlState = useMemo(() => {
     if (typeof window === "undefined") {
       return {
         focusInvoiceId: null as number | null,
+        focusDocKey: null as string | null,
         focusProformaId: null as number | null,
         stripeStatus: null as string | null,
       };
@@ -208,8 +210,10 @@ export default function ClientSelfServicePortal() {
     const qs = new URLSearchParams(window.location.search);
     const invId = parseInt(qs.get("invoice") || "", 10);
     const profId = parseInt(qs.get("proforma") || "", 10);
+    const rawDoc = (qs.get("doc") || "").trim();
     return {
       focusInvoiceId: Number.isFinite(invId) && invId > 0 ? invId : null,
+      focusDocKey: rawDoc || null,
       focusProformaId: Number.isFinite(profId) && profId > 0 ? profId : null,
       stripeStatus: qs.get("stripe"),
     };
@@ -353,8 +357,17 @@ export default function ClientSelfServicePortal() {
                 : inv.paymentState === "paid"
                   ? 4
                   : 5;
+        const invSource = inv.source || "emitted";
+        const docKey = `${invSource}-${inv.id}`;
+        const isFocused =
+          (initialUrlState.focusDocKey &&
+            initialUrlState.focusDocKey === docKey) ||
+          (!initialUrlState.focusDocKey &&
+            invSource === "emitted" &&
+            initialUrlState.focusInvoiceId === inv.id);
         return {
           rowKind: "invoice" as const,
+          rowUniqueKey: `invoice-${docKey}`,
           id: inv.id,
           displayNumber: inv.displayNumber,
           issueDate: inv.issueDate,
@@ -364,7 +377,7 @@ export default function ClientSelfServicePortal() {
           remainingAmount: inv.remainingAmount,
           paidAmount: inv.paidAmount,
           stateRank,
-          isFocused: initialUrlState.focusInvoiceId === inv.id,
+          isFocused: Boolean(isFocused),
           canPay:
             inv.paymentState !== "paid" &&
             inv.paymentState !== "cancelled" &&
@@ -393,6 +406,7 @@ export default function ClientSelfServicePortal() {
               : 4;
       return {
         rowKind: "proforma" as const,
+        rowUniqueKey: `proforma-${prof.id}`,
         id: prof.id,
         displayNumber: prof.displayNumber,
         issueDate: prof.issueDate,
@@ -416,6 +430,7 @@ export default function ClientSelfServicePortal() {
     data,
     activeTab,
     initialUrlState.focusInvoiceId,
+    initialUrlState.focusDocKey,
     initialUrlState.focusProformaId,
   ]);
 
@@ -450,17 +465,41 @@ export default function ClientSelfServicePortal() {
     return sortedData.slice(start, start + rowsPerPage);
   }, [sortedData, safePage, rowsPerPage]);
 
-  // Copy helper
+  // Copy helper (with fallback for WebViews / non-HTTPS local origins)
   const handleCopyText = async (value: string, label: string, key: string) => {
     if (!value) return;
+    let copiedOk = false;
     try {
-      await navigator.clipboard.writeText(value);
+      if (navigator?.clipboard?.writeText) {
+        await navigator.clipboard.writeText(value);
+        copiedOk = true;
+      }
+    } catch {
+      copiedOk = false;
+    }
+    if (!copiedOk && typeof document !== "undefined") {
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = value;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "fixed";
+        ta.style.top = "-9999px";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        copiedOk = document.execCommand("copy");
+        document.body.removeChild(ta);
+      } catch {
+        copiedOk = false;
+      }
+    }
+    if (copiedOk) {
       setCopiedField(key);
       toast.success(`${label} a fost copiat.`);
       setTimeout(() => {
         setCopiedField((cur) => (cur === key ? null : cur));
       }, 1800);
-    } catch {
+    } else {
       toast.error("Nu s-a putut copia în clipboard.");
     }
   };
@@ -810,8 +849,8 @@ export default function ClientSelfServicePortal() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0 ml-auto">
-            <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/80 dark:bg-[#2c2c2e]/90 border border-black/[0.06] dark:border-white/[0.1] text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] max-w-[230px] sm:max-w-[320px]">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 ml-auto min-w-0 max-w-full">
+            <div className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full bg-white/80 dark:bg-[#2c2c2e]/90 border border-black/[0.06] dark:border-white/[0.1] text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] min-w-0 max-w-[170px] sm:max-w-[320px]">
               <ShieldCheck
                 className="w-3.5 h-3.5 shrink-0"
                 style={{ color: accentColor }}
@@ -967,7 +1006,7 @@ export default function ClientSelfServicePortal() {
           <div
             role="tablist"
             aria-label="Tip documente"
-            className="inline-flex p-1 rounded-full bg-[#f2f2f7] dark:bg-[#2c2c2e] shrink-0"
+            className="flex sm:inline-flex w-full sm:w-auto min-w-0 p-1 rounded-full bg-[#f2f2f7] dark:bg-[#2c2c2e] sm:shrink-0"
           >
             <button
               type="button"
@@ -979,7 +1018,7 @@ export default function ClientSelfServicePortal() {
                   ? { backgroundColor: accentColor }
                   : undefined
               }
-              className={`h-8 px-4 rounded-full text-[12.5px] font-semibold transition-colors cursor-pointer touch-manipulation ${
+              className={`flex-1 sm:flex-initial min-w-0 truncate h-8 px-2.5 sm:px-4 rounded-full text-[12px] sm:text-[12.5px] font-semibold transition-colors cursor-pointer touch-manipulation ${
                 activeTab === "invoices"
                   ? "text-white shadow-xs"
                   : "text-[#3a3a3c] dark:text-[#d1d1d6] hover:text-[#1d1d1f] dark:hover:text-white"
@@ -997,7 +1036,7 @@ export default function ClientSelfServicePortal() {
                   ? { backgroundColor: accentColor }
                   : undefined
               }
-              className={`h-8 px-4 rounded-full text-[12.5px] font-semibold transition-colors cursor-pointer touch-manipulation ${
+              className={`flex-1 sm:flex-initial min-w-0 truncate h-8 px-2.5 sm:px-4 rounded-full text-[12px] sm:text-[12.5px] font-semibold transition-colors cursor-pointer touch-manipulation ${
                 activeTab === "proformas"
                   ? "text-white shadow-xs"
                   : "text-[#3a3a3c] dark:text-[#d1d1d6] hover:text-[#1d1d1f] dark:hover:text-white"
@@ -1061,7 +1100,7 @@ export default function ClientSelfServicePortal() {
 
                   return (
                     <div
-                      key={`${row.rowKind}-${row.id}`}
+                      key={row.rowUniqueKey}
                       className={`p-3.5 space-y-2.5 min-w-0 ${
                         row.isFocused
                           ? "bg-[#0071e3]/[0.06] dark:bg-[#0a84ff]/[0.12]"
@@ -1231,7 +1270,7 @@ export default function ClientSelfServicePortal() {
 
                       return (
                         <tr
-                          key={`${row.rowKind}-${row.id}`}
+                          key={row.rowUniqueKey}
                           className={`hover:bg-black/[0.02] dark:hover:bg-white/[0.03] transition-colors ${
                             row.isFocused
                               ? "bg-[#0071e3]/[0.06] dark:bg-[#0a84ff]/[0.12]"

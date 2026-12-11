@@ -2,19 +2,22 @@ import crypto from "crypto";
 import type { Express, Request, Response } from "express";
 import QRCode from "qrcode";
 import { TRPCError } from "@trpc/server";
-import { and, asc, desc, eq, getTableColumns, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, getTableColumns, sql } from "drizzle-orm";
 import {
   bankStatements,
   clients,
   emittedInvoiceLines,
   emittedInvoices,
+  invoiceArchive,
+  reInvoiceLines,
+  reInvoices,
   tenants,
 } from "../drizzle/schema";
 import { generateUblXml } from "./anafXmlGenerator";
+import { getTenantBankReconciliationMaps } from "./bankInvoiceReconciliation";
 import {
   buildEpcQrPayload,
   computeInvoicePaymentProgress,
-  computeNextRecurringDate,
   ensureBillingAutomationTables,
   normalizeIban,
   todayIsoBucharest,
@@ -29,9 +32,10 @@ import {
 import { getDb } from "./db";
 import { generateEmittedInvoicePdfBuffer } from "./emailService";
 import {
-  doesTariffMatchClient,
-  listTenantSubscriptionTariffs,
-} from "./subscriptionTariffsService";
+  streamArchiveInvoicePdfById,
+  streamReinvoicePdfById,
+} from "./pdfRoute";
+import { doesTariffMatchClient } from "./subscriptionTariffsService";
 import { parseSettingsJson } from "./tenant";
 
 // ─── Types & Interfaces ───────────────────────────────────────────────────────
@@ -88,6 +92,7 @@ export interface PublicPortalSupplierInfo {
 
 export interface PublicPortalInvoiceRow {
   id: number;
+  source?: "emitted" | "reinvoice" | "archive";
   series: string;
   number: string;
   displayNumber: string;
@@ -358,46 +363,6 @@ function sanitizeAttachmentFilename(raw: string, ext: string): string {
   return base.toLowerCase().endsWith(cleanExt.toLowerCase())
     ? base
     : `${base}${cleanExt}`;
-}
-
-function computeNextTariffBillingDate(
-  todayIso: string,
-  frequency: string,
-  billingDay: number
-): string {
-  const [y, m, d] = todayIso.split("-").map((v) => parseInt(v, 10));
-  if (!y || !m || !d) return todayIso;
-
-  const freq = String(frequency || "monthly").toLowerCase();
-  if (freq === "daily") {
-    return todayIso;
-  }
-  if (freq === "weekly" || freq === "biweekly") {
-    const dt = new Date(Date.UTC(y, m - 1, d));
-    const utcDay = dt.getUTCDay(); // 0 = Sun, 1 = Mon..6 = Sat
-    const isoWeekday = utcDay === 0 ? 7 : utcDay;
-    const targetWeekday = Math.min(7, Math.max(1, Number(billingDay) || 1));
-    const delta = (targetWeekday - isoWeekday + 7) % 7;
-    dt.setUTCDate(dt.getUTCDate() + delta);
-    return dt.toISOString().split("T")[0];
-  }
-
-  const daysInThisMonth = new Date(Date.UTC(y, m, 0)).getUTCDate();
-  const clampedThisMonth = Math.min(
-    Math.max(1, Number(billingDay) || 1),
-    daysInThisMonth
-  );
-  const candidateThisMonth = `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(clampedThisMonth).padStart(2, "0")}`;
-
-  if (candidateThisMonth >= todayIso) {
-    return candidateThisMonth;
-  }
-
-  return computeNextRecurringDate(
-    candidateThisMonth,
-    (freq as any) || "monthly",
-    billingDay
-  );
 }
 
 function mapPortalLinkRow(row: any): ClientPortalLinkRecord {
@@ -1153,34 +1118,152 @@ export async function getPublicClientPortalOverview(
 
   const todayIso = todayIsoBucharest();
 
-  // 1. Load Emitted Fiscal Invoices (excluding draft, omitting heavy rawXml blob)
+  // 1. Load Emitted Fiscal Invoices (`emittedInvoices` + `reInvoices` + `invoiceArchive` `direction = 'out'`, omitting heavy rawXml blobs)
   const { rawXml: _omitRawXml, ...emittedListCols } =
     getTableColumns(emittedInvoices);
+  const { rawXml: _omitReinvXml, ...reinvoiceListCols } =
+    getTableColumns(reInvoices);
+  const { rawXml: _omitArchXml, ...archiveListCols } =
+    getTableColumns(invoiceArchive);
 
-  const [allTenantInvoices, paymentsMap, stripeLinksMap] = await Promise.all([
+  const [
+    allTenantInvoices,
+    allTenantReInvoices,
+    allTenantArchiveOut,
+    archiveWithXmlRows,
+    paymentsMap,
+    stripeLinksMap,
+    bankReconMaps,
+  ] = await Promise.all([
     db
       .select(emittedListCols)
       .from(emittedInvoices)
+      .where(eq(emittedInvoices.tenantId, link.tenantId))
+      .orderBy(desc(emittedInvoices.issueDate), desc(emittedInvoices.id)),
+    db
+      .select(reinvoiceListCols)
+      .from(reInvoices)
+      .where(eq(reInvoices.tenantId, link.tenantId))
+      .orderBy(desc(reInvoices.issueDate), desc(reInvoices.id)),
+    db
+      .select(archiveListCols)
+      .from(invoiceArchive)
       .where(
         and(
-          eq(emittedInvoices.tenantId, link.tenantId),
-          ne(emittedInvoices.status, "draft")
+          eq(invoiceArchive.tenantId, link.tenantId),
+          eq(invoiceArchive.direction, "out")
         )
       )
-      .orderBy(desc(emittedInvoices.issueDate), desc(emittedInvoices.id)),
+      .orderBy(desc(invoiceArchive.issueDate), desc(invoiceArchive.id)),
+    db
+      .select({ id: invoiceArchive.id })
+      .from(invoiceArchive)
+      .where(
+        and(
+          eq(invoiceArchive.tenantId, link.tenantId),
+          eq(invoiceArchive.direction, "out"),
+          sql`${invoiceArchive.rawXml} IS NOT NULL AND LENGTH(TRIM(${invoiceArchive.rawXml})) > 0`
+        )
+      ),
     loadEmittedInvoicePartialPaymentsMap(db, link.tenantId),
     loadExistingStripeLinksMap(db, link.tenantId),
+    getTenantBankReconciliationMaps(db, link.tenantId).catch(() => ({
+      byInvoiceKey: new Map<string, any>(),
+    })),
   ]);
 
-  const clientEmittedInvoices = allTenantInvoices.filter(
-    (inv: any) =>
-      String(inv.status || "").toLowerCase() !== "draft" &&
-      matchesPortalClient({
-        clientId: inv.clientId,
-        clientCUI: inv.clientCUI,
-        clientName: inv.clientName,
-      })
+  const byBankInvoiceKey = bankReconMaps.byInvoiceKey;
+  const archiveXmlIdSet = new Set<number>(
+    archiveWithXmlRows.map((r: any) => Number(r.id))
   );
+
+  const isTrueDraftDoc = (doc: {
+    status?: string | null;
+    spvIndex?: string | null;
+    spvStatus?: string | null;
+  }): boolean => {
+    const raw = String(doc.status || "").toLowerCase();
+    if (raw !== "draft") return false;
+    const hasSpvSent =
+      Boolean(String(doc.spvIndex || "").trim()) ||
+      doc.spvStatus === "validat" ||
+      doc.spvStatus === "in_procesare";
+    return !hasSpvSent;
+  };
+
+  const normDocDedupKey = (num?: string | null): string =>
+    String(num || "")
+      .trim()
+      .toUpperCase()
+      .replace(/[\s\-_/]+/g, "");
+
+  const seenSpvIndexes = new Set<string>();
+  const seenDocNumbers = new Set<string>();
+
+  const clientEmittedInvoices = allTenantInvoices.filter((inv: any) => {
+    if (isTrueDraftDoc(inv)) return false;
+    return matchesPortalClient({
+      clientId: inv.clientId,
+      clientCUI: inv.clientCUI,
+      clientName: inv.clientName,
+    });
+  });
+
+  for (const inv of clientEmittedInvoices) {
+    const spvIdx = String(inv.spvIndex || "").trim();
+    if (spvIdx) seenSpvIndexes.add(spvIdx);
+    const disp = formatDisplayDocNumber(
+      inv.series,
+      inv.number,
+      "FACT",
+      inv.id
+    );
+    const nk1 = normDocDedupKey(disp);
+    const nk2 = normDocDedupKey(inv.number);
+    if (nk1) seenDocNumbers.add(nk1);
+    if (nk2) seenDocNumbers.add(nk2);
+  }
+
+  const clientReInvoices = allTenantReInvoices.filter((rInv: any) => {
+    if (isTrueDraftDoc(rInv)) return false;
+    if (
+      !matchesPortalClient({
+        clientId: rInv.clientId,
+        clientCUI: rInv.clientCUI,
+        clientName: rInv.clientName,
+      })
+    ) {
+      return false;
+    }
+    const spvIdx = String(rInv.spvIndex || "").trim();
+    const nk = normDocDedupKey(rInv.number);
+    if ((spvIdx && seenSpvIndexes.has(spvIdx)) || (nk && seenDocNumbers.has(nk))) {
+      return false;
+    }
+    if (spvIdx) seenSpvIndexes.add(spvIdx);
+    if (nk) seenDocNumbers.add(nk);
+    return true;
+  });
+
+  const clientArchiveOutInvoices = allTenantArchiveOut.filter((arch: any) => {
+    if (
+      !matchesPortalClient({
+        clientId: null,
+        clientCUI: arch.supplierCUI,
+        clientName: arch.supplierName,
+      })
+    ) {
+      return false;
+    }
+    const spvIdx = String(arch.spvIndex || "").trim();
+    const nk = normDocDedupKey(arch.invoiceNumber);
+    if ((spvIdx && seenSpvIndexes.has(spvIdx)) || (nk && seenDocNumbers.has(nk))) {
+      return false;
+    }
+    if (spvIdx) seenSpvIndexes.add(spvIdx);
+    if (nk) seenDocNumbers.add(nk);
+    return true;
+  });
 
   const unpaidMap = new Map<string, number>();
   const paidMap = new Map<string, number>();
@@ -1189,153 +1272,324 @@ export async function getPublicClientPortalOverview(
 
   const encodedToken = encodeURIComponent(link.token);
 
-  const portalInvoices: PublicPortalInvoiceRow[] = await Promise.all(
-    clientEmittedInvoices.map(async (inv: any) => {
-      const currency = String(inv.currency || "RON").trim().toUpperCase() || "RON";
-      const rawTotal = parseFloat(String(inv.total || "0")) || 0;
-      const total = round2(rawTotal);
+  const buildPortalInvoiceEntry = async (opts: {
+    id: number;
+    source: "emitted" | "reinvoice" | "archive";
+    series: string;
+    number: string;
+    displayNumber: string;
+    issueDate: string;
+    dueDate: string | null;
+    currency: string;
+    subtotal: number;
+    totalVAT: number;
+    total: number;
+    rawStatus: string;
+    isBankReconciled: boolean;
+    partialList: Array<{ amount: number }>;
+    spvStatus: string | null;
+    spvIndex: string | null;
+    notes: string | null;
+    companyIBAN?: string | null;
+    companyBank?: string | null;
+    existingStripeUrl: string | null;
+    allowStripe: boolean;
+    pdfPreviewUrl: string;
+    pdfDownloadUrl: string;
+    xmlDownloadUrl: string | null;
+  }): Promise<PublicPortalInvoiceRow> => {
+    const {
+      id,
+      source,
+      series,
+      number,
+      displayNumber,
+      issueDate,
+      dueDate,
+      currency,
+      subtotal,
+      totalVAT,
+      total,
+      rawStatus,
+      isBankReconciled,
+      partialList,
+      spvStatus,
+      spvIndex,
+      notes,
+      companyIBAN,
+      companyBank,
+      existingStripeUrl,
+      allowStripe,
+      pdfPreviewUrl,
+      pdfDownloadUrl,
+      xmlDownloadUrl,
+    } = opts;
+
+    let paidAmount = 0;
+    let remainingAmount = 0;
+    let paymentState: "paid" | "partial" | "unpaid" | "cancelled" = "unpaid";
+
+    const isPaidStatus =
+      rawStatus === "paid" ||
+      (source === "archive" && rawStatus === "processed");
+
+    if (rawStatus === "cancelled") {
+      paymentState = "cancelled";
+      paidAmount = 0;
+      remainingAmount = 0;
+    } else if (total <= 0) {
+      paymentState = "paid";
+      paidAmount = total;
+      remainingAmount = 0;
+    } else if (isPaidStatus || isBankReconciled) {
+      paidAmount = total;
+      remainingAmount = 0;
+      paymentState = "paid";
+    } else if (partialList.length > 0) {
+      const prog = computeInvoicePaymentProgress(total, partialList);
+      paidAmount = prog.paidAmount;
+      remainingAmount = prog.remainingAmount;
+      paymentState = prog.state;
+    } else {
+      paidAmount = 0;
+      remainingAmount = total;
+      paymentState = "unpaid";
+    }
+
+    if (paymentState !== "cancelled") {
+      if (paidAmount > 0.004) {
+        paidMap.set(currency, round2((paidMap.get(currency) || 0) + paidAmount));
+      }
+      if (paymentState === "paid" && total > 0) {
+        paidInvoicesCount += 1;
+      }
+      if (remainingAmount > 0.004) {
+        unpaidMap.set(
+          currency,
+          round2((unpaidMap.get(currency) || 0) + remainingAmount)
+        );
+        unpaidInvoicesCount += 1;
+      }
+    }
+
+    const fallbackAcc =
+      bankAndPay.byCurrency.get(currency) ||
+      bankAndPay.byCurrency.get("RON") ||
+      bankAndPay.bankAccounts[0] ||
+      null;
+
+    const resolvedIban =
+      normalizeIban(companyIBAN) || fallbackAcc?.iban || "";
+    const resolvedBank =
+      String(companyBank || fallbackAcc?.bank || "").trim();
+    const paymentReference = `Plata factura ${displayNumber}`;
+
+    let epcQrDataUrl: string | null = null;
+    if (
+      paymentState !== "paid" &&
+      paymentState !== "cancelled" &&
+      remainingAmount > 0.05 &&
+      resolvedIban
+    ) {
+      try {
+        const epcPayload = buildEpcQrPayload({
+          beneficiaryName: tenantRow.name || "Furnizor",
+          iban: resolvedIban,
+          amount: remainingAmount,
+          currency,
+          invoiceNumber: displayNumber,
+        });
+        epcQrDataUrl = await QRCode.toDataURL(epcPayload, {
+          errorCorrectionLevel: "M",
+          margin: 1,
+          width: 280,
+        });
+      } catch {
+        epcQrDataUrl = null;
+      }
+    }
+
+    const isOverdue = Boolean(
+      paymentState !== "paid" &&
+        paymentState !== "cancelled" &&
+        remainingAmount > 0.05 &&
+        (rawStatus === "overdue" || (dueDate && dueDate < todayIso))
+    );
+
+    const canPay =
+      paymentState !== "paid" &&
+      paymentState !== "cancelled" &&
+      remainingAmount > 0.05;
+
+    return {
+      id,
+      source,
+      series,
+      number,
+      displayNumber,
+      issueDate,
+      dueDate,
+      currency,
+      subtotal,
+      totalVAT,
+      total,
+      paidAmount,
+      remainingAmount,
+      paymentState,
+      status: paymentState === "paid" ? "paid" : rawStatus,
+      isOverdue,
+      spvStatus,
+      spvIndex,
+      notes,
+      beneficiaryName: String(tenantRow.name || ""),
+      iban: resolvedIban,
+      bank: resolvedBank,
+      paymentReference,
+      epcQrDataUrl,
+      stripePaymentUrl: canPay && allowStripe ? existingStripeUrl : null,
+      canCreateStripeCheckout: Boolean(
+        canPay && allowStripe && bankAndPay.stripeEnabled
+      ),
+      allowXmlDownload: link.allowXmlDownload,
+      pdfPreviewUrl,
+      pdfDownloadUrl,
+      xmlDownloadUrl,
+    };
+  };
+
+  const portalInvoicesUnsorted: PublicPortalInvoiceRow[] = await Promise.all([
+    ...clientEmittedInvoices.map((inv: any) => {
+      const currency =
+        String(inv.currency || "RON").trim().toUpperCase() || "RON";
+      const total = round2(parseFloat(String(inv.total || "0")) || 0);
       const subtotal = round2(parseFloat(String(inv.subtotal || "0")) || 0);
       const totalVAT = round2(parseFloat(String(inv.totalVAT || "0")) || 0);
-      const rawStatus = String(inv.status || "sent").toLowerCase();
-
-      const partialList = paymentsMap.get(Number(inv.id)) || [];
-      let paidAmount = 0;
-      let remainingAmount = 0;
-      let paymentState: "paid" | "partial" | "unpaid" | "cancelled" = "unpaid";
-
-      if (rawStatus === "cancelled") {
-        paymentState = "cancelled";
-        paidAmount = 0;
-        remainingAmount = 0;
-      } else if (total <= 0) {
-        // Credit note / storno invoice with negative or zero total
-        paymentState = rawStatus === "paid" ? "paid" : "paid";
-        paidAmount = total;
-        remainingAmount = 0;
-      } else if (partialList.length > 0) {
-        const prog = computeInvoicePaymentProgress(total, partialList);
-        paidAmount = prog.paidAmount;
-        remainingAmount = prog.remainingAmount;
-        paymentState = prog.state;
-      } else if (rawStatus === "paid") {
-        paidAmount = total;
-        remainingAmount = 0;
-        paymentState = "paid";
-      } else {
-        paidAmount = 0;
-        remainingAmount = total;
-        paymentState = "unpaid";
-      }
-
-      if (paymentState !== "cancelled") {
-        if (paidAmount > 0.004) {
-          paidMap.set(currency, round2((paidMap.get(currency) || 0) + paidAmount));
-        }
-        if (paymentState === "paid" && total > 0) {
-          paidInvoicesCount += 1;
-        }
-        if (remainingAmount > 0.004) {
-          unpaidMap.set(
-            currency,
-            round2((unpaidMap.get(currency) || 0) + remainingAmount)
-          );
-          unpaidInvoicesCount += 1;
-        }
-      }
-
+      const rawStatus =
+        String(inv.status || "").toLowerCase() === "draft"
+          ? "sent"
+          : String(inv.status || "sent").toLowerCase();
       const displayNumber = formatDisplayDocNumber(
         inv.series,
         inv.number,
         "FACT",
         inv.id
       );
-
-      const fallbackAcc =
-        bankAndPay.byCurrency.get(currency) ||
-        bankAndPay.byCurrency.get("RON") ||
-        bankAndPay.bankAccounts[0] ||
-        null;
-
-      const resolvedIban =
-        normalizeIban(inv.companyIBAN) || fallbackAcc?.iban || "";
-      const resolvedBank =
-        String(inv.companyBank || fallbackAcc?.bank || "").trim();
-      const paymentReference = `Plata factura ${displayNumber}`;
-
-      let epcQrDataUrl: string | null = null;
-      if (
-        paymentState !== "paid" &&
-        paymentState !== "cancelled" &&
-        remainingAmount > 0.05 &&
-        resolvedIban
-      ) {
-        try {
-          const epcPayload = buildEpcQrPayload({
-            beneficiaryName: tenantRow.name || "Furnizor",
-            iban: resolvedIban,
-            amount: remainingAmount,
-            currency,
-            invoiceNumber: displayNumber,
-          });
-          epcQrDataUrl = await QRCode.toDataURL(epcPayload, {
-            errorCorrectionLevel: "M",
-            margin: 1,
-            width: 280,
-          });
-        } catch {
-          epcQrDataUrl = null;
-        }
-      }
-
-      const dueDate = inv.dueDate ? String(inv.dueDate).slice(0, 10) : null;
-      const isOverdue = Boolean(
-        paymentState !== "paid" &&
-          paymentState !== "cancelled" &&
-          remainingAmount > 0.05 &&
-          (rawStatus === "overdue" || (dueDate && dueDate < todayIso))
-      );
-
-      const existingStripeUrl = stripeLinksMap.get(Number(inv.id)) || null;
-      const canPay =
-        paymentState !== "paid" &&
-        paymentState !== "cancelled" &&
-        remainingAmount > 0.05;
-
-      return {
+      return buildPortalInvoiceEntry({
         id: Number(inv.id),
+        source: "emitted",
         series: String(inv.series || "FACT"),
         number: String(inv.number || displayNumber),
         displayNumber,
         issueDate: String(inv.issueDate || "").slice(0, 10),
-        dueDate,
+        dueDate: inv.dueDate ? String(inv.dueDate).slice(0, 10) : null,
         currency,
         subtotal,
         totalVAT,
         total,
-        paidAmount,
-        remainingAmount,
-        paymentState,
-        status: rawStatus,
-        isOverdue,
+        rawStatus,
+        isBankReconciled: byBankInvoiceKey.has(`emitted:${inv.id}`),
+        partialList: paymentsMap.get(Number(inv.id)) || [],
         spvStatus: inv.spvStatus ? String(inv.spvStatus) : null,
         spvIndex: inv.spvIndex ? String(inv.spvIndex) : null,
         notes: inv.notes ? String(inv.notes) : null,
-        beneficiaryName: String(tenantRow.name || ""),
-        iban: resolvedIban,
-        bank: resolvedBank,
-        paymentReference,
-        epcQrDataUrl,
-        stripePaymentUrl: canPay ? existingStripeUrl : null,
-        canCreateStripeCheckout: Boolean(canPay && bankAndPay.stripeEnabled),
-        allowXmlDownload: link.allowXmlDownload,
+        companyIBAN: inv.companyIBAN,
+        companyBank: inv.companyBank,
+        existingStripeUrl: stripeLinksMap.get(Number(inv.id)) || null,
+        allowStripe: true,
         pdfPreviewUrl: `/api/client-portal/${encodedToken}/invoice/${inv.id}/pdf`,
         pdfDownloadUrl: `/api/client-portal/${encodedToken}/invoice/${inv.id}/pdf?download=1`,
         xmlDownloadUrl: link.allowXmlDownload
           ? `/api/client-portal/${encodedToken}/invoice/${inv.id}/xml`
           : null,
-      };
-    })
-  );
+      });
+    }),
+    ...clientReInvoices.map((rInv: any) => {
+      const currency =
+        String(rInv.currency || "RON").trim().toUpperCase() || "RON";
+      const total = round2(parseFloat(String(rInv.total || "0")) || 0);
+      const subtotal = round2(parseFloat(String(rInv.subtotal || "0")) || 0);
+      const totalVAT = round2(parseFloat(String(rInv.totalVAT || "0")) || 0);
+      const rawStatus =
+        String(rInv.status || "").toLowerCase() === "draft"
+          ? "sent"
+          : String(rInv.status || "sent").toLowerCase();
+      const displayNumber =
+        String(rInv.number || "").trim() || `RF-${rInv.id}`;
+      return buildPortalInvoiceEntry({
+        id: Number(rInv.id),
+        source: "reinvoice",
+        series: "RF",
+        number: displayNumber,
+        displayNumber,
+        issueDate: String(rInv.issueDate || "").slice(0, 10),
+        dueDate: rInv.dueDate ? String(rInv.dueDate).slice(0, 10) : null,
+        currency,
+        subtotal,
+        totalVAT,
+        total,
+        rawStatus,
+        isBankReconciled: byBankInvoiceKey.has(`reinvoice:${rInv.id}`),
+        partialList: [],
+        spvStatus: rInv.spvStatus ? String(rInv.spvStatus) : null,
+        spvIndex: rInv.spvIndex ? String(rInv.spvIndex) : null,
+        notes: rInv.notes ? String(rInv.notes) : null,
+        companyIBAN: null,
+        companyBank: null,
+        existingStripeUrl: null,
+        allowStripe: false,
+        pdfPreviewUrl: `/api/client-portal/${encodedToken}/reinvoice/${rInv.id}/pdf`,
+        pdfDownloadUrl: `/api/client-portal/${encodedToken}/reinvoice/${rInv.id}/pdf?download=1`,
+        xmlDownloadUrl: link.allowXmlDownload
+          ? `/api/client-portal/${encodedToken}/reinvoice/${rInv.id}/xml`
+          : null,
+      });
+    }),
+    ...clientArchiveOutInvoices.map((arch: any) => {
+      const currency =
+        String(arch.currency || "RON").trim().toUpperCase() || "RON";
+      const total = round2(parseFloat(String(arch.total || "0")) || 0);
+      const totalVAT = round2(parseFloat(String(arch.totalVAT || "0")) || 0);
+      const subtotal = round2(total - totalVAT);
+      const rawStatus = String(arch.status || "sent").toLowerCase();
+      const displayNumber =
+        String(arch.invoiceNumber || "").trim() || `FACT-SPV-${arch.id}`;
+      const hasXml = archiveXmlIdSet.has(Number(arch.id));
+      return buildPortalInvoiceEntry({
+        id: Number(arch.id),
+        source: "archive",
+        series: "SPV",
+        number: displayNumber,
+        displayNumber,
+        issueDate: String(arch.issueDate || "").slice(0, 10),
+        dueDate: arch.dueDate ? String(arch.dueDate).slice(0, 10) : null,
+        currency,
+        subtotal,
+        totalVAT,
+        total,
+        rawStatus,
+        isBankReconciled: byBankInvoiceKey.has(`archive:${arch.id}`),
+        partialList: [],
+        spvStatus: arch.spvIndex ? "validat" : null,
+        spvIndex: arch.spvIndex ? String(arch.spvIndex) : null,
+        notes: arch.notes ? String(arch.notes) : null,
+        companyIBAN: null,
+        companyBank: null,
+        existingStripeUrl: null,
+        allowStripe: false,
+        pdfPreviewUrl: `/api/client-portal/${encodedToken}/archive/${arch.id}/pdf`,
+        pdfDownloadUrl: `/api/client-portal/${encodedToken}/archive/${arch.id}/pdf?download=1`,
+        xmlDownloadUrl:
+          link.allowXmlDownload && hasXml
+            ? `/api/client-portal/${encodedToken}/archive/${arch.id}/xml`
+            : null,
+      });
+    }),
+  ]);
+
+  const portalInvoices = portalInvoicesUnsorted.sort((a, b) => {
+    const cmp = (b.issueDate || "").localeCompare(a.issueDate || "");
+    return cmp !== 0 ? cmp : b.id - a.id;
+  });
 
   // 2. Load Proforme from `commercialDocuments` (docType = 'proforma', status != 'draft')
   await ensureCommercialDocsTables(db);
@@ -1437,45 +1691,8 @@ export async function getPublicClientPortalOverview(
     })
   );
 
-  // 3. Load Client's Active Subscription Tariffs
-  const allTariffs = await listTenantSubscriptionTariffs(db, link.tenantId);
-  const activeClientTariffs = allTariffs.filter(
-    (t) =>
-      t.isActive &&
-      (doesTariffMatchClient(t, clientFilter) ||
-        doesTariffMatchClient(t, effectiveClientFilter))
-  );
-
-  const subTotalsMap = new Map<string, number>();
-  const portalSubscriptions: PublicPortalSubscriptionRow[] =
-    activeClientTariffs.map((t) => {
-      const lineTotalNet = round2(
-        (Number(t.quantity) || 1) * (Number(t.unitPrice) || 0)
-      );
-      subTotalsMap.set(
-        t.tariffCurrency,
-        round2((subTotalsMap.get(t.tariffCurrency) || 0) + lineTotalNet)
-      );
-      return {
-        id: t.id,
-        serviceName: t.serviceName,
-        contractRef: t.contractRef,
-        quantity: t.quantity,
-        unit: t.unit,
-        unitPrice: t.unitPrice,
-        lineTotalNet,
-        tariffCurrency: t.tariffCurrency,
-        billingCurrency: t.billingCurrency,
-        vatRate: t.vatRate,
-        frequency: t.frequency,
-        billingDay: t.billingDay,
-        nextBillingDate: computeNextTariffBillingDate(
-          todayIso,
-          t.frequency,
-          t.billingDay
-        ),
-      };
-    });
+  // Subscriptions are intentionally omitted from the public Client Portal
+  const portalSubscriptions: PublicPortalSubscriptionRow[] = [];
 
   const latestInv =
     portalInvoices.find((i) => i.paymentState !== "cancelled") ||
@@ -1484,7 +1701,6 @@ export async function getPublicClientPortalOverview(
 
   const preferredFallbackCur =
     portalInvoices[0]?.currency ||
-    portalSubscriptions[0]?.tariffCurrency ||
     portalProformas[0]?.currency ||
     "RON";
 
@@ -1537,11 +1753,8 @@ export async function getPublicClientPortalOverview(
         preferredFallbackCur
       ),
       paidInvoicesCount,
-      activeSubscriptionsByCurrency: mapTotalsMapToOrderedEntries(
-        subTotalsMap,
-        portalSubscriptions[0]?.tariffCurrency || preferredFallbackCur
-      ),
-      activeSubscriptionsCount: portalSubscriptions.length,
+      activeSubscriptionsByCurrency: [],
+      activeSubscriptionsCount: 0,
       latestInvoice: latestInv
         ? {
             id: latestInv.id,
@@ -1581,29 +1794,25 @@ export async function createPublicPortalStripeCheckout(
     )
     .limit(1);
 
-  if (
-    !inv ||
-    String(inv.status || "").toLowerCase() === "draft" ||
-    String(inv.status || "").toLowerCase() === "cancelled"
-  ) {
+  const invRawStatus = String(inv.status || "").toLowerCase();
+  const invIsTrueDraft =
+    invRawStatus === "draft" &&
+    !String(inv.spvIndex || "").trim() &&
+    inv.spvStatus !== "validat" &&
+    inv.spvStatus !== "in_procesare";
+
+  if (!inv || invIsTrueDraft || invRawStatus === "cancelled") {
     throw new TRPCError({
       code: "NOT_FOUND",
       message: "Factura selectată nu este disponibilă pentru plată.",
     });
   }
 
-  const belongsToClient = doesTariffMatchClient(
-    {
-      clientId: inv.clientId ?? null,
-      clientCUI: inv.clientCUI ?? null,
-      clientName: inv.clientName || "",
-    },
-    {
-      clientId: link.clientId,
-      clientCUI: link.clientCUI,
-      clientName: link.clientName,
-    }
-  );
+  const belongsToClient = await verifyPortalClientOwnsRecord(db, link, {
+    clientId: inv.clientId ?? null,
+    clientCUI: inv.clientCUI ?? null,
+    clientName: inv.clientName || "",
+  });
   if (!belongsToClient) {
     throw new TRPCError({
       code: "FORBIDDEN",
@@ -1612,19 +1821,23 @@ export async function createPublicPortalStripeCheckout(
   }
 
   // Check if an existing active link already exists in `billingPaymentLinks`
-  const existingStripeMap = await loadExistingStripeLinksMap(db, link.tenantId);
+  const [existingStripeMap, paymentsMap, bankReconMaps] = await Promise.all([
+    loadExistingStripeLinksMap(db, link.tenantId),
+    loadEmittedInvoicePartialPaymentsMap(db, link.tenantId),
+    getTenantBankReconciliationMaps(db, link.tenantId).catch(() => ({
+      byInvoiceKey: new Map<string, any>(),
+    })),
+  ]);
   const existingUrl = existingStripeMap.get(Number(inv.id));
-  const paymentsMap = await loadEmittedInvoicePartialPaymentsMap(
-    db,
-    link.tenantId
-  );
   const total = Math.max(0, round2(parseFloat(String(inv.total || "0")) || 0));
   const prog = computeInvoicePaymentProgress(
     total,
     paymentsMap.get(Number(inv.id)) || []
   );
   const remaining =
-    String(inv.status || "").toLowerCase() === "paid" || prog.state === "paid"
+    invRawStatus === "paid" ||
+    bankReconMaps.byInvoiceKey.has(`emitted:${inv.id}`) ||
+    prog.state === "paid"
       ? 0
       : prog.remainingAmount;
 
@@ -1753,6 +1966,11 @@ async function verifyPortalClientOwnsRecord(
     clientName?: string | null;
   }
 ): Promise<boolean> {
+  const linkFilter = {
+    clientId: link.clientId,
+    clientCUI: link.clientCUI,
+    clientName: link.clientName,
+  };
   if (
     doesTariffMatchClient(
       {
@@ -1760,45 +1978,52 @@ async function verifyPortalClientOwnsRecord(
         clientCUI: record.clientCUI ?? null,
         clientName: record.clientName || "",
       },
-      {
-        clientId: link.clientId,
-        clientCUI: link.clientCUI,
-        clientName: link.clientName,
-      }
+      linkFilter
     )
   ) {
     return true;
   }
 
-  if (link.clientId) {
-    const [cl] = await db
-      .select({
-        id: clients.id,
-        cui: clients.cui,
-        name: clients.name,
-      })
-      .from(clients)
-      .where(
-        and(eq(clients.id, link.clientId), eq(clients.tenantId, link.tenantId))
-      )
-      .limit(1);
-    if (
-      cl &&
+  const tenantClients = await db
+    .select({
+      id: clients.id,
+      cui: clients.cui,
+      name: clients.name,
+    })
+    .from(clients)
+    .where(eq(clients.tenantId, link.tenantId));
+
+  const matchedClient =
+    (link.clientId
+      ? tenantClients.find((c: any) => Number(c.id) === Number(link.clientId))
+      : null) ||
+    tenantClients.find((c: any) =>
       doesTariffMatchClient(
         {
-          clientId: record.clientId ?? null,
-          clientCUI: record.clientCUI ?? null,
-          clientName: record.clientName || "",
+          clientId: c.id,
+          clientCUI: c.cui || null,
+          clientName: c.name || "",
         },
-        {
-          clientId: cl.id,
-          clientCUI: cl.cui || null,
-          clientName: cl.name || "",
-        }
+        linkFilter
       )
-    ) {
-      return true;
-    }
+    );
+
+  if (
+    matchedClient &&
+    doesTariffMatchClient(
+      {
+        clientId: record.clientId ?? null,
+        clientCUI: record.clientCUI ?? null,
+        clientName: record.clientName || "",
+      },
+      {
+        clientId: matchedClient.id,
+        clientCUI: matchedClient.cui || null,
+        clientName: matchedClient.name || "",
+      }
+    )
+  ) {
+    return true;
   }
 
   return false;
@@ -1836,6 +2061,8 @@ export function registerClientPortalPublicRoutes(app: Express): void {
             series: emittedInvoices.series,
             number: emittedInvoices.number,
             status: emittedInvoices.status,
+            spvIndex: emittedInvoices.spvIndex,
+            spvStatus: emittedInvoices.spvStatus,
             clientId: emittedInvoices.clientId,
             clientCUI: emittedInvoices.clientCUI,
             clientName: emittedInvoices.clientName,
@@ -1849,7 +2076,13 @@ export function registerClientPortalPublicRoutes(app: Express): void {
           )
           .limit(1);
 
-        if (!inv || String(inv.status || "").toLowerCase() === "draft") {
+        const isTrueDraft =
+          String(inv?.status || "").toLowerCase() === "draft" &&
+          !String(inv?.spvIndex || "").trim() &&
+          inv?.spvStatus !== "validat" &&
+          inv?.spvStatus !== "in_procesare";
+
+        if (!inv || isTrueDraft) {
           res.status(404).json({ error: "Factura nu a fost găsită." });
           return;
         }
@@ -1942,7 +2175,13 @@ export function registerClientPortalPublicRoutes(app: Express): void {
           )
           .limit(1);
 
-        if (!inv || String(inv.status || "").toLowerCase() === "draft") {
+        const isTrueDraftXml =
+          String(inv?.status || "").toLowerCase() === "draft" &&
+          !String(inv?.spvIndex || "").trim() &&
+          inv?.spvStatus !== "validat" &&
+          inv?.spvStatus !== "in_procesare";
+
+        if (!inv || isTrueDraftXml) {
           res.status(404).json({ error: "Factura nu a fost găsită." });
           return;
         }
@@ -2106,6 +2345,368 @@ export function registerClientPortalPublicRoutes(app: Express): void {
         res
           .status(status)
           .json({ error: err?.message || "Eroare la generarea PDF-ului proformei." });
+      }
+    }
+  );
+
+  // 4. Re-Invoice PDF & XML Download / Inline Preview
+  app.get(
+    "/api/client-portal/:token/reinvoice/:reinvoiceId/pdf",
+    async (req: Request, res: Response) => {
+      try {
+        const db = await getDb();
+        if (!db) {
+          res.status(503).json({ error: "Baza de date nu este disponibilă." });
+          return;
+        }
+        const ip = extractRequestIp(req);
+        const link = await resolveActivePortalLinkByToken(
+          db,
+          String(req.params.token || ""),
+          ip
+        );
+        const reinvoiceId = parseInt(String(req.params.reinvoiceId || ""), 10);
+        if (!Number.isFinite(reinvoiceId) || reinvoiceId <= 0) {
+          res.status(400).json({ error: "ID factură invalid." });
+          return;
+        }
+        const [ri] = await db
+          .select({
+            id: reInvoices.id,
+            tenantId: reInvoices.tenantId,
+            status: reInvoices.status,
+            spvIndex: reInvoices.spvIndex,
+            spvStatus: reInvoices.spvStatus,
+            clientId: reInvoices.clientId,
+            clientCUI: reInvoices.clientCUI,
+            clientName: reInvoices.clientName,
+          })
+          .from(reInvoices)
+          .where(
+            and(
+              eq(reInvoices.id, reinvoiceId),
+              eq(reInvoices.tenantId, link.tenantId)
+            )
+          )
+          .limit(1);
+
+        const isDraft =
+          String(ri?.status || "").toLowerCase() === "draft" &&
+          !String(ri?.spvIndex || "").trim() &&
+          ri?.spvStatus !== "validat" &&
+          ri?.spvStatus !== "in_procesare";
+        if (!ri || isDraft) {
+          res.status(404).json({ error: "Factura nu a fost găsită." });
+          return;
+        }
+        const isOwner = await verifyPortalClientOwnsRecord(db, link, {
+          clientId: ri.clientId,
+          clientCUI: ri.clientCUI,
+          clientName: ri.clientName,
+        });
+        if (!isOwner) {
+          res
+            .status(403)
+            .json({ error: "Acces neautorizat la această factură." });
+          return;
+        }
+        await streamReinvoicePdfById(req, res, ri.id);
+      } catch (err: any) {
+        const status =
+          err instanceof TRPCError
+            ? err.code === "TOO_MANY_REQUESTS"
+              ? 429
+              : err.code === "FORBIDDEN"
+                ? 403
+                : err.code === "NOT_FOUND"
+                  ? 404
+                  : 400
+            : 500;
+        if (!res.headersSent) {
+          res
+            .status(status)
+            .json({ error: err?.message || "Eroare la generarea PDF-ului." });
+        }
+      }
+    }
+  );
+
+  app.get(
+    "/api/client-portal/:token/reinvoice/:reinvoiceId/xml",
+    async (req: Request, res: Response) => {
+      try {
+        const db = await getDb();
+        if (!db) {
+          res.status(503).json({ error: "Baza de date nu este disponibilă." });
+          return;
+        }
+        const ip = extractRequestIp(req);
+        const link = await resolveActivePortalLinkByToken(
+          db,
+          String(req.params.token || ""),
+          ip
+        );
+        if (!link.allowXmlDownload) {
+          res.status(403).json({
+            error:
+              "Descărcarea fișierelor XML e-Factura este dezactivată pe acest portal.",
+          });
+          return;
+        }
+        const reinvoiceId = parseInt(String(req.params.reinvoiceId || ""), 10);
+        if (!Number.isFinite(reinvoiceId) || reinvoiceId <= 0) {
+          res.status(400).json({ error: "ID factură invalid." });
+          return;
+        }
+        const [ri] = await db
+          .select()
+          .from(reInvoices)
+          .where(
+            and(
+              eq(reInvoices.id, reinvoiceId),
+              eq(reInvoices.tenantId, link.tenantId)
+            )
+          )
+          .limit(1);
+
+        const isDraft =
+          String(ri?.status || "").toLowerCase() === "draft" &&
+          !String(ri?.spvIndex || "").trim() &&
+          ri?.spvStatus !== "validat" &&
+          ri?.spvStatus !== "in_procesare";
+        if (!ri || isDraft) {
+          res.status(404).json({ error: "Factura nu a fost găsită." });
+          return;
+        }
+        const isOwner = await verifyPortalClientOwnsRecord(db, link, {
+          clientId: ri.clientId,
+          clientCUI: ri.clientCUI,
+          clientName: ri.clientName,
+        });
+        if (!isOwner) {
+          res
+            .status(403)
+            .json({ error: "Acces neautorizat la această factură." });
+          return;
+        }
+        let xmlContent = String((ri as any).rawXml || "").trim();
+        if (!xmlContent) {
+          const [riLines, [tenantRow]] = await Promise.all([
+            db
+              .select()
+              .from(reInvoiceLines)
+              .where(eq(reInvoiceLines.reInvoiceId, ri.id))
+              .orderBy(asc(reInvoiceLines.id)),
+            db
+              .select()
+              .from(tenants)
+              .where(eq(tenants.id, link.tenantId))
+              .limit(1),
+          ]);
+          if (!tenantRow) {
+            res.status(404).json({ error: "Datele emitentului lipsesc." });
+            return;
+          }
+          xmlContent = generateUblXml(
+            ri as any,
+            riLines as any,
+            tenantRow as any
+          );
+        }
+        const safeXmlFilename = sanitizeAttachmentFilename(
+          `eFactura_${ri.number || `RF-${ri.id}`}`,
+          ".xml"
+        );
+        res.setHeader("Content-Type", "application/xml; charset=utf-8");
+        res.setHeader(
+          "Content-Disposition",
+          `attachment; filename="${safeXmlFilename}"`
+        );
+        res.setHeader("Cache-Control", "private, no-store");
+        res.send(Buffer.from(xmlContent, "utf8"));
+      } catch (err: any) {
+        const status =
+          err instanceof TRPCError
+            ? err.code === "TOO_MANY_REQUESTS"
+              ? 429
+              : err.code === "FORBIDDEN"
+                ? 403
+                : err.code === "NOT_FOUND"
+                  ? 404
+                  : 400
+            : 500;
+        res.status(status).json({
+          error: err?.message || "Eroare la generarea XML-ului e-Factura.",
+        });
+      }
+    }
+  );
+
+  // 5. Archived / SPV Outgoing Invoice PDF & XML Download / Inline Preview
+  app.get(
+    "/api/client-portal/:token/archive/:archiveId/pdf",
+    async (req: Request, res: Response) => {
+      try {
+        const db = await getDb();
+        if (!db) {
+          res.status(503).json({ error: "Baza de date nu este disponibilă." });
+          return;
+        }
+        const ip = extractRequestIp(req);
+        const link = await resolveActivePortalLinkByToken(
+          db,
+          String(req.params.token || ""),
+          ip
+        );
+        const archiveId = parseInt(String(req.params.archiveId || ""), 10);
+        if (!Number.isFinite(archiveId) || archiveId <= 0) {
+          res.status(400).json({ error: "ID factură invalid." });
+          return;
+        }
+        const [arch] = await db
+          .select({
+            id: invoiceArchive.id,
+            tenantId: invoiceArchive.tenantId,
+            direction: invoiceArchive.direction,
+            supplierCUI: invoiceArchive.supplierCUI,
+            supplierName: invoiceArchive.supplierName,
+          })
+          .from(invoiceArchive)
+          .where(
+            and(
+              eq(invoiceArchive.id, archiveId),
+              eq(invoiceArchive.tenantId, link.tenantId),
+              eq(invoiceArchive.direction, "out")
+            )
+          )
+          .limit(1);
+
+        if (!arch) {
+          res.status(404).json({ error: "Factura nu a fost găsită." });
+          return;
+        }
+        const isOwner = await verifyPortalClientOwnsRecord(db, link, {
+          clientId: null,
+          clientCUI: arch.supplierCUI,
+          clientName: arch.supplierName,
+        });
+        if (!isOwner) {
+          res
+            .status(403)
+            .json({ error: "Acces neautorizat la această factură." });
+          return;
+        }
+        (req as any).fileAuth = {
+          accountId: 0,
+          tenantId: link.tenantId,
+          role: "accountant",
+        };
+        await streamArchiveInvoicePdfById(req, res, arch.id);
+      } catch (err: any) {
+        const status =
+          err instanceof TRPCError
+            ? err.code === "TOO_MANY_REQUESTS"
+              ? 429
+              : err.code === "FORBIDDEN"
+                ? 403
+                : err.code === "NOT_FOUND"
+                  ? 404
+                  : 400
+            : 500;
+        if (!res.headersSent) {
+          res
+            .status(status)
+            .json({ error: err?.message || "Eroare la generarea PDF-ului." });
+        }
+      }
+    }
+  );
+
+  app.get(
+    "/api/client-portal/:token/archive/:archiveId/xml",
+    async (req: Request, res: Response) => {
+      try {
+        const db = await getDb();
+        if (!db) {
+          res.status(503).json({ error: "Baza de date nu este disponibilă." });
+          return;
+        }
+        const ip = extractRequestIp(req);
+        const link = await resolveActivePortalLinkByToken(
+          db,
+          String(req.params.token || ""),
+          ip
+        );
+        if (!link.allowXmlDownload) {
+          res.status(403).json({
+            error:
+              "Descărcarea fișierelor XML e-Factura este dezactivată pe acest portal.",
+          });
+          return;
+        }
+        const archiveId = parseInt(String(req.params.archiveId || ""), 10);
+        if (!Number.isFinite(archiveId) || archiveId <= 0) {
+          res.status(400).json({ error: "ID factură invalid." });
+          return;
+        }
+        const [arch] = await db
+          .select({
+            id: invoiceArchive.id,
+            invoiceNumber: invoiceArchive.invoiceNumber,
+            supplierCUI: invoiceArchive.supplierCUI,
+            supplierName: invoiceArchive.supplierName,
+            rawXml: invoiceArchive.rawXml,
+          })
+          .from(invoiceArchive)
+          .where(
+            and(
+              eq(invoiceArchive.id, archiveId),
+              eq(invoiceArchive.tenantId, link.tenantId),
+              eq(invoiceArchive.direction, "out")
+            )
+          )
+          .limit(1);
+
+        if (!arch || !String(arch.rawXml || "").trim()) {
+          res.status(404).json({ error: "Fișierul XML nu a fost găsit." });
+          return;
+        }
+        const isOwner = await verifyPortalClientOwnsRecord(db, link, {
+          clientId: null,
+          clientCUI: arch.supplierCUI,
+          clientName: arch.supplierName,
+        });
+        if (!isOwner) {
+          res
+            .status(403)
+            .json({ error: "Acces neautorizat la această factură." });
+          return;
+        }
+        const safeXmlFilename = sanitizeAttachmentFilename(
+          `eFactura_${arch.invoiceNumber || `SPV-${arch.id}`}`,
+          ".xml"
+        );
+        res.setHeader("Content-Type", "application/xml; charset=utf-8");
+        res.setHeader(
+          "Content-Disposition",
+          `attachment; filename="${safeXmlFilename}"`
+        );
+        res.setHeader("Cache-Control", "private, no-store");
+        res.send(Buffer.from(String(arch.rawXml), "utf8"));
+      } catch (err: any) {
+        const status =
+          err instanceof TRPCError
+            ? err.code === "TOO_MANY_REQUESTS"
+              ? 429
+              : err.code === "FORBIDDEN"
+                ? 403
+                : err.code === "NOT_FOUND"
+                  ? 404
+                  : 400
+            : 500;
+        res.status(status).json({
+          error: err?.message || "Eroare la descărcarea XML-ului e-Factura.",
+        });
       }
     }
   );

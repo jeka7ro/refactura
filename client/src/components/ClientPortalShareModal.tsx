@@ -34,6 +34,8 @@ export interface ClientPortalShareModalProps {
   onOpenChange: (open: boolean) => void;
   client: ClientPortalShareTarget | null;
   focusInvoiceId?: number;
+  focusProformaId?: number;
+  focusDocKey?: string;
 }
 
 interface PortalLinkData {
@@ -70,6 +72,8 @@ export function ClientPortalShareModal({
   onOpenChange,
   client,
   focusInvoiceId,
+  focusProformaId,
+  focusDocKey,
 }: ClientPortalShareModalProps) {
   const portalApi = (trpc as any).clientPortal;
 
@@ -147,21 +151,51 @@ export function ClientPortalShareModal({
       typeof window !== "undefined"
         ? window.location.origin
         : "https://facturaspv.ro";
-    const suffix =
-      focusInvoiceId && focusInvoiceId > 0
-        ? `?invoice=${encodeURIComponent(String(focusInvoiceId))}`
-        : "";
-    return `${origin}${linkRecord.urlPath}${suffix}`;
-  }, [linkRecord?.urlPath, focusInvoiceId]);
+    const params = new URLSearchParams();
+    if (focusDocKey && focusDocKey.trim()) {
+      params.set("doc", focusDocKey.trim());
+    } else if (focusInvoiceId && focusInvoiceId > 0) {
+      params.set("invoice", String(focusInvoiceId));
+    }
+    if (focusProformaId && focusProformaId > 0) {
+      params.set("proforma", String(focusProformaId));
+    }
+    const qs = params.toString();
+    return `${origin}${linkRecord.urlPath}${qs ? `?${qs}` : ""}`;
+  }, [linkRecord?.urlPath, focusInvoiceId, focusProformaId, focusDocKey]);
 
   const handleCopyUrl = async () => {
     if (!fullPortalUrl) return;
+    let copiedOk = false;
     try {
-      await navigator.clipboard.writeText(fullPortalUrl);
+      if (navigator?.clipboard?.writeText) {
+        await navigator.clipboard.writeText(fullPortalUrl);
+        copiedOk = true;
+      }
+    } catch {
+      copiedOk = false;
+    }
+    if (!copiedOk && typeof document !== "undefined") {
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = fullPortalUrl;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "fixed";
+        ta.style.top = "-9999px";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        copiedOk = document.execCommand("copy");
+        document.body.removeChild(ta);
+      } catch {
+        copiedOk = false;
+      }
+    }
+    if (copiedOk) {
       setCopied(true);
       toast.success("Link-ul Portalului Client a fost copiat.");
       setTimeout(() => setCopied(false), 1800);
-    } catch {
+    } else {
       toast.error("Nu s-a putut copia link-ul în clipboard.");
     }
   };
@@ -394,13 +428,21 @@ export function ClientPortalShareModal({
         <WhatsappSendModal
           open={whatsappOpen}
           onOpenChange={setWhatsappOpen}
-          docType={focusInvoiceId ? "invoice" : "portal"}
-          docId={focusInvoiceId}
+          docType={
+            focusInvoiceId
+              ? "invoice"
+              : focusProformaId
+                ? "proforma"
+                : "portal"
+          }
+          docId={focusInvoiceId || focusProformaId}
           clientId={client.id ?? linkRecord?.clientId ?? null}
           clientName={client.name}
           clientCUI={client.cui ?? linkRecord?.clientCUI ?? null}
           defaultPhone={client.phone ?? linkRecord?.clientPhone ?? null}
-          defaultTemplate={focusInvoiceId ? "new_invoice" : "portal_access"}
+          defaultTemplate={
+            focusInvoiceId || focusProformaId ? "new_invoice" : "portal_access"
+          }
         />
       )}
     </>

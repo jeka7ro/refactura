@@ -35,6 +35,10 @@ import {
 import { toast } from "sonner";
 import DocumentModalPreview from "@/components/DocumentModalPreview";
 import {
+  ClientPortalShareModal,
+  type ClientPortalShareTarget,
+} from "@/components/ClientPortalShareModal";
+import {
   Dialog,
   DialogContent,
   DialogDescription,
@@ -367,6 +371,8 @@ export default function PnlSiCreantePage() {
   const [activeTab, setActiveTab] = useState<ActiveModuleTab>(() =>
     parseValidTab(searchString)
   );
+  const [portalClientTarget, setPortalClientTarget] =
+    useState<ClientPortalShareTarget | null>(null);
   const [selectedYear, setSelectedYear] = useState<number | undefined>(
     undefined
   );
@@ -2040,6 +2046,24 @@ export default function PnlSiCreantePage() {
 
                                 <button
                                   type="button"
+                                  onClick={() =>
+                                    setPortalClientTarget({
+                                      id: row.clientId,
+                                      name: row.clientName,
+                                      cui: row.clientCui,
+                                      email: row.clientEmail,
+                                      phone: row.clientPhone,
+                                    })
+                                  }
+                                  title="Portal Client Self-Service"
+                                  aria-label="Portal Client Self-Service"
+                                  className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer touch-manipulation"
+                                >
+                                  <ExternalLink className="w-3.5 h-3.5" />
+                                </button>
+
+                                <button
+                                  type="button"
                                   onClick={() => handleOpenWhatsappDialog(row)}
                                   title="Trimite memento pe WhatsApp"
                                   aria-label="Trimite memento pe WhatsApp"
@@ -2155,6 +2179,24 @@ export default function PnlSiCreantePage() {
                           className="apple-btn-glass w-9 h-9 rounded-full inline-flex items-center justify-center text-rose-600 dark:text-rose-400 cursor-pointer touch-manipulation"
                         >
                           <Gavel className="w-4 h-4" />
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPortalClientTarget({
+                              id: row.clientId,
+                              name: row.clientName,
+                              cui: row.clientCui,
+                              email: row.clientEmail,
+                              phone: row.clientPhone,
+                            })
+                          }
+                          title="Portal Client Self-Service"
+                          aria-label="Portal Client Self-Service"
+                          className="apple-btn-glass w-9 h-9 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer touch-manipulation"
+                        >
+                          <ExternalLink className="w-4 h-4" />
                         </button>
 
                         <button
@@ -3017,6 +3059,14 @@ export default function PnlSiCreantePage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <ClientPortalShareModal
+        open={Boolean(portalClientTarget)}
+        onOpenChange={(open) => {
+          if (!open) setPortalClientTarget(null);
+        }}
+        client={portalClientTarget}
+      />
     </div>
   );
 }
