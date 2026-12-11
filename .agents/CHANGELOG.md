@@ -1,5 +1,18 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-11 20:21 — Reparare scroll vertical în Portalul Client (`/portal-client/:token`), eliminare abonamente din Portal și buton direct Portal Client în `Evidență Facturi` (`/facturi`)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **Cauza rădăcină a blocării scroll-ului:** În modul PWA (`html.ios-standalone` / `display-mode: standalone`), `html, body, #root` au `height: 100vh; overflow: hidden` (pentru shell-ul `DashboardLayout`), iar pagina publică `ClientSelfServicePortal.tsx` (randată în afara `DashboardLayout`) folosea `min-h-screen` fără propriul container `overflow-y-auto`, blocând complet derularea în josul paginii.
+  - **Scroll & Eliminare Abonamente (`client/src/pages/ClientSelfServicePortal.tsx`, `client/src/components/ClientPortalShareModal.tsx`, `server/whatsappBillingService.ts`):**
+    - Transformat containerul rădăcină al `ClientSelfServicePortal.tsx` într-un container de scroll independent pe întreg viewport-ul (`fixed top-0 left-0 right-0 z-10 overflow-y-auto overflow-x-hidden overscroll-y-contain`, cu `bottom: calc(0px - var(--ios-pwa-chin-fix, 0px))` și `-webkit-overflow-scrolling: touch`) și curățare automată a oricărui `overflow` rezidual pe `body`.
+    - Eliminat complet cardul KPI `Abonament activ`, secțiunea `Servicii și abonamente active` din Portalul Client (păstrând cele 3 carduri KPI: `Sold de plată curent`, `Facturi achitate`, `Ultima factură emisă`) și mențiunea abonamentelor din descrierea modalului și șablonul WhatsApp.
+  - **Acces direct din `Evidență Facturi` și Detaliu Factură (`client/src/pages/AllInvoices.tsx`, `client/src/pages/EmittedInvoiceDetail.tsx`):**
+    - Adăugat butonul rotund icon-only `Portal Client Self-Service` (`ExternalLink`) direct pe rândurile facturilor emise din `Evidență Facturi` (`/facturi`), în meniul `⋮` (Desktop + carduri Mobil) și în bara de acțiuni din detaliul facturii emise (`/facturi-emise-nou/view/:id`).
+- **Fișiere:** `client/src/pages/ClientSelfServicePortal.tsx`, `client/src/components/ClientPortalShareModal.tsx`, `client/src/pages/AllInvoices.tsx`, `client/src/pages/EmittedInvoiceDetail.tsx`, `server/whatsappBillingService.ts`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx vitest run` (`61/61` passed), `npx tsc --noEmit` (`0` erori), `npm run build` (`0` erori) și verificare Playwright end-to-end (deschidere din `/facturi`, `scrollTop` până la subsol pe Desktop și iPhone PWA `440×956` / `320px`, `mentionsAbonament: false`, `scrollWidth === clientWidth`).
+
 ### 2026-12-11 17:58 — Eliminare buton `Autentificare cu Touch ID` de pe versiunea Desktop a paginii `/login` (izolare strictă pentru telefon / PWA)
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

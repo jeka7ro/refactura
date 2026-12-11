@@ -101,22 +101,6 @@ interface PortalProformaRow {
   pdfDownloadUrl: string;
 }
 
-interface PortalSubscriptionRow {
-  id: number;
-  serviceName: string;
-  contractRef: string | null;
-  quantity: number;
-  unit: string;
-  unitPrice: number;
-  lineTotalNet: number;
-  tariffCurrency: "EUR" | "RON" | "USD" | "GBP";
-  billingCurrency: "RON" | "EUR" | "USD" | "GBP";
-  vatRate: number;
-  frequency: string;
-  billingDay: number;
-  nextBillingDate: string;
-}
-
 interface PaymentModalTarget {
   kind: "invoice" | "proforma";
   id: number;
@@ -133,17 +117,6 @@ interface PaymentModalTarget {
 }
 
 // ─── Formatting Helpers ───────────────────────────────────────────────────────
-
-const FREQUENCY_LABELS_RO: Record<string, string> = {
-  daily: "Zilnic",
-  weekly: "Săptămânal",
-  biweekly: "La 2 săptămâni",
-  monthly: "Lunar",
-  bimonthly: "La 2 luni",
-  quarterly: "Trimestrial",
-  semiannual: "Semestrial",
-  yearly: "Anual",
-};
 
 function formatDateRo(iso?: string | null): string {
   if (!iso) return "—";
@@ -214,6 +187,14 @@ export default function ClientSelfServicePortal() {
       /* ignore */
     }
   }, [isDark]);
+
+  // Ensure no leftover modal scroll-lock blocks touch/wheel scrolling on standalone portal page
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    document.body.style.removeProperty("overflow");
+    document.body.style.removeProperty("pointer-events");
+    document.body.removeAttribute("data-scroll-locked");
+  }, []);
 
   // URL Deep-link query params (?invoice=123, ?proforma=45, ?stripe=success)
   const initialUrlState = useMemo(() => {
@@ -341,8 +322,6 @@ export default function ClientSelfServicePortal() {
           unpaidInvoicesCount: number;
           paidByCurrency: CurrencyTotalEntry[];
           paidInvoicesCount: number;
-          activeSubscriptionsByCurrency: CurrencyTotalEntry[];
-          activeSubscriptionsCount: number;
           latestInvoice: {
             id: number;
             displayNumber: string;
@@ -352,7 +331,6 @@ export default function ClientSelfServicePortal() {
             paymentState: "paid" | "partial" | "unpaid" | "cancelled";
           } | null;
         };
-        subscriptions: PortalSubscriptionRow[];
         invoices: PortalInvoiceRow[];
         proformas: PortalProformaRow[];
       }
@@ -761,8 +739,15 @@ export default function ClientSelfServicePortal() {
 
   return (
     <div
-      style={{ "--tenant-theme-color": accentColor } as React.CSSProperties}
-      className="min-h-screen apple-canvas text-[#1d1d1f] dark:text-[#f5f5f7] font-sans"
+      data-testid="client-portal-scroll-container"
+      style={
+        {
+          "--tenant-theme-color": accentColor,
+          bottom: "calc(0px - var(--ios-pwa-chin-fix, 0px))",
+          WebkitOverflowScrolling: "touch",
+        } as React.CSSProperties
+      }
+      className="fixed top-0 left-0 right-0 z-10 overflow-y-auto overflow-x-hidden overscroll-y-contain apple-canvas text-[#1d1d1f] dark:text-[#f5f5f7] font-sans"
     >
       {/* Top Bar: Supplier Identity + Client Welcome Badge + Circular Icon-Only Controls */}
       <header className="sticky top-0 z-30 glass-sm border-b border-black/[0.06] dark:border-white/[0.08]">
@@ -872,7 +857,7 @@ export default function ClientSelfServicePortal() {
         </div>
       </header>
 
-      <main className="max-w-[1320px] mx-auto px-3.5 sm:px-6 py-4 sm:py-6 space-y-4 min-w-0">
+      <main className="max-w-[1320px] mx-auto px-3.5 sm:px-6 pt-4 sm:pt-6 pb-[calc(env(safe-area-inset-bottom,0px)+36px)] space-y-4 min-w-0">
         {/* Stripe Return Confirmation Banner */}
         {showStripeBanner && (
           <div className="apple-surface px-4 py-3 flex items-center justify-between gap-3 border-emerald-500/30 bg-emerald-500/[0.07] dark:bg-emerald-500/[0.14]">
@@ -895,8 +880,8 @@ export default function ClientSelfServicePortal() {
           </div>
         )}
 
-        {/* 4 KPI Cards — Multi-currency totals rendered strictly on separate vertical lines */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3 font-sans tabular-nums">
+        {/* 3 KPI Cards — Multi-currency totals rendered strictly on separate vertical lines */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-3 font-sans tabular-nums">
           {/* KPI 1: Sold de plată curent */}
           <div className="apple-surface px-3.5 py-3 flex flex-col justify-between gap-1 min-w-0">
             <span className="text-[11.5px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
@@ -947,37 +932,7 @@ export default function ClientSelfServicePortal() {
             </span>
           </div>
 
-          {/* KPI 3: Abonament activ */}
-          <div className="apple-surface px-3.5 py-3 flex flex-col justify-between gap-1 min-w-0">
-            <span className="text-[11.5px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
-              Abonament activ
-            </span>
-            {data.kpis.activeSubscriptionsCount > 0 ? (
-              <div className="space-y-0.5 min-w-0">
-                {data.kpis.activeSubscriptionsByCurrency.map((entry) => (
-                  <div
-                    key={entry.currency}
-                    className="text-[16px] sm:text-[18px] font-bold text-[#1d1d1f] dark:text-white tracking-[-0.02em] leading-tight truncate"
-                  >
-                    {formatMoneyRo(entry.amount, entry.currency)}
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <div className="text-[15px] sm:text-[16px] font-semibold text-[#6e6e73] dark:text-[#98989d] leading-tight truncate">
-                Fără abonament
-              </div>
-            )}
-            <span className="text-[11px] text-[#8e8e93] truncate">
-              {data.kpis.activeSubscriptionsCount === 0
-                ? "Facturare per comandă"
-                : data.kpis.activeSubscriptionsCount === 1
-                  ? "1 serviciu recurent fără TVA"
-                  : `${data.kpis.activeSubscriptionsCount} servicii recurente fără TVA`}
-            </span>
-          </div>
-
-          {/* KPI 4: Ultima factură emisă */}
+          {/* KPI 3: Ultima factură emisă */}
           <div className="apple-surface px-3.5 py-3 flex flex-col justify-between gap-1 min-w-0">
             <span className="text-[11.5px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
               Ultima factură emisă
@@ -1006,119 +961,6 @@ export default function ClientSelfServicePortal() {
             </span>
           </div>
         </div>
-
-        {/* Active Subscriptions Section (when client has active tariffs) */}
-        {data.subscriptions.length > 0 && (
-          <section className="apple-surface overflow-hidden min-w-0 font-sans tabular-nums">
-            <div className="px-4 py-3 border-b border-black/[0.05] dark:border-white/[0.07] flex items-center justify-between gap-2">
-              <h2 className="text-[14px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7]">
-                Servicii și abonamente active
-              </h2>
-              <span className="text-[11.5px] font-medium text-[#6e6e73] dark:text-[#98989d]">
-                Facturare automată conform contractului
-              </span>
-            </div>
-
-            {/* Mobile Subscriptions Layout (< 768px) */}
-            <div className="md:hidden divide-y divide-black/[0.05] dark:divide-white/[0.07]">
-              {data.subscriptions.map((sub) => (
-                <div key={sub.id} className="p-3.5 space-y-1 min-w-0">
-                  <div className="flex items-start justify-between gap-2.5 min-w-0">
-                    <div className="min-w-0">
-                      <div className="text-[13.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] break-words">
-                        {sub.serviceName}
-                      </div>
-                      {sub.contractRef && (
-                        <div className="text-[11.5px] text-[#6e6e73] dark:text-[#98989d] break-words">
-                          {sub.contractRef}
-                        </div>
-                      )}
-                    </div>
-                    <div className="text-right shrink-0">
-                      <div className="text-[13.5px] font-bold text-[#1d1d1f] dark:text-white">
-                        {formatMoneyRo(sub.lineTotalNet, sub.tariffCurrency)}
-                      </div>
-                      <div className="text-[11px] text-[#6e6e73] dark:text-[#98989d]">
-                        fără TVA ({sub.vatRate}%)
-                      </div>
-                    </div>
-                  </div>
-                  <div className="flex items-center justify-between text-[11.5px] text-[#6e6e73] dark:text-[#98989d] pt-0.5">
-                    <span>
-                      {FREQUENCY_LABELS_RO[sub.frequency] || sub.frequency} ·{" "}
-                      {sub.quantity} {sub.unit}
-                    </span>
-                    <span>
-                      Următoarea emitere: {formatDateRo(sub.nextBillingDate)}
-                    </span>
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            {/* Desktop Subscriptions Table (>= 768px) */}
-            <div className="hidden md:block overflow-x-auto">
-              <table className="w-full text-sm border-collapse">
-                <thead className="bg-[#fafafa] dark:bg-white/[0.025] border-b border-black/[0.05] dark:border-white/[0.07]">
-                  <tr>
-                    <th className="px-4 py-2.5 text-left text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d]">
-                      Serviciu activ
-                    </th>
-                    <th className="px-3.5 py-2.5 text-left text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] whitespace-nowrap">
-                      Perioadă
-                    </th>
-                    <th className="px-3.5 py-2.5 text-right text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] whitespace-nowrap">
-                      Cantitate
-                    </th>
-                    <th className="px-3.5 py-2.5 text-right text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] whitespace-nowrap">
-                      Tarif fără TVA
-                    </th>
-                    <th className="px-4 py-2.5 text-right text-[12px] font-medium text-[#6e6e73] dark:text-[#98989d] whitespace-nowrap">
-                      Următoarea facturare
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-black/[0.045] dark:divide-white/[0.06]">
-                  {data.subscriptions.map((sub) => (
-                    <tr
-                      key={sub.id}
-                      className="hover:bg-black/[0.015] dark:hover:bg-white/[0.025]"
-                    >
-                      <td className="px-4 py-3 min-w-0">
-                        <div className="text-[13px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">
-                          {sub.serviceName}
-                        </div>
-                        {sub.contractRef && (
-                          <div className="text-[11.5px] text-[#6e6e73] dark:text-[#98989d]">
-                            {sub.contractRef}
-                          </div>
-                        )}
-                      </td>
-                      <td className="px-3.5 py-3 text-[13px] text-[#3a3a3c] dark:text-[#d1d1d6] whitespace-nowrap">
-                        {FREQUENCY_LABELS_RO[sub.frequency] || sub.frequency}
-                      </td>
-                      <td className="px-3.5 py-3 text-right text-[13px] text-[#3a3a3c] dark:text-[#d1d1d6] whitespace-nowrap">
-                        {sub.quantity} {sub.unit}
-                      </td>
-                      <td className="px-3.5 py-3 text-right whitespace-nowrap">
-                        <div className="text-[13px] font-bold text-[#1d1d1f] dark:text-white">
-                          {formatMoneyRo(sub.lineTotalNet, sub.tariffCurrency)}
-                        </div>
-                        <div className="text-[11px] text-[#6e6e73] dark:text-[#98989d]">
-                          TVA {sub.vatRate}% · Facturare în {sub.billingCurrency}
-                        </div>
-                      </td>
-                      <td className="px-4 py-3 text-right text-[13px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] whitespace-nowrap">
-                        {formatDateRo(sub.nextBillingDate)} (ziua{" "}
-                        {sub.billingDay})
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </section>
-        )}
 
         {/* Segmented Tabs (`Facturi Fiscale` | `Proforme`) + Search & Filter Bar */}
         <div className="apple-surface p-2.5 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5 min-w-0">

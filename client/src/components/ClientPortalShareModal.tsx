@@ -199,8 +199,7 @@ export function ClientPortalShareModal({
                   {client?.name || "client"}
                 </strong>
                 {client?.cui ? ` (${client.cui})` : ""} — facturi PDF, XML
-                e-Factura, abonament activ și plată rapidă prin QR bancar sau
-                card.
+                e-Factura și plată rapidă prin QR bancar sau card.
               </DialogDescription>
             </DialogHeader>
           </div>

@@ -38,6 +38,7 @@ import BankAutoPaidBadge from "@/components/BankAutoPaidBadge";
 import { isTransmittedInDeadline } from "@/lib/spvDeadline";
 import { EditDevizModal } from "@/components/EditDevizModal";
 import { InvoicePartialPaymentsModal } from "@/components/InvoicePartialPaymentsModal";
+import { ClientPortalShareModal } from "@/components/ClientPortalShareModal";
 import { useIsMobile } from "@/hooks/useMobile";
 import { MobileInlinePdfPreview } from "@/components/MobilePdfCanvasViewer";
 
@@ -91,6 +92,7 @@ export default function EmittedInvoiceDetail() {
   // Deviz legat de aceasta factura (daca exista)
   const [isEditDevizOpen, setIsEditDevizOpen] = useState(false);
   const [isPaymentsModalOpen, setIsPaymentsModalOpen] = useState(false);
+  const [isPortalModalOpen, setIsPortalModalOpen] = useState(false);
   const [mobileDetailsOpen, setMobileDetailsOpen] = useState(false);
   const [devizTimestamp, setDevizTimestamp] = useState(Date.now());
   const { data: linkedDeviz, refetch: refetchDeviz } = trpc.devize.getByInvoiceId.useQuery(
@@ -311,6 +313,16 @@ export default function EmittedInvoiceDetail() {
                 <Coins className="w-3.5 h-3.5" aria-hidden="true" />
               </button>
             )}
+
+            <button
+              type="button"
+              onClick={() => setIsPortalModalOpen(true)}
+              title="Portal Client Self-Service"
+              aria-label="Portal Client Self-Service"
+              className="apple-btn-glass w-8 h-8 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer touch-manipulation"
+            >
+              <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
 
             <button
               type="button"
@@ -645,6 +657,16 @@ export default function EmittedInvoiceDetail() {
               <Coins className="w-4 h-4" aria-hidden="true" />
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={() => setIsPortalModalOpen(true)}
+            title="Portal Client Self-Service"
+            aria-label="Portal Client Self-Service"
+            className="apple-btn-glass w-9 h-9 rounded-full inline-flex items-center justify-center text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer"
+          >
+            <ExternalLink className="w-4 h-4" aria-hidden="true" />
+          </button>
 
           {isSpvValidated ? (
             <>
@@ -1724,6 +1746,17 @@ export default function EmittedInvoiceDetail() {
           }}
         />
       )}
+      <ClientPortalShareModal
+        open={isPortalModalOpen}
+        onOpenChange={setIsPortalModalOpen}
+        client={{
+          id: invoice.clientId || null,
+          name: invoice.clientName || "Client",
+          cui: invoice.clientCUI || null,
+          email: invoice.clientEmail || null,
+        }}
+        focusInvoiceId={invoice.id}
+      />
     </div>
   );
 }

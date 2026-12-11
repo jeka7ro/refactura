@@ -554,7 +554,7 @@ function buildWhatsappTemplates(params: {
     portal_access: [
       `Bună ziua, ${clientName},`,
       ``,
-      `Vă transmitem link-ul securizat către Portalul Client ${supplierName}, unde aveți acces oricând la toate facturile, abonamentul activ, fișierele PDF / e-Factura XML și plata rapidă prin QR bancar:`,
+      `Vă transmitem link-ul securizat către Portalul Client ${supplierName}, unde aveți acces oricând la toate facturile, fișierele PDF / e-Factura XML și plata rapidă prin QR bancar:`,
       portalUrl,
       ``,
       `Cu stimă,`,

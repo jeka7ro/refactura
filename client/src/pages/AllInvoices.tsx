@@ -28,6 +28,8 @@ import {
   Clock,
   Mail,
   MailOpen,
+  ExternalLink,
+  ShieldCheck,
 } from "lucide-react";
 import { formatCurrency, formatDate, type Currency } from "@/lib/store";
 import { trpc } from "@/lib/trpc";
@@ -37,6 +39,10 @@ import { toast } from "sonner";
 import SpvDeadlineBadge from "@/components/SpvDeadlineBadge";
 import BankAutoPaidBadge, { type BankPaymentMeta } from "@/components/BankAutoPaidBadge";
 import { RoFlag, EuFlag, UsFlag, GbFlag } from "@/components/CurrencyFlags";
+import {
+  ClientPortalShareModal,
+  type ClientPortalShareTarget,
+} from "@/components/ClientPortalShareModal";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -230,6 +236,9 @@ export default function AllInvoices() {
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const [isBulkDeleting, setIsBulkDeleting] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [portalClientTarget, setPortalClientTarget] = useState<
+    (ClientPortalShareTarget & { focusInvoiceId?: number }) | null
+  >(null);
   const [currencyFilter, setCurrencyFilter] = useState<string>("all");
   const { data: bnrRatesData } = trpc.system.getBnrRates.useQuery(undefined, {
     staleTime: 10 * 60 * 1000,
@@ -2111,6 +2120,26 @@ export default function AllInvoices() {
                           >
                             <FileDown className="w-3.5 h-3.5" />
                           </button>
+                          {row.type === "emis" && (
+                            <button
+                              type="button"
+                              data-testid={`all-invoices-portal-btn-${row.source}-${row.id}`}
+                              aria-label="Portal Client Self-Service"
+                              title="Portal Client Self-Service"
+                              onClick={() =>
+                                setPortalClientTarget({
+                                  id: getClientId(row),
+                                  name: row.partnerName || "Client",
+                                  cui: row.partnerCui || null,
+                                  focusInvoiceId:
+                                    row.source === "manual" ? row.id : undefined,
+                                })
+                              }
+                              className="apple-btn-glass flex items-center justify-center w-8 h-8 rounded-full text-[#3a3a3c] dark:text-[#ebebf5] hover:text-[#1d1d1f] dark:hover:text-white transition-all cursor-pointer"
+                            >
+                              <ExternalLink className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                           {row.nirId && (
                             <Link href={`/nir/edit/${row.nirId}`}>
                               <button
@@ -2214,6 +2243,26 @@ export default function AllInvoices() {
                                     <span>Marchează ca necitită</span>
                                   </DropdownMenuItem>
                                 ))}
+
+                              {row.type === "emis" && (
+                                <DropdownMenuItem
+                                  onClick={() =>
+                                    setPortalClientTarget({
+                                      id: getClientId(row),
+                                      name: row.partnerName || "Client",
+                                      cui: row.partnerCui || null,
+                                      focusInvoiceId:
+                                        row.source === "manual"
+                                          ? row.id
+                                          : undefined,
+                                    })
+                                  }
+                                  className="cursor-pointer"
+                                >
+                                  <ShieldCheck className="w-4 h-4 mr-2 text-[#0071e3]" />
+                                  <span>Portal Client Self-Service</span>
+                                </DropdownMenuItem>
+                              )}
 
                               {(row.type === "primit" ||
                                 (row.type === "emis" && row.source === "spv_anaf")) && (
@@ -2445,6 +2494,26 @@ export default function AllInvoices() {
                                 </span>
                               </DropdownMenuItem>
                             ) : null}
+
+                          {row.type === "emis" && (
+                            <DropdownMenuItem
+                              onClick={() =>
+                                setPortalClientTarget({
+                                  id: getClientId(row),
+                                  name: row.partnerName || "Client",
+                                  cui: row.partnerCui || null,
+                                  focusInvoiceId:
+                                    row.source === "manual"
+                                      ? row.id
+                                      : undefined,
+                                })
+                              }
+                              className="cursor-pointer"
+                            >
+                              <ShieldCheck className="w-4 h-4 mr-2 text-[#0071e3]" />
+                              <span>Portal Client Self-Service</span>
+                            </DropdownMenuItem>
+                          )}
 
                           {(row.type === "primit" ||
                             (row.type === "emis" && row.source === "spv_anaf")) && (
@@ -2701,6 +2770,15 @@ export default function AllInvoices() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      <ClientPortalShareModal
+        open={Boolean(portalClientTarget)}
+        onOpenChange={(open) => {
+          if (!open) setPortalClientTarget(null);
+        }}
+        client={portalClientTarget}
+        focusInvoiceId={portalClientTarget?.focusInvoiceId}
+      />
     </div>
   );
 }
