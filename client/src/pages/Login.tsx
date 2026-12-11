@@ -19,6 +19,7 @@ import {
   getBiometricMethodLabel,
   getPasskeysAndTeamTrpc,
   isWebAuthnSupported,
+  markBiometricSessionUnlocked,
   startBrowserPasskeyAuthentication,
 } from "@/lib/webauthnClient";
 import { Button } from "@/components/ui/button";
@@ -90,6 +91,9 @@ export default function Login() {
       if (result.success) {
         localStorage.setItem("authToken", result.token);
         sessionStorage.clear();
+        if (result.account?.id) {
+          markBiometricSessionUnlocked(result.account.id);
+        }
         if (rememberMe) {
           localStorage.setItem(
             "savedCredentials",
@@ -121,6 +125,9 @@ export default function Login() {
       if (result.success) {
         localStorage.setItem("authToken", result.token);
         sessionStorage.clear();
+        if ((result as any)?.account?.id) {
+          markBiometricSessionUnlocked((result as any).account.id);
+        }
         window.location.href = "/dashboard";
       }
     } catch (err) {
@@ -157,6 +164,9 @@ export default function Login() {
       if (result.success) {
         localStorage.setItem("authToken", result.token);
         sessionStorage.clear();
+        if (result.account?.id) {
+          markBiometricSessionUnlocked(result.account.id);
+        }
         if (rememberMe && result.account?.email) {
           localStorage.setItem(
             "savedCredentials",
@@ -276,6 +286,40 @@ export default function Login() {
               className="space-y-4"
               autoComplete="on"
             >
+              {webAuthnAvailable && (
+                <>
+                  <button
+                    type="button"
+                    onClick={handlePasskeyLogin}
+                    disabled={isLoading || isPasskeyLoading}
+                    className="w-full h-12 px-5 rounded-full bg-[#1d1d1f] hover:bg-[#2c2c2e] active:scale-[0.99] text-white text-[14.5px] font-semibold inline-flex items-center justify-center gap-2.5 shadow-md transition-all disabled:opacity-60 cursor-pointer touch-manipulation"
+                  >
+                    {isPasskeyLoading ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>Verificare {biometric.shortLabel}...</span>
+                      </>
+                    ) : (
+                      <>
+                        <BiometricIcon className="w-4.5 h-4.5 text-[#64d2ff]" />
+                        <span>{biometric.buttonLoginLabel}</span>
+                      </>
+                    )}
+                  </button>
+
+                  <div className="relative py-1">
+                    <div className="absolute inset-0 flex items-center">
+                      <div className="w-full border-t border-slate-200"></div>
+                    </div>
+                    <div className="relative flex justify-center text-xs">
+                      <span className="px-3 bg-white text-slate-500">
+                        sau cu email și parolă
+                      </span>
+                    </div>
+                  </div>
+                </>
+              )}
+
               <div>
                 <label
                   htmlFor="login-email"
@@ -418,26 +462,6 @@ export default function Login() {
               </div>
 
               <div className="flex flex-col gap-3">
-                {webAuthnAvailable && (
-                  <button
-                    type="button"
-                    onClick={handlePasskeyLogin}
-                    disabled={isLoading || isPasskeyLoading}
-                    className="w-full h-11 px-5 rounded-full bg-[#1d1d1f] hover:bg-[#2c2c2e] active:scale-[0.99] text-white text-[14px] font-semibold inline-flex items-center justify-center gap-2.5 shadow-sm transition-all disabled:opacity-60 cursor-pointer touch-manipulation"
-                  >
-                    {isPasskeyLoading ? (
-                      <>
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                        <span>Verificare {biometric.shortLabel}...</span>
-                      </>
-                    ) : (
-                      <>
-                        <BiometricIcon className="w-4 h-4 text-[#64d2ff]" />
-                        <span>{biometric.buttonLoginLabel}</span>
-                      </>
-                    )}
-                  </button>
-                )}
 
                 <div className="flex justify-center w-full">
                   <GoogleLogin

@@ -1,5 +1,19 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-11 11:00 — Blocare biometrică la intrarea în aplicație pe telefon / iOS PWA (`Face ID` / `Touch ID` App Lock) și controale de reblocare în `Setări → Securitate`
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **Cauza rădăcină:** Pe iPhone (Safari și Home Screen PWA), tokenul de sesiune `localStorage.authToken` rămâne activ timp de 7 zile între închiderile aplicației, ocolind complet pagina `/login`. Cum `DashboardLayout.tsx` verifica la intrare doar `Codul PIN de acces firmă`, activarea unui Passkey `Face ID` în `Setări → Securitate` nu bloca intrarea în aplicație pe telefon când sesiunea era deja autentificată.
+  - **Backend (`server/webauthnPasskeysAndTeamService.ts`, `server/webauthnAndTeamRouter.ts`, `server/auth-routers.ts`):**
+    - Adăugat tabelul idempotent `webauthnAccountPrefs` (`appLockEnabled`, `appLockScope`, `reLockAfterSeconds`) cu activare automată (`appLockEnabled = true`, `appLockScope = 'mobile_pwa'`, `reLockAfterSeconds = 15`) imediat ce contul are cel puțin un Passkey înregistrat (inclusiv pentru Passkey-urile deja activate) și dezactivare automată când `passkeyCount === 0`.
+    - Atașat `passkeyCount`, `biometricAppLockEnabled`, `biometricAppLockScope` și `biometricReLockSeconds` direct în răspunsul `auth.me` (zero latență suplimentară și zero expunere de date financiare înainte de ecranul de blocare) și adăugat procedurile `beginBiometricUnlock`, `finishBiometricUnlock`, `getBiometricLockSettings`, `updateBiometricLockSettings` și `unlockWithPassword` (cu verificare strictă `expectedAccountId` și protecție rate-limit).
+  - **Frontend (`client/src/components/BiometricAppLockScreen.tsx`, `client/src/components/DashboardLayout.tsx`, `client/src/lib/webauthnClient.ts`, `client/src/pages/Settings.tsx`, `client/src/pages/Login.tsx`):**
+    - Creat ecranul `BiometricAppLockScreen.tsx` conform Apple HIG & iOS 26 PWA (`Deblochează cu Face ID` / `Touch ID` dintr-o atingere, opțiune de rezervă cu parola contului + înrolare 1-click a dispozitivului curent și unificare cu PIN-ul firmei dacă ambele sunt active).
+    - Integrat reblocarea automată pe telefon / PWA la deschidere rece, la revenirea din fundal după pragul ales (`Imediat` / `15 sec` / `2 min` / `10 min`, cu excepție automată la deschiderea camerei/selectorului de fișiere pentru scanarea bonurilor OCR) și după `10 min` de inactivitate, plus opțiunea `Blochează ecranul` în meniul de profil și butonul `Testează ecranul Face ID / Touch ID acum` în `Setări → Securitate`, precum și poziționarea butonului `Autentificare cu Face ID` în capul formularului `/login`.
+- **Fișiere:** `server/webauthnPasskeysAndTeamService.ts`, `server/webauthnAndTeamRouter.ts`, `server/auth-routers.ts`, `server/superSmart245.test.ts`, `client/src/lib/webauthnClient.ts`, `client/src/components/BiometricAppLockScreen.tsx`, `client/src/components/DashboardLayout.tsx`, `client/src/pages/Settings.tsx`, `client/src/pages/Login.tsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx vitest run` (`60/60` passed), `npx tsc --noEmit` (`0` erori), `npm run build` (`0` erori) și audit vizual + geometric Playwright pe iPhone 17 Pro Max `440×956` (Light & Dark Mode, `input font-size = 16px`), `320px` și Desktop `1440×900` (`scrollWidth === clientWidth`, `0` erori).
+
 ### 2026-12-10 18:02 — Upgrade Conector USB SPV la `v1.5.2`: interogare explicită `&cif=<CNP/CUI>`, preluare mesaje personale PF fără câmp `cif` în `SPVWS2` și permisiuni pentru `facturaspv.ro`
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

@@ -68,7 +68,10 @@ import {
   getBiometricMethodLabel,
   getPasskeysAndTeamTrpc,
   isWebAuthnSupported,
+  lockBiometricSessionNow,
+  markBiometricSessionUnlocked,
   startBrowserPasskeyRegistration,
+  type BiometricAppLockScope,
   type GranularTeamRole,
   type PasskeySummaryClient,
   type TeamMemberClient,
@@ -799,6 +802,14 @@ export default function Settings() {
   const finishPasskeyRegMutation =
     passkeysTrpc.finishPasskeyRegistration.useMutation();
   const deleteMyPasskeyMutation = passkeysTrpc.deleteMyPasskey.useMutation();
+  const {
+    data: biometricLockSettings,
+    refetch: refetchBiometricLockSettings,
+  } = passkeysTrpc.getBiometricLockSettings.useQuery(undefined, {
+    enabled: activeTab === "security",
+  });
+  const updateBiometricLockMutation =
+    passkeysTrpc.updateBiometricLockSettings.useMutation();
 
   const {
     data: myTeamPerms,
@@ -859,9 +870,19 @@ export default function Settings() {
         ...attestation,
         deviceName: cleanName,
       });
-      await refetchMyPasskeys();
+      const currentAccId = Number(
+        (currentAccount as any)?.accountId || currentAccount?.id || 0
+      );
+      if (currentAccId > 0) {
+        markBiometricSessionUnlocked(currentAccId);
+      }
+      await Promise.all([
+        refetchMyPasskeys(),
+        refetchBiometricLockSettings(),
+        utils.auth.me.invalidate(),
+      ]);
       toast.success(
-        `${biometricInfo.shortLabel} a fost activat cu succes pe acest dispozitiv!`
+        `${biometricInfo.shortLabel} a fost activat! Accesul de pe telefon și PWA este acum protejat cu ${biometricInfo.shortLabel}.`
       );
     } catch (err) {
       const parsed = formatWebAuthnError(
@@ -883,7 +904,11 @@ export default function Settings() {
     try {
       await deleteMyPasskeyMutation.mutateAsync({ id: passkeyToDelete.id });
       setPasskeyToDelete(null);
-      await refetchMyPasskeys();
+      await Promise.all([
+        refetchMyPasskeys(),
+        refetchBiometricLockSettings(),
+        utils.auth.me.invalidate(),
+      ]);
       toast.success("Cheia biometrică Passkey a fost revocată.");
     } catch (err) {
       toast.error(
@@ -2219,6 +2244,199 @@ export default function Settings() {
                         </div>
                       );
                     })}
+
+                    {/* Biometric App Lock Controls (Phone / PWA & Session Re-lock) */}
+                    {(() => {
+                      const lockEnabled =
+                        biometricLockSettings?.appLockEnabled ?? true;
+                      const lockScope: BiometricAppLockScope =
+                        biometricLockSettings?.appLockScope ?? "mobile_pwa";
+                      const reLockSec =
+                        biometricLockSettings?.reLockAfterSeconds ?? 15;
+                      const currentAccId = Number(
+                        (currentAccount as any)?.accountId ||
+                          currentAccount?.id ||
+                          0
+                      );
+
+                      const handlePatchBioLock = async (patch: {
+                        appLockEnabled?: boolean;
+                        appLockScope?: BiometricAppLockScope;
+                        reLockAfterSeconds?: number;
+                      }) => {
+                        try {
+                          if (currentAccId > 0) {
+                            markBiometricSessionUnlocked(currentAccId);
+                          }
+                          await updateBiometricLockMutation.mutateAsync(patch);
+                          await Promise.all([
+                            refetchBiometricLockSettings(),
+                            utils.auth.me.invalidate(),
+                          ]);
+                          toast.success(
+                            `Preferințele de blocare cu ${biometricInfo.shortLabel} au fost actualizate.`
+                          );
+                        } catch (err) {
+                          toast.error(
+                            cleanErrorMessage(
+                              err,
+                              "Nu s-au putut salva setările biometrice."
+                            )
+                          );
+                        }
+                      };
+
+                      return (
+                        <div className="mt-3 pt-3 border-t border-black/[0.06] dark:border-white/[0.08] space-y-3">
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="min-w-0">
+                              <div className="text-[13px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">
+                                Solicită{" "}
+                                {biometricInfo.kind === "faceId"
+                                  ? "Face ID"
+                                  : "Face ID / Touch ID"}{" "}
+                                la intrarea în aplicație
+                              </div>
+                              <p className="text-[11.5px] text-[#6e6e73] dark:text-[#98989d] mt-0.5 leading-snug">
+                                Când este activ, deschiderea aplicației pe
+                                telefon sau revenirea din fundal cere confirmare
+                                biometrică înainte de afișarea soldurilor și
+                                facturilor.
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              role="switch"
+                              data-testid="biometric-app-lock-toggle"
+                              aria-checked={lockEnabled}
+                              aria-label={`Solicită ${biometricInfo.shortLabel} la intrarea în aplicație`}
+                              disabled={updateBiometricLockMutation.isPending}
+                              onClick={() =>
+                                void handlePatchBioLock({
+                                  appLockEnabled: !lockEnabled,
+                                })
+                              }
+                              className={cn(
+                                "relative inline-flex h-[28px] w-[48px] shrink-0 rounded-full p-0.5 transition-colors duration-200 cursor-pointer touch-manipulation disabled:opacity-50",
+                                lockEnabled
+                                  ? "bg-[#34c759]"
+                                  : "bg-black/[0.16] dark:bg-white/[0.18]"
+                              )}
+                            >
+                              <span
+                                className={cn(
+                                  "inline-block h-6 w-6 rounded-full bg-white shadow-sm transform transition-transform duration-200",
+                                  lockEnabled
+                                    ? "translate-x-[20px]"
+                                    : "translate-x-0"
+                                )}
+                              />
+                            </button>
+                          </div>
+
+                          {lockEnabled && (
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                              <div className="p-2.5 rounded-xl bg-white dark:bg-[#1c1c1e] border border-black/[0.05] dark:border-white/[0.07] space-y-1.5 min-w-0">
+                                <div className="text-[11px] font-semibold text-[#6e6e73] dark:text-[#98989d]">
+                                  Dispozitive protejate automat
+                                </div>
+                                <div className="flex flex-wrap gap-1.5">
+                                  {(
+                                    [
+                                      {
+                                        id: "mobile_pwa" as const,
+                                        label: "Telefon, Tabletă & PWA",
+                                      },
+                                      {
+                                        id: "all" as const,
+                                        label: "Toate dispozitivele",
+                                      },
+                                    ] as const
+                                  ).map((opt) => (
+                                    <button
+                                      key={opt.id}
+                                      type="button"
+                                      disabled={
+                                        updateBiometricLockMutation.isPending
+                                      }
+                                      onClick={() =>
+                                        void handlePatchBioLock({
+                                          appLockScope: opt.id,
+                                        })
+                                      }
+                                      className={cn(
+                                        "px-2.5 h-7 rounded-full text-[11.5px] font-semibold transition-all cursor-pointer touch-manipulation",
+                                        lockScope === opt.id
+                                          ? "bg-[#0071e3] text-white shadow-2xs"
+                                          : "bg-[#f2f2f7] dark:bg-[#2c2c2e] text-[#3a3a3c] dark:text-[#d1d1d6] hover:bg-black/[0.08] dark:hover:bg-white/[0.12]"
+                                      )}
+                                    >
+                                      {opt.label}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+
+                              <div className="p-2.5 rounded-xl bg-white dark:bg-[#1c1c1e] border border-black/[0.05] dark:border-white/[0.07] space-y-1.5 min-w-0">
+                                <div className="text-[11px] font-semibold text-[#6e6e73] dark:text-[#98989d]">
+                                  Reblocare la minimizare pe telefon
+                                </div>
+                                <div className="flex flex-wrap gap-1.5 font-sans tabular-nums">
+                                  {(
+                                    [
+                                      { sec: 0, label: "Imediat" },
+                                      { sec: 15, label: "15 sec" },
+                                      { sec: 120, label: "2 min" },
+                                      { sec: 600, label: "10 min" },
+                                    ] as const
+                                  ).map((opt) => (
+                                    <button
+                                      key={opt.sec}
+                                      type="button"
+                                      disabled={
+                                        updateBiometricLockMutation.isPending
+                                      }
+                                      onClick={() =>
+                                        void handlePatchBioLock({
+                                          reLockAfterSeconds: opt.sec,
+                                        })
+                                      }
+                                      className={cn(
+                                        "px-2.5 h-7 rounded-full text-[11.5px] font-semibold transition-all cursor-pointer touch-manipulation",
+                                        reLockSec === opt.sec
+                                          ? "bg-[#0071e3] text-white shadow-2xs"
+                                          : "bg-[#f2f2f7] dark:bg-[#2c2c2e] text-[#3a3a3c] dark:text-[#d1d1d6] hover:bg-black/[0.08] dark:hover:bg-white/[0.12]"
+                                      )}
+                                    >
+                                      {opt.label}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                            </div>
+                          )}
+
+                          {webAuthnSupported && currentAccId > 0 && (
+                            <div className="flex items-center justify-end pt-0.5">
+                              <button
+                                type="button"
+                                data-testid="biometric-test-lock-btn"
+                                onClick={() =>
+                                  lockBiometricSessionNow(currentAccId, true)
+                                }
+                                className="h-8 px-3.5 rounded-full bg-white dark:bg-[#1c1c1e] hover:bg-black/[0.04] dark:hover:bg-white/[0.08] border border-black/[0.08] dark:border-white/[0.12] text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] inline-flex items-center gap-1.5 transition-colors cursor-pointer touch-manipulation"
+                              >
+                                <BiometricDeviceIcon className="w-3.5 h-3.5 text-[#0071e3] dark:text-[#64d2ff]" />
+                                <span>
+                                  Testează ecranul {biometricInfo.shortLabel}{" "}
+                                  acum
+                                </span>
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
                 ) : null}
               </div>

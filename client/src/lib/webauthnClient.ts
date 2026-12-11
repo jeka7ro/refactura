@@ -6,8 +6,19 @@ export interface BiometricMethodInfo {
   kind: BiometricKind;
   shortLabel: string;
   buttonLoginLabel: string;
+  buttonUnlockLabel: string;
   buttonActivateLabel: string;
   deviceDefaultName: string;
+}
+
+export type BiometricAppLockScope = "mobile_pwa" | "all";
+
+export interface AccountBiometricLockStateClient {
+  passkeyCount: number;
+  configuredAppLockEnabled: boolean;
+  appLockEnabled: boolean;
+  appLockScope: BiometricAppLockScope;
+  reLockAfterSeconds: number;
 }
 
 export type GranularTeamRole = "admin" | "facturare" | "gestiune" | "contabil";
@@ -154,15 +165,27 @@ export function getBiometricMethodLabel(
     maxTouchPointsOverride ??
     (typeof navigator !== "undefined" ? navigator.maxTouchPoints || 0 : 0);
 
-  const isIphoneOrIpod = /iPhone|iPod/i.test(ua);
+  const minScreenDim =
+    typeof window !== "undefined" && window.screen
+      ? Math.min(
+          Number(window.screen.width || 9999),
+          Number(window.screen.height || 9999)
+        )
+      : 9999;
+
+  const isDesktopModeTouchApple =
+    /Macintosh|Mac OS X/i.test(ua) && touchPoints > 1;
+  const isIphoneOrIpod =
+    /iPhone|iPod/i.test(ua) || (isDesktopModeTouchApple && minScreenDim < 600);
   const isIpad =
-    /iPad/i.test(ua) || (/Macintosh|Mac OS X/i.test(ua) && touchPoints > 1);
+    /iPad/i.test(ua) || (isDesktopModeTouchApple && minScreenDim >= 600);
 
   if (isIphoneOrIpod || isIpad) {
     return {
       kind: "faceId",
       shortLabel: "Face ID",
       buttonLoginLabel: "Autentificare cu Face ID",
+      buttonUnlockLabel: "Deblochează cu Face ID",
       buttonActivateLabel: "Activează Face ID pe acest dispozitiv",
       deviceDefaultName: isIpad ? "iPad (Face ID)" : "iPhone (Face ID)",
     };
@@ -173,6 +196,7 @@ export function getBiometricMethodLabel(
       kind: "touchId",
       shortLabel: "Touch ID",
       buttonLoginLabel: "Autentificare cu Touch ID",
+      buttonUnlockLabel: "Deblochează cu Touch ID",
       buttonActivateLabel: "Activează Touch ID pe acest Mac",
       deviceDefaultName: "Mac (Touch ID)",
     };
@@ -182,9 +206,103 @@ export function getBiometricMethodLabel(
     kind: "passkey",
     shortLabel: "Passkey Biometric",
     buttonLoginLabel: "Autentificare cu Passkey Biometric",
+    buttonUnlockLabel: "Deblochează cu Passkey Biometric",
     buttonActivateLabel: "Activează Passkey Biometric",
     deviceDefaultName: "Dispozitiv Passkey",
   };
+}
+
+export const BIOMETRIC_LOCK_EVENT = "smart-invoice-biometric-lock-changed";
+
+/**
+ * Returns true when running on a phone, tablet (including iOS/iPadOS Desktop-mode UA),
+ * or inside an installed Standalone Home Screen / Dock PWA.
+ */
+export function isMobileOrTabletOrStandalonePwa(): boolean {
+  if (typeof window === "undefined" || typeof navigator === "undefined") {
+    return false;
+  }
+  const ua = navigator.userAgent || "";
+  if (/iPhone|iPad|iPod|Android|Mobile/i.test(ua)) {
+    return true;
+  }
+  const touchPoints = Number(navigator.maxTouchPoints || 0);
+  if (/Macintosh|Mac OS X/i.test(ua) && touchPoints > 1) {
+    return true;
+  }
+  const isStandaloneDisplay =
+    (typeof window.matchMedia === "function" &&
+      window.matchMedia("(display-mode: standalone)").matches) ||
+    Boolean((navigator as unknown as { standalone?: boolean }).standalone);
+  if (isStandaloneDisplay) {
+    return true;
+  }
+  if (touchPoints > 0 && window.innerWidth < 1024) {
+    return true;
+  }
+  return false;
+}
+
+export function isBiometricSessionUnlocked(
+  accountId: number | string | null | undefined
+): boolean {
+  if (!accountId) return false;
+  try {
+    if (
+      sessionStorage.getItem(`smart_invoice_bio_forced_${accountId}`) === "1"
+    ) {
+      return false;
+    }
+    return (
+      sessionStorage.getItem(`smart_invoice_bio_unlocked_${accountId}`) === "1"
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function isBiometricSessionForceLocked(
+  accountId: number | string | null | undefined
+): boolean {
+  if (!accountId) return false;
+  try {
+    return (
+      sessionStorage.getItem(`smart_invoice_bio_forced_${accountId}`) === "1"
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function markBiometricSessionUnlocked(
+  accountId: number | string | null | undefined
+): void {
+  if (!accountId) return;
+  try {
+    sessionStorage.setItem(`smart_invoice_bio_unlocked_${accountId}`, "1");
+    sessionStorage.removeItem(`smart_invoice_bio_forced_${accountId}`);
+    sessionStorage.removeItem(`smart_invoice_bio_hidden_at_${accountId}`);
+  } catch {}
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent(BIOMETRIC_LOCK_EVENT));
+  }
+}
+
+export function lockBiometricSessionNow(
+  accountId: number | string | null | undefined,
+  forceOnCurrentDevice = false
+): void {
+  if (!accountId) return;
+  try {
+    sessionStorage.removeItem(`smart_invoice_bio_unlocked_${accountId}`);
+    sessionStorage.removeItem(`smart_invoice_bio_hidden_at_${accountId}`);
+    if (forceOnCurrentDevice) {
+      sessionStorage.setItem(`smart_invoice_bio_forced_${accountId}`, "1");
+    }
+  } catch {}
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent(BIOMETRIC_LOCK_EVENT));
+  }
 }
 
 const VALID_TRANSPORTS = new Set<AuthenticatorTransport>([
@@ -311,7 +429,8 @@ export interface BrowserPasskeyAuthenticationResult {
 }
 
 export async function startBrowserPasskeyAuthentication(
-  optionsFromServer: PasskeyAuthenticationOptionsFromServer
+  optionsFromServer: PasskeyAuthenticationOptionsFromServer,
+  signal?: AbortSignal
 ): Promise<BrowserPasskeyAuthenticationResult> {
   if (!isWebAuthnSupported()) {
     throw new Error(
@@ -333,6 +452,7 @@ export async function startBrowserPasskeyAuthentication(
 
   const credential = (await navigator.credentials.get({
     publicKey,
+    ...(signal ? { signal } : {}),
   })) as PublicKeyCredential | null;
 
   if (!credential) {
@@ -458,6 +578,51 @@ export interface PasskeysAndTeamTrpcFacade {
   deleteMyPasskey: {
     useMutation: () => {
       mutateAsync: (input: { id: number }) => Promise<{ success: true }>;
+      isPending: boolean;
+    };
+  };
+  getBiometricLockSettings: {
+    useQuery: (
+      input?: undefined,
+      opts?: { enabled?: boolean }
+    ) => {
+      data: AccountBiometricLockStateClient | undefined;
+      isLoading: boolean;
+      refetch: () => Promise<unknown>;
+    };
+  };
+  updateBiometricLockSettings: {
+    useMutation: () => {
+      mutateAsync: (input: {
+        appLockEnabled?: boolean;
+        appLockScope?: BiometricAppLockScope;
+        reLockAfterSeconds?: number;
+      }) => Promise<AccountBiometricLockStateClient>;
+      isPending: boolean;
+    };
+  };
+  beginBiometricUnlock: {
+    useMutation: () => {
+      mutateAsync: () => Promise<PasskeyAuthenticationOptionsFromServer>;
+      isPending: boolean;
+    };
+  };
+  finishBiometricUnlock: {
+    useMutation: () => {
+      mutateAsync: (input: BrowserPasskeyAuthenticationResult) => Promise<{
+        success: true;
+        deviceName: string;
+        unlockedAt: string;
+      }>;
+      isPending: boolean;
+    };
+  };
+  unlockWithPassword: {
+    useMutation: () => {
+      mutateAsync: (input: { password: string }) => Promise<{
+        success: true;
+        unlockedAt: string;
+      }>;
       isPending: boolean;
     };
   };

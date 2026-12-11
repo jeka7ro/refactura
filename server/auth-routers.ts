@@ -5,7 +5,10 @@ import { z } from "zod";
 import { authenticateAccount, createAccount, getAccountByEmail, generatePasswordResetToken, resetPasswordWithToken, changePassword, createGoogleAccount, getAccountById } from "./auth";
 import { createSessionToken } from "./session";
 import { resolveVerifiedAccountTenant } from "./tenant";
-import { resolveUserTeamPermissions } from "./webauthnPasskeysAndTeamService";
+import {
+  getAccountBiometricLockState,
+  resolveUserTeamPermissions,
+} from "./webauthnPasskeysAndTeamService";
 import { Resend } from "resend";
 import { OAuth2Client } from "google-auth-library";
 
@@ -228,11 +231,25 @@ export const authRouter = router({
       db = await getDb();
     } catch (_) {}
 
-    const teamPermissions = await resolveUserTeamPermissions(db, user);
+    const effectiveAccountId = Number((user as any).accountId || user.id || 0);
+    const [teamPermissions, bioLock] = await Promise.all([
+      resolveUserTeamPermissions(db, user),
+      getAccountBiometricLockState(db, effectiveAccountId).catch(() => ({
+        passkeyCount: 0,
+        configuredAppLockEnabled: false,
+        appLockEnabled: false,
+        appLockScope: "mobile_pwa" as const,
+        reLockAfterSeconds: 15,
+      })),
+    ]);
     const enrichedBase = {
       ...user,
       teamRole: teamPermissions.teamRole,
       teamPermissions,
+      passkeyCount: bioLock.passkeyCount,
+      biometricAppLockEnabled: bioLock.appLockEnabled,
+      biometricAppLockScope: bioLock.appLockScope,
+      biometricReLockSeconds: bioLock.reLockAfterSeconds,
     };
 
     // Attach tenant name + CUI + logo for sidebar and navbar display

@@ -12,8 +12,13 @@ import {
 import {
   assertBankingAndPnlAccess,
   computePermissionsForTeamRole,
+  consumeWebAuthnChallenge,
+  getAccountBiometricLockState,
+  normalizeBiometricAppLockScope,
+  normalizeBiometricReLockSeconds,
   normalizeEffectiveTeamRole,
   toBase64Url,
+  upsertAccountBiometricLockPrefs,
   verifyPasskeyAuthenticationResponse,
   verifyPasskeyRegistrationResponse,
 } from "./webauthnPasskeysAndTeamService";
@@ -615,6 +620,103 @@ describe("Super Smart Modules #2, #4, #5", () => {
           user: { id: 44, accountId: 44, role: "admin", tenantId: 1 },
         })
       ).resolves.toBeUndefined();
+    });
+
+    it("enables Biometric App Lock automatically when passkeyCount > 0, never locks accounts with 0 passkeys, and rejects cross-account unlock challenges", async () => {
+      expect(normalizeBiometricAppLockScope(undefined)).toBe("mobile_pwa");
+      expect(normalizeBiometricAppLockScope("ALL")).toBe("all");
+      expect(normalizeBiometricReLockSeconds(0)).toBe(0);
+      expect(normalizeBiometricReLockSeconds(-5)).toBe(15);
+      expect(normalizeBiometricReLockSeconds(9999)).toBe(3600);
+
+      let storedPref: {
+        appLockEnabled: number;
+        appLockScope: string;
+        reLockAfterSeconds: number;
+      } | null = null;
+      let passkeyCount = 0;
+
+      const mockBioDb = {
+        execute: async (q: any) => {
+          const text = JSON.stringify(q);
+          if (text.includes("COUNT(*)") && text.includes("webauthnCredentials")) {
+            return [[{ cnt: passkeyCount }]];
+          }
+          if (text.includes("SELECT") && text.includes("webauthnAccountPrefs")) {
+            return [storedPref ? [storedPref] : []];
+          }
+          if (text.includes("INSERT INTO webauthnAccountPrefs")) {
+            const vals = (q?.queryChunks || []).filter(
+              (c: any) => typeof c === "number" || (typeof c === "string" && !c.includes("INSERT"))
+            );
+            // Parse from bound parameters
+            const numsAndStrs = (q?.queryChunks || []).filter(
+              (c: any) => typeof c === "number" || c === "mobile_pwa" || c === "all"
+            );
+            storedPref = {
+              appLockEnabled: Number(numsAndStrs[1] ?? 1),
+              appLockScope: String(numsAndStrs[2] ?? "mobile_pwa"),
+              reLockAfterSeconds: Number(numsAndStrs[3] ?? 15),
+            };
+            return [{ affectedRows: 1 }];
+          }
+          if (text.includes("SELECT") && text.includes("webauthnChallenges")) {
+            return [
+              [
+                {
+                  id: 99,
+                  challenge: "test-challenge-b64url-123456",
+                  accountId: 7,
+                  purpose: "authenticate",
+                  rpId: "facturaspv.ro",
+                  origin: "https://facturaspv.ro",
+                  expiresAt: Date.now() + 60_000,
+                },
+              ],
+            ];
+          }
+          return [[]];
+        },
+      };
+
+      // 1. Account with 0 passkeys is NEVER locked
+      const stateZero = await getAccountBiometricLockState(mockBioDb, 1);
+      expect(stateZero.passkeyCount).toBe(0);
+      expect(stateZero.appLockEnabled).toBe(false);
+
+      // 2. As soon as 1 passkey is registered (even without an explicit prefs row), appLockEnabled defaults to true!
+      passkeyCount = 1;
+      const stateDefaultActive = await getAccountBiometricLockState(mockBioDb, 1);
+      expect(stateDefaultActive.passkeyCount).toBe(1);
+      expect(stateDefaultActive.appLockEnabled).toBe(true);
+      expect(stateDefaultActive.appLockScope).toBe("mobile_pwa");
+      expect(stateDefaultActive.reLockAfterSeconds).toBe(15);
+
+      // 3. Updating scope to 'all' and reLockAfterSeconds to 0 ('Imediat') persists cleanly
+      const updated = await upsertAccountBiometricLockPrefs(mockBioDb, 1, {
+        appLockEnabled: true,
+        appLockScope: "all",
+        reLockAfterSeconds: 0,
+      });
+      expect(updated.appLockEnabled).toBe(true);
+      expect(updated.appLockScope).toBe("all");
+      expect(updated.reLockAfterSeconds).toBe(0);
+
+      // 4. Toggling appLockEnabled off disables lock while keeping passkeyCount
+      const disabled = await upsertAccountBiometricLockPrefs(mockBioDb, 1, {
+        appLockEnabled: false,
+      });
+      expect(disabled.passkeyCount).toBe(1);
+      expect(disabled.appLockEnabled).toBe(false);
+
+      // 5. Cross-account challenge consumption must throw FORBIDDEN
+      await expect(
+        consumeWebAuthnChallenge(mockBioDb, {
+          challenge: "test-challenge-b64url-123456",
+          purpose: "authenticate",
+          expectedAccountId: 1, // challenge belongs to accountId 7!
+        })
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
     });
   });
 });

@@ -836,6 +836,16 @@ export async function ensureWebAuthnAndTeamTables(db: any): Promise<void> {
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   `);
 
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS webauthnAccountPrefs (
+      accountId INT PRIMARY KEY,
+      appLockEnabled TINYINT(1) NOT NULL DEFAULT 1,
+      appLockScope VARCHAR(24) NOT NULL DEFAULT 'mobile_pwa',
+      reLockAfterSeconds INT NOT NULL DEFAULT 15,
+      updatedAt TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+
   try {
     await db.execute(
       sql`ALTER TABLE userTenants ADD COLUMN teamRole VARCHAR(32) NULL DEFAULT NULL`
@@ -1370,6 +1380,15 @@ export async function saveAccountPasskey(
       (${params.accountId}, ${normalizedId}, ${params.publicKeyPem}, ${params.coseAlg}, ${params.signCount}, ${cleanDeviceName}, ${transportsStr}, CURRENT_TIMESTAMP)
   `);
 
+  // Automatically ensure biometric app lock is enabled when a passkey is activated on the account
+  try {
+    await db.execute(sql`
+      INSERT INTO webauthnAccountPrefs (accountId, appLockEnabled, appLockScope, reLockAfterSeconds)
+      VALUES (${params.accountId}, 1, 'mobile_pwa', 15)
+      ON DUPLICATE KEY UPDATE appLockEnabled = 1, updatedAt = CURRENT_TIMESTAMP
+    `);
+  } catch {}
+
   return { id: unwrapInsertId(ins), credentialId: normalizedId };
 }
 
@@ -1406,6 +1425,141 @@ export async function deleteAccountPasskey(
       AND accountId = ${accountId}
   `);
   return { success: true };
+}
+
+export type BiometricAppLockScope = "mobile_pwa" | "all";
+
+export interface AccountBiometricLockState {
+  passkeyCount: number;
+  configuredAppLockEnabled: boolean;
+  appLockEnabled: boolean;
+  appLockScope: BiometricAppLockScope;
+  reLockAfterSeconds: number;
+}
+
+export function normalizeBiometricAppLockScope(
+  raw?: string | null
+): BiometricAppLockScope {
+  return String(raw || "").trim().toLowerCase() === "all"
+    ? "all"
+    : "mobile_pwa";
+}
+
+export function normalizeBiometricReLockSeconds(
+  raw?: number | string | null
+): number {
+  const num = Number(raw);
+  if (!Number.isFinite(num) || num < 0) return 15;
+  if (num > 3600) return 3600;
+  return Math.round(num);
+}
+
+/**
+ * Resolves the active account's Biometric App Lock configuration.
+ * Defaults to `appLockEnabled: true` (`scope: 'mobile_pwa'`, `reLockAfterSeconds: 15`)
+ * automatically as soon as the account has at least 1 registered Passkey, and
+ * forces `appLockEnabled: false` when `passkeyCount === 0` so an account without
+ * passkeys can never be locked.
+ */
+export async function getAccountBiometricLockState(
+  db: any,
+  accountId: number
+): Promise<AccountBiometricLockState> {
+  if (!db || !accountId) {
+    return {
+      passkeyCount: 0,
+      configuredAppLockEnabled: false,
+      appLockEnabled: false,
+      appLockScope: "mobile_pwa",
+      reLockAfterSeconds: 15,
+    };
+  }
+  await ensureWebAuthnAndTeamTables(db);
+
+  const countRows = unwrapRows<{ cnt: number | string }>(
+    await db.execute(sql`
+      SELECT COUNT(*) AS cnt
+      FROM webauthnCredentials
+      WHERE accountId = ${accountId}
+    `)
+  );
+  const passkeyCount = Number(countRows[0]?.cnt ?? 0);
+
+  const prefRows = unwrapRows<{
+    appLockEnabled: number | boolean;
+    appLockScope: string | null;
+    reLockAfterSeconds: number | string | null;
+  }>(
+    await db.execute(sql`
+      SELECT appLockEnabled, appLockScope, reLockAfterSeconds
+      FROM webauthnAccountPrefs
+      WHERE accountId = ${accountId}
+      LIMIT 1
+    `)
+  );
+
+  const hasPref = prefRows.length > 0;
+  const configuredAppLockEnabled = hasPref
+    ? Boolean(Number(prefRows[0].appLockEnabled))
+    : true;
+  const appLockScope = hasPref
+    ? normalizeBiometricAppLockScope(prefRows[0].appLockScope)
+    : "mobile_pwa";
+  const reLockAfterSeconds = hasPref
+    ? normalizeBiometricReLockSeconds(prefRows[0].reLockAfterSeconds)
+    : 15;
+
+  return {
+    passkeyCount,
+    configuredAppLockEnabled,
+    appLockEnabled: passkeyCount > 0 && configuredAppLockEnabled,
+    appLockScope,
+    reLockAfterSeconds,
+  };
+}
+
+export async function upsertAccountBiometricLockPrefs(
+  db: any,
+  accountId: number,
+  patch: {
+    appLockEnabled?: boolean;
+    appLockScope?: BiometricAppLockScope;
+    reLockAfterSeconds?: number;
+  }
+): Promise<AccountBiometricLockState> {
+  if (!db || !accountId) {
+    throw new TRPCError({
+      code: "INTERNAL_SERVER_ERROR",
+      message: "Baza de date nu este disponibilă.",
+    });
+  }
+  await ensureWebAuthnAndTeamTables(db);
+
+  const current = await getAccountBiometricLockState(db, accountId);
+  const nextEnabled =
+    patch.appLockEnabled !== undefined
+      ? (patch.appLockEnabled ? 1 : 0)
+      : (current.configuredAppLockEnabled ? 1 : 0);
+  const nextScope =
+    patch.appLockScope !== undefined
+      ? normalizeBiometricAppLockScope(patch.appLockScope)
+      : current.appLockScope;
+  const nextReLock =
+    patch.reLockAfterSeconds !== undefined
+      ? normalizeBiometricReLockSeconds(patch.reLockAfterSeconds)
+      : current.reLockAfterSeconds;
+
+  await db.execute(sql`
+    INSERT INTO webauthnAccountPrefs (accountId, appLockEnabled, appLockScope, reLockAfterSeconds)
+    VALUES (${accountId}, ${nextEnabled}, ${nextScope}, ${nextReLock})
+    ON DUPLICATE KEY UPDATE
+      appLockEnabled = ${nextEnabled},
+      appLockScope = ${nextScope},
+      reLockAfterSeconds = ${nextReLock},
+      updatedAt = CURRENT_TIMESTAMP
+  `);
+
+  return getAccountBiometricLockState(db, accountId);
 }
 
 // ============================================================================

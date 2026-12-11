@@ -3,7 +3,7 @@ import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { accounts, tenants, userTenants } from "../drizzle/schema";
 import { protectedProcedure, publicProcedure, router } from "./_core/trpc";
-import { getAccountByEmail, getAccountById } from "./auth";
+import { getAccountByEmail, getAccountById, verifyPassword } from "./auth";
 import { getDb } from "./db";
 import { createSessionToken } from "./session";
 import { resolveVerifiedAccountTenant, tenantOf } from "./tenant";
@@ -12,6 +12,7 @@ import {
   consumeWebAuthnChallenge,
   createWebAuthnChallenge,
   deleteAccountPasskey,
+  getAccountBiometricLockState,
   getPasskeyByCredentialId,
   listAccountPasskeys,
   listTenantTeamMembers,
@@ -22,6 +23,7 @@ import {
   toBase64Url,
   touchPasskeyUsage,
   updateTenantTeamMemberRole,
+  upsertAccountBiometricLockPrefs,
   verifyPasskeyAuthenticationResponse,
   verifyPasskeyRegistrationResponse,
 } from "./webauthnPasskeysAndTeamService";
@@ -540,6 +542,272 @@ export const passkeysAndTeamRouter = router({
         });
       }
       return deleteAccountPasskey(db, accountId, input.id);
+    }),
+
+  /**
+   * Returns the logged-in account's Biometric App Lock settings (`Face ID` / `Touch ID` gate on app open).
+   */
+  getBiometricLockSettings: protectedProcedure.query(async ({ ctx }) => {
+    const accountId = Number(ctx.user?.accountId || ctx.user?.id || 0);
+    const db = await getDb();
+    return getAccountBiometricLockState(db, accountId);
+  }),
+
+  /**
+   * Updates the logged-in account's Biometric App Lock settings.
+   */
+  updateBiometricLockSettings: protectedProcedure
+    .input(
+      z.object({
+        appLockEnabled: z.boolean().optional(),
+        appLockScope: z.enum(["mobile_pwa", "all"]).optional(),
+        reLockAfterSeconds: z.number().int().min(0).max(3600).optional(),
+      })
+    )
+    .mutation(async ({ input, ctx }) => {
+      const accountId = Number(ctx.user?.accountId || ctx.user?.id || 0);
+      if (!accountId) {
+        throw new TRPCError({
+          code: "UNAUTHORIZED",
+          message: "Neautentificat.",
+        });
+      }
+      const db = await getDb();
+      if (!db) {
+        throw new TRPCError({
+          code: "INTERNAL_SERVER_ERROR",
+          message: "Baza de date nu este disponibilă.",
+        });
+      }
+      return upsertAccountBiometricLockPrefs(db, accountId, input);
+    }),
+
+  /**
+   * Step 1 of unlocking an active authenticated session via Face ID / Touch ID (App Lock).
+   * Strictly scoped to the logged-in user's own registered credentials (`allowCredentials`).
+   */
+  beginBiometricUnlock: protectedProcedure.mutation(async ({ ctx }) => {
+    const accountId = Number(ctx.user?.accountId || ctx.user?.id || 0);
+    if (!accountId) {
+      throw new TRPCError({
+        code: "UNAUTHORIZED",
+        message: "Neautentificat.",
+      });
+    }
+
+    const db = await getDb();
+    if (!db) {
+      throw new TRPCError({
+        code: "INTERNAL_SERVER_ERROR",
+        message: "Baza de date nu este disponibilă.",
+      });
+    }
+
+    const { rpId, origin } = resolveWebAuthnRpFromRequest(ctx.req);
+    const creds = await listAccountPasskeys(db, accountId);
+    if (creds.length === 0) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message:
+          "Nu există niciun Passkey activ pe contul tău. Poți debloca sesiunea cu parola.",
+      });
+    }
+
+    const allowCredentials = creds.map((c) => ({
+      id: c.credentialId,
+      type: "public-key" as const,
+      ...(c.transports.length > 0 ? { transports: c.transports } : {}),
+    }));
+
+    const { challenge } = await createWebAuthnChallenge(db, {
+      accountId,
+      purpose: "authenticate",
+      rpId,
+      origin,
+    });
+
+    return {
+      challenge,
+      rpId,
+      allowCredentials,
+      userVerification: "preferred" as const,
+      timeout: 60000,
+    };
+  }),
+
+  /**
+   * Step 2 of unlocking an active authenticated session via Face ID / Touch ID (App Lock).
+   * Cryptographically verifies that the assertion comes from a Passkey registered on `ctx.user.accountId`.
+   */
+  finishBiometricUnlock: protectedProcedure
+    .input(
+      z.object({
+        challenge: z.string().min(10),
+        credentialId: z.string().min(4),
+        rawId: z.string().optional(),
+        clientDataJSON: z.string().min(10),
+        authenticatorData: z.string().min(10),
+        signature: z.string().min(10),
+        userHandle: z.string().nullable().optional(),
+      })
+    )
+    .mutation(async ({ input, ctx }) => {
+      const accountId = Number(ctx.user?.accountId || ctx.user?.id || 0);
+      if (!accountId) {
+        throw new TRPCError({
+          code: "UNAUTHORIZED",
+          message: "Neautentificat.",
+        });
+      }
+
+      const now = Date.now();
+      pruneExpiredEntries(passkeyLoginRateLimit, now);
+      const rateKey = `unlock:${getClientIp(ctx.req)}:${accountId}`;
+      const rateEntry = passkeyLoginRateLimit.get(rateKey);
+      if (
+        rateEntry &&
+        now < rateEntry.resetAt &&
+        rateEntry.count >= PASSKEY_MAX_FAILED_ATTEMPTS
+      ) {
+        throw new TRPCError({
+          code: "TOO_MANY_REQUESTS",
+          message:
+            "Prea multe încercări eșuate. Te rugăm să încerci din nou peste 15 minute.",
+        });
+      }
+
+      const db = await getDb();
+      if (!db) {
+        throw new TRPCError({
+          code: "INTERNAL_SERVER_ERROR",
+          message: "Baza de date nu este disponibilă.",
+        });
+      }
+
+      try {
+        const consumed = await consumeWebAuthnChallenge(db, {
+          challenge: input.challenge,
+          purpose: "authenticate",
+          expectedAccountId: accountId,
+        });
+
+        const storedCred =
+          (await getPasskeyByCredentialId(db, input.credentialId)) ||
+          (input.rawId
+            ? await getPasskeyByCredentialId(db, input.rawId)
+            : null);
+
+        if (!storedCred || Number(storedCred.accountId) !== accountId) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message:
+              "Acest Passkey nu aparține contului curent. Folosește Face ID-ul înregistrat pe acest cont sau parola.",
+          });
+        }
+
+        const verified = verifyPasskeyAuthenticationResponse({
+          clientDataJSON: input.clientDataJSON,
+          authenticatorData: input.authenticatorData,
+          signature: input.signature,
+          expectedChallenge: consumed.challenge,
+          expectedOrigin: consumed.origin,
+          expectedRpId: consumed.rpId,
+          publicKeyPem: storedCred.publicKeyPem,
+          coseAlg: storedCred.coseAlg,
+          storedSignCount: storedCred.signCount,
+        });
+
+        await touchPasskeyUsage(db, storedCred.id, verified.newSignCount);
+        passkeyLoginRateLimit.delete(rateKey);
+
+        return {
+          success: true as const,
+          deviceName: storedCred.deviceName,
+          unlockedAt: new Date().toISOString(),
+        };
+      } catch (err: any) {
+        const prev = passkeyLoginRateLimit.get(rateKey);
+        const count = prev && now < prev.resetAt ? prev.count + 1 : 1;
+        const resetAt =
+          prev && now < prev.resetAt
+            ? prev.resetAt
+            : now + PASSKEY_RATE_WINDOW_MS;
+        passkeyLoginRateLimit.set(rateKey, { count, resetAt });
+
+        if (err instanceof TRPCError) throw err;
+        throw new TRPCError({
+          code: "UNAUTHORIZED",
+          message:
+            err?.message ||
+            "Verificarea biometrică Face ID / Touch ID a eșuat.",
+        });
+      }
+    }),
+
+  /**
+   * Fallback unlock on the Biometric App Lock Screen using the logged-in account's password
+   * (zero-lockout guarantee if a device does not yet have the passkey synced in Keychain).
+   */
+  unlockWithPassword: protectedProcedure
+    .input(
+      z.object({
+        password: z.string().min(1, "Introdu parola contului."),
+      })
+    )
+    .mutation(async ({ input, ctx }) => {
+      const accountId = Number(ctx.user?.accountId || ctx.user?.id || 0);
+      if (!accountId) {
+        throw new TRPCError({
+          code: "UNAUTHORIZED",
+          message: "Neautentificat.",
+        });
+      }
+
+      const now = Date.now();
+      pruneExpiredEntries(passkeyLoginRateLimit, now);
+      const rateKey = `pwdunlock:${getClientIp(ctx.req)}:${accountId}`;
+      const rateEntry = passkeyLoginRateLimit.get(rateKey);
+      if (
+        rateEntry &&
+        now < rateEntry.resetAt &&
+        rateEntry.count >= 12
+      ) {
+        throw new TRPCError({
+          code: "TOO_MANY_REQUESTS",
+          message:
+            "Prea multe încercări eșuate. Te rugăm să încerci din nou peste 15 minute.",
+        });
+      }
+
+      const account = await getAccountById(accountId);
+      if (!account || !account.isActive) {
+        throw new TRPCError({
+          code: "UNAUTHORIZED",
+          message: "Contul nu este disponibil.",
+        });
+      }
+
+      const ok = await verifyPassword(input.password, account.passwordHash);
+      if (!ok) {
+        const prev = passkeyLoginRateLimit.get(rateKey);
+        const count = prev && now < prev.resetAt ? prev.count + 1 : 1;
+        const resetAt =
+          prev && now < prev.resetAt
+            ? prev.resetAt
+            : now + PASSKEY_RATE_WINDOW_MS;
+        passkeyLoginRateLimit.set(rateKey, { count, resetAt });
+
+        throw new TRPCError({
+          code: "UNAUTHORIZED",
+          message: "Parola introdusă este incorectă.",
+        });
+      }
+
+      passkeyLoginRateLimit.delete(rateKey);
+      return {
+        success: true as const,
+        unlockedAt: new Date().toISOString(),
+      };
     }),
 
   /**

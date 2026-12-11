@@ -79,6 +79,16 @@ import {
 } from "@/components/ui/popover";
 import { BnrExchangeRateHeader } from "./BnrExchangeRateHeader";
 import { CompanyPinLockModal } from "./CompanyPinLockModal";
+import { BiometricAppLockScreen } from "./BiometricAppLockScreen";
+import {
+  BIOMETRIC_LOCK_EVENT,
+  isBiometricSessionForceLocked,
+  isBiometricSessionUnlocked,
+  isMobileOrTabletOrStandalonePwa,
+  isWebAuthnSupported,
+  lockBiometricSessionNow,
+  markBiometricSessionUnlocked,
+} from "@/lib/webauthnClient";
 
 function getTenantDisplayMeta(t: any, fallbackEmail?: string) {
   let s: any = {};
@@ -488,6 +498,145 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
 
   const effectiveTenantId =
     pinStatus?.tenantId || (user as any)?.tenantId || currentTenant?.id || 1;
+  const effectiveAccountId = Number(
+    (user as any)?.accountId || (user as any)?.id || 0
+  );
+  const userPasskeyCount = Number((user as any)?.passkeyCount || 0);
+  const biometricAppLockEnabled = Boolean(
+    (user as any)?.biometricAppLockEnabled
+  );
+  const biometricAppLockScope: "mobile_pwa" | "all" =
+    (user as any)?.biometricAppLockScope === "all" ? "all" : "mobile_pwa";
+  const biometricReLockSeconds = Number.isFinite(
+    Number((user as any)?.biometricReLockSeconds)
+  )
+    ? Number((user as any)?.biometricReLockSeconds)
+    : 15;
+
+  const webAuthnAvailableOnDevice = useMemo(() => isWebAuthnSupported(), []);
+  const isMobileOrPwaDevice = useMemo(
+    () => isMobileOrTabletOrStandalonePwa(),
+    []
+  );
+
+  const [isBioUnlocked, setIsBioUnlocked] = useState<boolean>(() =>
+    isBiometricSessionUnlocked(effectiveAccountId)
+  );
+  const [isBioForceLocked, setIsBioForceLocked] = useState<boolean>(() =>
+    isBiometricSessionForceLocked(effectiveAccountId)
+  );
+  const filePickerExemptUntilRef = useRef<number>(0);
+
+  useEffect(() => {
+    const syncBioState = () => {
+      setIsBioUnlocked(isBiometricSessionUnlocked(effectiveAccountId));
+      setIsBioForceLocked(isBiometricSessionForceLocked(effectiveAccountId));
+    };
+    syncBioState();
+    window.addEventListener(BIOMETRIC_LOCK_EVENT, syncBioState);
+    return () => window.removeEventListener(BIOMETRIC_LOCK_EVENT, syncBioState);
+  }, [effectiveAccountId]);
+
+  const isBiometricGateActiveOnDevice = Boolean(
+    user &&
+      effectiveAccountId > 0 &&
+      userPasskeyCount > 0 &&
+      webAuthnAvailableOnDevice &&
+      (isBioForceLocked ||
+        (biometricAppLockEnabled &&
+          (biometricAppLockScope === "all" || isMobileOrPwaDevice)))
+  );
+
+  // Exempt iOS Camera / File picker sheets from triggering false background biometric re-locks
+  useEffect(() => {
+    if (!isBiometricGateActiveOnDevice) return;
+
+    const onCaptureClick = (ev: MouseEvent) => {
+      const target = ev.target as HTMLElement | null;
+      if (!target) return;
+      const inputEl =
+        target.tagName === "INPUT"
+          ? (target as HTMLInputElement)
+          : (target.closest?.("label")?.control as HTMLInputElement | null);
+      if (inputEl && inputEl.tagName === "INPUT" && inputEl.type === "file") {
+        filePickerExemptUntilRef.current = Date.now() + 120_000;
+      }
+    };
+
+    const onFileChange = (ev: Event) => {
+      const target = ev.target as HTMLInputElement | null;
+      if (target && target.tagName === "INPUT" && target.type === "file") {
+        window.setTimeout(() => {
+          filePickerExemptUntilRef.current = 0;
+        }, 3000);
+      }
+    };
+
+    document.addEventListener("click", onCaptureClick, true);
+    document.addEventListener("change", onFileChange, true);
+    return () => {
+      document.removeEventListener("click", onCaptureClick, true);
+      document.removeEventListener("change", onFileChange, true);
+    };
+  }, [isBiometricGateActiveOnDevice]);
+
+  // Re-lock Face ID / Touch ID when returning from background on iPhone / PWA after threshold
+  useEffect(() => {
+    if (!isBiometricGateActiveOnDevice || !effectiveAccountId) return;
+    const hiddenKey = `smart_invoice_bio_hidden_at_${effectiveAccountId}`;
+
+    const recordHidden = () => {
+      if (Date.now() < filePickerExemptUntilRef.current) return;
+      try {
+        sessionStorage.setItem(hiddenKey, String(Date.now()));
+      } catch {}
+    };
+
+    const checkReturnedFromBackground = () => {
+      if (Date.now() < filePickerExemptUntilRef.current) {
+        filePickerExemptUntilRef.current = 0;
+        try {
+          sessionStorage.removeItem(hiddenKey);
+        } catch {}
+        return;
+      }
+      try {
+        const raw = sessionStorage.getItem(hiddenKey);
+        if (!raw) return;
+        sessionStorage.removeItem(hiddenKey);
+        const hiddenAt = parseInt(raw, 10);
+        if (!Number.isFinite(hiddenAt)) return;
+        const elapsedMs = Date.now() - hiddenAt;
+        if (
+          isBiometricSessionUnlocked(effectiveAccountId) &&
+          elapsedMs >= biometricReLockSeconds * 1000
+        ) {
+          lockBiometricSessionNow(effectiveAccountId, false);
+        }
+      } catch {}
+    };
+
+    const onVisChange = () => {
+      if (document.visibilityState === "hidden") {
+        recordHidden();
+      } else if (document.visibilityState === "visible") {
+        checkReturnedFromBackground();
+      }
+    };
+
+    document.addEventListener("visibilitychange", onVisChange);
+    window.addEventListener("pagehide", recordHidden);
+    window.addEventListener("pageshow", checkReturnedFromBackground);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisChange);
+      window.removeEventListener("pagehide", recordHidden);
+      window.removeEventListener("pageshow", checkReturnedFromBackground);
+    };
+  }, [
+    isBiometricGateActiveOnDevice,
+    effectiveAccountId,
+    biometricReLockSeconds,
+  ]);
 
   const checkIsUnlocked = (tId: string | number) => {
     try {
@@ -511,6 +660,10 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
     }
   }, [effectiveTenantId]);
 
+  const canManualLock = Boolean(
+    pinStatus?.pinEnabled || (userPasskeyCount > 0 && webAuthnAvailableOnDevice)
+  );
+
   const handleLockScreen = (customToastMsg?: string) => {
     try {
       sessionStorage.removeItem("smart_invoice_pin_session_unlocked");
@@ -528,9 +681,20 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
         }
       }
     } catch {}
-    setIsPinUnlocked(false);
+    if (pinStatus?.pinEnabled) {
+      setIsPinUnlocked(false);
+    }
+    if (
+      effectiveAccountId > 0 &&
+      userPasskeyCount > 0 &&
+      webAuthnAvailableOnDevice
+    ) {
+      lockBiometricSessionNow(effectiveAccountId, true);
+    }
     if (customToastMsg) {
       toast.info(customToastMsg);
+    } else if (userPasskeyCount > 0 && webAuthnAvailableOnDevice) {
+      toast.info("Ecranul a fost blocat biometric.");
     } else {
       toast.info("Ecranul a fost blocat cu PIN.");
     }
@@ -538,7 +702,10 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
 
   // Scurtătură tastatură pentru blocare ecran (Ctrl+L sau Cmd+Alt+L / Cmd+Shift+L)
   useEffect(() => {
-    if (!pinStatus?.pinEnabled || !isPinUnlocked) return;
+    const isCurrentlyUnlocked =
+      (pinStatus?.pinEnabled && isPinUnlocked) ||
+      (userPasskeyCount > 0 && webAuthnAvailableOnDevice && !isBioForceLocked);
+    if (!canManualLock || !isCurrentlyUnlocked) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
       const isLockCombo =
@@ -555,11 +722,24 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [pinStatus?.pinEnabled, isPinUnlocked, effectiveTenantId]);
+  }, [
+    canManualLock,
+    pinStatus?.pinEnabled,
+    isPinUnlocked,
+    userPasskeyCount,
+    webAuthnAvailableOnDevice,
+    isBioForceLocked,
+    effectiveTenantId,
+    effectiveAccountId,
+  ]);
 
-  // Auto-blocare automată după 10 minute de inactivitate (600.000 ms)
+  // Auto-blocare automată după 10 minute de inactivitate (600.000 ms) pentru PIN și/sau Face ID / Touch ID
   useEffect(() => {
-    if (!pinStatus?.pinEnabled || !isPinUnlocked) return;
+    const hasActivePinSession = Boolean(pinStatus?.pinEnabled && isPinUnlocked);
+    const hasActiveBioSession = Boolean(
+      isBiometricGateActiveOnDevice && isBioUnlocked
+    );
+    if (!hasActivePinSession && !hasActiveBioSession) return;
 
     const INACTIVITY_TIMEOUT_MS = 10 * 60 * 1000; // 10 minute
     const activityKey = `smart_invoice_last_act_${effectiveTenantId}`;
@@ -638,7 +818,14 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
       window.removeEventListener("focus", handleVisibilityOrFocus);
       window.removeEventListener("storage", handleStorageChange);
     };
-  }, [pinStatus?.pinEnabled, isPinUnlocked, effectiveTenantId]);
+  }, [
+    pinStatus?.pinEnabled,
+    isPinUnlocked,
+    isBiometricGateActiveOnDevice,
+    isBioUnlocked,
+    effectiveTenantId,
+    effectiveAccountId,
+  ]);
 
   const parsedTenantSettings = useMemo(() => {
     if (!currentTenant?.settings) return null;
@@ -744,8 +931,16 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
       location.startsWith("/radar-tva-cashflow") ||
       location.startsWith("/lot-plati-si-inbox-extern"));
 
+  const isSessionCurrentlyLocked =
+    (isBiometricGateActiveOnDevice && !isBioUnlocked) ||
+    Boolean(
+      pinStatus?.pinEnabled &&
+        !isPinUnlocked &&
+        !(user?.role === "superadmin" && effectiveTenantId !== 1)
+    );
+
   const obNotifsQuery = trpc.openBanking.listNotifications.useQuery(undefined, {
-    enabled: !!user && canViewBanking,
+    enabled: !!user && canViewBanking && !isSessionCurrentlyLocked,
     refetchOnWindowFocus: true,
     refetchInterval: 60 * 1000,
   });
@@ -753,7 +948,7 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
   const unreadBankNotifCount = Number(obNotifsQuery.data?.unreadCount || 0);
 
   const smartAlertsQuery = trpc.smartAlerts.listSmartAlerts.useQuery(undefined, {
-    enabled: !!user,
+    enabled: !!user && !isSessionCurrentlyLocked,
     refetchOnWindowFocus: true,
     refetchInterval: 2 * 60 * 1000,
   });
@@ -852,7 +1047,7 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
     canViewBanking &&
     (user as any)?.role !== "viewer" &&
     isPinStatusFetched &&
-    (!pinStatus?.pinEnabled || isPinUnlocked);
+    !isSessionCurrentlyLocked;
   const obAutoStatusQuery = trpc.openBanking.getStatus.useQuery(undefined, {
     enabled: canAutoSyncOb,
     staleTime: 60 * 1000,
@@ -954,11 +1149,71 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
 
   const isUnlockedCurrent = checkIsUnlocked(effectiveTenantId);
 
+  const shouldBlockWithBiometric =
+    isBiometricGateActiveOnDevice &&
+    (!isBioUnlocked || !isBiometricSessionUnlocked(effectiveAccountId));
+
   // Superadmin nu este blocat de PIN-ul unui client dacă vizitează o altă firmă
   const shouldBlockWithPin =
     pinStatus?.pinEnabled &&
     (!isPinUnlocked || !isUnlockedCurrent) &&
     !(user?.role === "superadmin" && effectiveTenantId !== 1);
+
+  if (shouldBlockWithBiometric) {
+    return (
+      <BiometricAppLockScreen
+        accountId={effectiveAccountId}
+        userEmail={user?.email || ""}
+        companyName={pinStatus?.companyName || companyName}
+        companySubtitle={activeProfileMeta.subtitle}
+        companyLogo={pinStatus?.logoUrl || companyLogo}
+        logoHasBackground={Boolean(
+          pinStatus?.logoHasBackground ?? parsedTenantSettings?.logoHasBackground
+        )}
+        logoBgColor={
+          pinStatus?.logoBgColor ||
+          parsedTenantSettings?.logoBgColor ||
+          undefined
+        }
+        isPf={activeProfileMeta.isPf}
+        themeColor={pinStatus?.themeColor || themeColor}
+        pinEnabled={Boolean(pinStatus?.pinEnabled)}
+        onUnlocked={() => {
+          markBiometricSessionUnlocked(effectiveAccountId);
+          setIsBioUnlocked(true);
+          setIsBioForceLocked(false);
+          try {
+            localStorage.setItem(
+              `smart_invoice_last_act_${effectiveTenantId}`,
+              String(Date.now())
+            );
+            if (pinStatus?.pinEnabled) {
+              sessionStorage.setItem(
+                "smart_invoice_pin_session_unlocked",
+                String(effectiveTenantId)
+              );
+              sessionStorage.setItem(
+                `smart_invoice_unlocked_pin_${effectiveTenantId}`,
+                "true"
+              );
+              setIsPinUnlocked(true);
+            }
+          } catch {}
+        }}
+        onUseCompanyPin={
+          pinStatus?.pinEnabled
+            ? () => {
+                markBiometricSessionUnlocked(effectiveAccountId);
+                setIsBioUnlocked(true);
+                setIsBioForceLocked(false);
+                setIsPinUnlocked(false);
+              }
+            : undefined
+        }
+        onLogout={logout}
+      />
+    );
+  }
 
   if (shouldBlockWithPin) {
     return (
@@ -1868,7 +2123,7 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
               )}
             </div>
             <div className="border-t border-slate-200 dark:border-slate-700 my-1" />
-            {pinStatus?.pinEnabled && (
+            {canManualLock && (
               <DropdownMenuItem
                 onClick={() => handleLockScreen()}
                 className="cursor-pointer text-slate-600 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 flex items-center"
