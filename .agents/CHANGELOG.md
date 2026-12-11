@@ -1,5 +1,13 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-11 17:58 — Eliminare buton `Autentificare cu Touch ID` de pe versiunea Desktop a paginii `/login` (izolare strictă pentru telefon / PWA)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **`client/src/pages/Login.tsx`:** Restricționat butonul de autentificare biometrică de pe `/login` strict la dispozitive mobile / PWA (`isMobileOrTabletOrStandalonePwa()` + `md:hidden`), astfel încât pe Desktop (`>= 768px`) cardul de autentificare rămâne 100% curat (doar Email, Parolă și Google Login), păstrând `Autentificare cu Face ID` pe telefon.
+- **Fișiere:** `client/src/pages/Login.tsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npm run build` (`0` erori) și verificare Playwright pe `/login` (`desktop_touch_id_buttons: 0` pe Desktop `1440×900`, `iphone_face_id_visible: true` pe iPhone `440×956`).
+
 ### 2026-12-11 15:18 — Notificări automate pe Email și în Clopoțel 🔔 pentru facturile neachitate după termenul de scadență în `Setări → Notificări`
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

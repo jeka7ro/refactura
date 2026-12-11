@@ -18,6 +18,7 @@ import {
   formatWebAuthnError,
   getBiometricMethodLabel,
   getPasskeysAndTeamTrpc,
+  isMobileOrTabletOrStandalonePwa,
   isWebAuthnSupported,
   markBiometricSessionUnlocked,
   startBrowserPasskeyAuthentication,
@@ -56,6 +57,7 @@ export default function Login() {
   const finishPasskeyLoginMutation = passkeysTrpc.finishPasskeyLogin.useMutation();
 
   const webAuthnAvailable = isWebAuthnSupported();
+  const isMobileOrPwa = isMobileOrTabletOrStandalonePwa();
   const biometric = getBiometricMethodLabel();
   const BiometricIcon = biometric.kind === "faceId" ? ScanFace : Fingerprint;
 
@@ -286,8 +288,8 @@ export default function Login() {
               className="space-y-4"
               autoComplete="on"
             >
-              {webAuthnAvailable && (
-                <>
+              {webAuthnAvailable && isMobileOrPwa && (
+                <div className="md:hidden space-y-4">
                   <button
                     type="button"
                     onClick={handlePasskeyLogin}
@@ -317,7 +319,7 @@ export default function Login() {
                       </span>
                     </div>
                   </div>
-                </>
+                </div>
               )}
 
               <div>
