@@ -25,13 +25,18 @@ import {
   generatePaymentQrDataUrl,
   generateSupplierBatchCsv,
   getInvoicePaymentsForTarget,
+  getOwnerOverdueAlertConfig,
   getTenantPaymentProgressMap,
   normalizeIban,
   normalizeIsoDate,
+  normalizeOverdueDaysCsv,
   parseRecurringTemplateLines,
   recordPartialOrFullInvoicePayment,
   resolveTenantDefaultIban,
+  scanTenantUnpaidOverdueAndUpcomingInvoices,
   sendManualPaymentReminder,
+  sendOwnerOverdueDigestNow,
+  syncTenantOverdueSmartAlerts,
   todayIsoBucharest,
   unwrapSqlInsertId,
   unwrapSqlRows,
@@ -1046,6 +1051,229 @@ export const billingAutomationRouter = router({
       `);
 
       return { success: true, overdueDaysCsv: cleanCsv };
+    }),
+
+  // ─── 4B. Notificări Email & Clopoțel către Proprietar (Setări → Notificări) ──
+  getOwnerOverdueAlertConfig: protectedProcedure.query(async ({ ctx }) => {
+    const db = await getDb();
+    const tenantId = tenantOf(ctx);
+    const userEmail = ctx.user?.email || null;
+    if (!db) {
+      return {
+        config: {
+          configured: false,
+          emailEnabled: false,
+          bellEnabled: true,
+          recipientEmail: userEmail || "",
+          includeEmitted: true,
+          includeReceivedSuppliers: true,
+          remindBeforeDays: 2,
+          overdueDaysCsv: "1,3,7,15,30",
+          sendDailyDigestWhenOverdue: false,
+          notifyOnNewSpvImport: true,
+          notifyOnInvoicePaid: true,
+          notifyOnSyncError: true,
+          lastEmailSentAt: null,
+          totalEmailsSentCount: 0,
+        },
+        stats: {
+          overdueEmittedCount: 0,
+          overdueSuppliersCount: 0,
+          dueSoonCount: 0,
+          sampleOverdue: [] as any[],
+        },
+      };
+    }
+
+    const config = await getOwnerOverdueAlertConfig(db, tenantId, userEmail);
+    const scan = await scanTenantUnpaidOverdueAndUpcomingInvoices(
+      db,
+      tenantId,
+      {
+        includeEmitted: config.includeEmitted,
+        includeReceivedSuppliers: config.includeReceivedSuppliers,
+        remindBeforeDays: config.remindBeforeDays,
+      }
+    );
+
+    if (config.configured) {
+      await syncTenantOverdueSmartAlerts(db, tenantId, config, scan).catch(
+        () => {}
+      );
+    }
+
+    return {
+      config,
+      stats: {
+        overdueEmittedCount: scan.overdueEmittedCount,
+        overdueSuppliersCount: scan.overdueSuppliersCount,
+        dueSoonCount: scan.dueSoonCount,
+        sampleOverdue: [
+          ...scan.overdueEmitted.slice(0, 4),
+          ...scan.overdueSuppliers.slice(0, 3),
+        ].slice(0, 5),
+      },
+    };
+  }),
+
+  saveOwnerOverdueAlertConfig: protectedProcedure
+    .input(
+      z.object({
+        emailEnabled: z.boolean().optional(),
+        bellEnabled: z.boolean().optional(),
+        recipientEmail: z.string().trim().max(320).optional(),
+        includeEmitted: z.boolean().optional(),
+        includeReceivedSuppliers: z.boolean().optional(),
+        remindBeforeDays: z.number().int().min(0).max(60).optional(),
+        overdueDaysCsv: z.string().max(80).optional(),
+        sendDailyDigestWhenOverdue: z.boolean().optional(),
+        notifyOnNewSpvImport: z.boolean().optional(),
+        notifyOnInvoicePaid: z.boolean().optional(),
+        notifyOnSyncError: z.boolean().optional(),
+      })
+    )
+    .mutation(async ({ input, ctx }) => {
+      const db = await getDb();
+      if (!db) {
+        throw new TRPCError({
+          code: "INTERNAL_SERVER_ERROR",
+          message: "Baza de date nu este disponibilă.",
+        });
+      }
+      const tenantId = tenantOf(ctx);
+      await assertBillingWriteAccess(ctx, tenantId);
+      const current = await getOwnerOverdueAlertConfig(
+        db,
+        tenantId,
+        ctx.user?.email || null
+      );
+
+      const nextRecipient =
+        input.recipientEmail !== undefined
+          ? input.recipientEmail.trim()
+          : current.recipientEmail;
+      const nextEmailEnabled =
+        input.emailEnabled !== undefined
+          ? input.emailEnabled
+          : current.emailEnabled;
+
+      if (nextEmailEnabled && (!nextRecipient || !nextRecipient.includes("@"))) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message:
+            "Introdu o adresă de email validă pentru a activa notificările pe email.",
+        });
+      }
+
+      const nextBellEnabled =
+        input.bellEnabled !== undefined
+          ? input.bellEnabled
+          : current.bellEnabled;
+      const nextIncludeEmitted =
+        input.includeEmitted !== undefined
+          ? input.includeEmitted
+          : current.includeEmitted;
+      const nextIncludeSuppliers =
+        input.includeReceivedSuppliers !== undefined
+          ? input.includeReceivedSuppliers
+          : current.includeReceivedSuppliers;
+      const nextBeforeDays =
+        input.remindBeforeDays !== undefined
+          ? input.remindBeforeDays
+          : current.remindBeforeDays;
+      const nextOverdueCsv = normalizeOverdueDaysCsv(
+        input.overdueDaysCsv !== undefined
+          ? input.overdueDaysCsv
+          : current.overdueDaysCsv
+      );
+      const nextDaily =
+        input.sendDailyDigestWhenOverdue !== undefined
+          ? input.sendDailyDigestWhenOverdue
+          : current.sendDailyDigestWhenOverdue;
+      const nextSpv =
+        input.notifyOnNewSpvImport !== undefined
+          ? input.notifyOnNewSpvImport
+          : current.notifyOnNewSpvImport;
+      const nextPaid =
+        input.notifyOnInvoicePaid !== undefined
+          ? input.notifyOnInvoicePaid
+          : current.notifyOnInvoicePaid;
+      const nextSyncErr =
+        input.notifyOnSyncError !== undefined
+          ? input.notifyOnSyncError
+          : current.notifyOnSyncError;
+
+      await db.execute(sql`
+        INSERT INTO ownerOverdueAlertConfigs (
+          tenantId, emailEnabled, bellEnabled, recipientEmail,
+          includeEmitted, includeReceivedSuppliers, remindBeforeDays,
+          overdueDaysCsv, sendDailyDigestWhenOverdue,
+          notifyOnNewSpvImport, notifyOnInvoicePaid, notifyOnSyncError
+        ) VALUES (
+          ${tenantId},
+          ${nextEmailEnabled ? 1 : 0},
+          ${nextBellEnabled ? 1 : 0},
+          ${nextRecipient || null},
+          ${nextIncludeEmitted ? 1 : 0},
+          ${nextIncludeSuppliers ? 1 : 0},
+          ${nextBeforeDays},
+          ${nextOverdueCsv},
+          ${nextDaily ? 1 : 0},
+          ${nextSpv ? 1 : 0},
+          ${nextPaid ? 1 : 0},
+          ${nextSyncErr ? 1 : 0}
+        )
+        ON DUPLICATE KEY UPDATE
+          emailEnabled = VALUES(emailEnabled),
+          bellEnabled = VALUES(bellEnabled),
+          recipientEmail = VALUES(recipientEmail),
+          includeEmitted = VALUES(includeEmitted),
+          includeReceivedSuppliers = VALUES(includeReceivedSuppliers),
+          remindBeforeDays = VALUES(remindBeforeDays),
+          overdueDaysCsv = VALUES(overdueDaysCsv),
+          sendDailyDigestWhenOverdue = VALUES(sendDailyDigestWhenOverdue),
+          notifyOnNewSpvImport = VALUES(notifyOnNewSpvImport),
+          notifyOnInvoicePaid = VALUES(notifyOnInvoicePaid),
+          notifyOnSyncError = VALUES(notifyOnSyncError)
+      `);
+
+      const updated = await getOwnerOverdueAlertConfig(
+        db,
+        tenantId,
+        ctx.user?.email || null
+      );
+      await syncTenantOverdueSmartAlerts(db, tenantId, updated);
+
+      return {
+        success: true,
+        config: updated,
+      };
+    }),
+
+  sendOwnerOverdueDigestNow: protectedProcedure
+    .input(
+      z
+        .object({
+          recipientEmail: z.string().trim().email().optional(),
+          origin: z.string().trim().max(240).optional(),
+        })
+        .optional()
+    )
+    .mutation(async ({ input, ctx }) => {
+      const db = await getDb();
+      if (!db) {
+        throw new TRPCError({
+          code: "INTERNAL_SERVER_ERROR",
+          message: "Baza de date nu este disponibilă.",
+        });
+      }
+      const tenantId = tenantOf(ctx);
+      await assertBillingWriteAccess(ctx, tenantId);
+      return sendOwnerOverdueDigestNow(db, tenantId, {
+        recipientEmailOverride: input?.recipientEmail || null,
+        fallbackUserEmail: ctx.user?.email || null,
+        appOrigin: input?.origin,
+      });
     }),
 
   listOverdueAndUpcoming: protectedProcedure.query(async ({ ctx }) => {

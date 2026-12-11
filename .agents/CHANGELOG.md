@@ -1,5 +1,17 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-11 15:18 — Notificări automate pe Email și în Clopoțel 🔔 pentru facturile neachitate după termenul de scadență în `Setări → Notificări`
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **Backend (`server/billingAutomationService.ts`, `server/billingAutomationRouter.ts`, `server/partnerRiskAndAddendumRouter.ts`):**
+    - Adăugat tabelele idempotente `ownerOverdueAlertConfigs` și `ownerOverdueAlertLogs` și extins `getTenantPaymentProgressMap` cu `getTenantBankReconciliationMaps` (`byInvoiceKey`) astfel încât orice factură emisă sau primită reconciliată deja în extrasele bancare PSD2 (sau achitată cu cardul online / parțial) este exclusă 100% din alertele de restanță.
+    - Implementat motorul `scanTenantUnpaidOverdueAndUpcomingInvoices`, expedierea emailului sumar `sendOwnerOverdueDigestNow` / `runOwnerOverdueAlertsForAllTenants` (prin `Resend` cu fallback `Brevo` și jurnalizare în `emailLogs` + `ownerOverdueAlertLogs`), cron-ul zilnic la **`09:00` (`Europe/Bucharest`)** și sincronizarea live cu alertele din clopoțelul aplicației (`tenantSmartAlerts`, `category = 'overdue_invoice'`, fără a reseta starea `citit` dacă sumarul nu s-a schimbat).
+  - **Frontend (`client/src/pages/Settings.tsx` — tabul `Notificări`):**
+    - Înlocuit comutatoarele statice din `Setări → Notificări` cu panoul real, persistent în baza de date: **Notificare pe email către tine — Facturi neachitate după scadență** (adresă email destinatar, zile înainte de scadență, praguri `+zile` după scadență `1,3,7,15,30` sau mod `Zilnic la 09:00 până la încasare`, filtre `Facturi emise` / `Facturi furnizori` / `Clopoțel în app`, indicator live al restanțelor și buton 1-click **Trimite acum sumarul pe email**), plus cardul sincronizat **Memento automat pe email către client (cu PDF-ul facturii atașat)** și preferințele de sistem persistente.
+- **Fișiere:** `server/billingAutomationService.ts`, `server/billingAutomationRouter.ts`, `server/partnerRiskAndAddendumRouter.ts`, `server/smartbillParityModules.test.ts`, `client/src/pages/Settings.tsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx vitest run` (`61/61` passed), `npx tsc --noEmit` (`0` erori), `npm run build` (`0` erori) și audit vizual + geometric Playwright pe `/setari?tab=notifications` (`1440×900` Light, `1280×800` Dark, `440×956` iPhone 17 Pro Max cu `input font-size = 16px` și `320px`: `scrollWidth === clientWidth`, `0` erori).
+
 ### 2026-12-11 11:00 — Blocare biometrică la intrarea în aplicație pe telefon / iOS PWA (`Face ID` / `Touch ID` App Lock) și controale de reblocare în `Setări → Securitate`
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

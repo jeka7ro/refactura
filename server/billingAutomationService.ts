@@ -5,18 +5,25 @@ import { Resend } from "resend";
 import { TRPCError } from "@trpc/server";
 import { and, eq, inArray, like, or, sql } from "drizzle-orm";
 import {
+  accounts,
   clients,
   emailLogs,
   emittedInvoiceLines,
   emittedInvoices,
   invoiceArchive,
+  reInvoices,
   tenants,
+  userTenants,
 } from "../drizzle/schema";
 import {
   adaptRecurringDescriptionPeriod,
   type RecurringBillingFrequency,
 } from "../shared/clientRecurringProducts";
 import { generateUblXml } from "./anafXmlGenerator";
+import {
+  getTenantBankReconciliationMaps,
+  isPrepaidOrCardPaidReceivedXml,
+} from "./bankInvoiceReconciliation";
 import { getBnrRateForDate } from "./bnrService";
 import { getDb } from "./db";
 import {
@@ -349,6 +356,39 @@ export async function ensureBillingAutomationTables(db: any): Promise<void> {
       defaultIbanRon VARCHAR(64) NULL,
       defaultIbanEur VARCHAR(64) NULL,
       updatedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+    )
+  `);
+
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS ownerOverdueAlertConfigs (
+      tenantId INT PRIMARY KEY,
+      emailEnabled TINYINT(1) NOT NULL DEFAULT 1,
+      bellEnabled TINYINT(1) NOT NULL DEFAULT 1,
+      recipientEmail VARCHAR(320) NULL,
+      includeEmitted TINYINT(1) NOT NULL DEFAULT 1,
+      includeReceivedSuppliers TINYINT(1) NOT NULL DEFAULT 1,
+      remindBeforeDays INT NOT NULL DEFAULT 2,
+      overdueDaysCsv VARCHAR(80) NOT NULL DEFAULT '1,3,7,15,30',
+      sendDailyDigestWhenOverdue TINYINT(1) NOT NULL DEFAULT 0,
+      notifyOnNewSpvImport TINYINT(1) NOT NULL DEFAULT 1,
+      notifyOnInvoicePaid TINYINT(1) NOT NULL DEFAULT 1,
+      notifyOnSyncError TINYINT(1) NOT NULL DEFAULT 1,
+      lastEmailSentAt TIMESTAMP NULL,
+      updatedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+    )
+  `);
+
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS ownerOverdueAlertLogs (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      tenantId INT NOT NULL,
+      invoiceKey VARCHAR(64) NOT NULL,
+      stageKey VARCHAR(48) NOT NULL,
+      recipientEmail VARCHAR(320) NOT NULL,
+      status VARCHAR(20) NOT NULL DEFAULT 'sent',
+      sentAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE KEY uniq_owner_overdue_stage (tenantId, invoiceKey, stageKey),
+      INDEX idx_owner_overdue_tenant (tenantId, sentAt)
     )
   `);
 }
@@ -1185,35 +1225,40 @@ export async function getTenantPaymentProgressMap(
 ): Promise<Record<string, TenantPaymentProgressEntry>> {
   await ensureBillingAutomationTables(db);
 
-  const [emittedRows, receivedRows, paymentRowsRes] = await Promise.all([
-    db
-      .select({
-        id: emittedInvoices.id,
-        total: emittedInvoices.total,
-        status: emittedInvoices.status,
-      })
-      .from(emittedInvoices)
-      .where(eq(emittedInvoices.tenantId, tenantId)),
-    db
-      .select({
-        id: invoiceArchive.id,
-        total: invoiceArchive.total,
-        status: invoiceArchive.status,
-      })
-      .from(invoiceArchive)
-      .where(
-        and(
-          eq(invoiceArchive.tenantId, tenantId),
-          eq(invoiceArchive.direction, "in")
-        )
-      ),
-    db.execute(sql`
-      SELECT targetType, targetId, amount
-      FROM invoicePayments
-      WHERE tenantId = ${tenantId}
-    `),
-  ]);
+  const [emittedRows, receivedRows, paymentRowsRes, bankReconMaps] =
+    await Promise.all([
+      db
+        .select({
+          id: emittedInvoices.id,
+          total: emittedInvoices.total,
+          status: emittedInvoices.status,
+        })
+        .from(emittedInvoices)
+        .where(eq(emittedInvoices.tenantId, tenantId)),
+      db
+        .select({
+          id: invoiceArchive.id,
+          total: invoiceArchive.total,
+          status: invoiceArchive.status,
+        })
+        .from(invoiceArchive)
+        .where(
+          and(
+            eq(invoiceArchive.tenantId, tenantId),
+            eq(invoiceArchive.direction, "in")
+          )
+        ),
+      db.execute(sql`
+        SELECT targetType, targetId, amount
+        FROM invoicePayments
+        WHERE tenantId = ${tenantId}
+      `),
+      getTenantBankReconciliationMaps(db, tenantId).catch(() => ({
+        byInvoiceKey: new Map<string, any>(),
+      })),
+    ]);
 
+  const byBankInvoiceKey = bankReconMaps.byInvoiceKey;
   const paymentRows = unwrapSqlRows<any>(paymentRowsRes);
   const grouped = new Map<string, Array<{ amount: number }>>();
 
@@ -1230,17 +1275,17 @@ export async function getTenantPaymentProgressMap(
     const key = `emitted:${inv.id}`;
     const total = Math.abs(parseFloat(String(inv.total || "0")) || 0);
     const list = grouped.get(key) || [];
-    if (list.length > 0) {
-      const prog = computeInvoicePaymentProgress(total, list);
-      result[key] = { ...prog, count: list.length };
-    } else if (inv.status === "paid") {
+    if (inv.status === "paid" || byBankInvoiceKey.has(`emitted:${inv.id}`)) {
       result[key] = {
         paidAmount: total,
         remainingAmount: 0,
         state: "paid",
         percent: 100,
-        count: 0,
+        count: list.length,
       };
+    } else if (list.length > 0) {
+      const prog = computeInvoicePaymentProgress(total, list);
+      result[key] = { ...prog, count: list.length };
     } else {
       result[key] = {
         paidAmount: 0,
@@ -1256,17 +1301,21 @@ export async function getTenantPaymentProgressMap(
     const key = `received:${arch.id}`;
     const total = Math.abs(parseFloat(String(arch.total || "0")) || 0);
     const list = grouped.get(key) || [];
-    if (list.length > 0) {
-      const prog = computeInvoicePaymentProgress(total, list);
-      result[key] = { ...prog, count: list.length };
-    } else if (arch.status === "processed" || arch.status === "refactured") {
+    if (
+      arch.status === "processed" ||
+      arch.status === "refactured" ||
+      byBankInvoiceKey.has(`archive:${arch.id}`)
+    ) {
       result[key] = {
         paidAmount: total,
         remainingAmount: 0,
         state: "paid",
         percent: 100,
-        count: 0,
+        count: list.length,
       };
+    } else if (list.length > 0) {
+      const prog = computeInvoicePaymentProgress(total, list);
+      result[key] = { ...prog, count: list.length };
     } else {
       result[key] = {
         paidAmount: 0,
@@ -2652,6 +2701,1090 @@ export async function createStripeCheckoutLinkForInvoice(
   };
 }
 
+// ─── 7B. Owner Overdue Invoice Email Notifications & Bell Alerts ──────────────
+
+export interface OwnerOverdueAlertConfigState {
+  configured: boolean;
+  emailEnabled: boolean;
+  bellEnabled: boolean;
+  recipientEmail: string;
+  includeEmitted: boolean;
+  includeReceivedSuppliers: boolean;
+  remindBeforeDays: number;
+  overdueDaysCsv: string;
+  sendDailyDigestWhenOverdue: boolean;
+  notifyOnNewSpvImport: boolean;
+  notifyOnInvoicePaid: boolean;
+  notifyOnSyncError: boolean;
+  lastEmailSentAt: string | null;
+  totalEmailsSentCount: number;
+}
+
+export interface UnpaidDueInvoiceAlertItem {
+  invoiceKey: string;
+  kind: "emitted" | "supplier";
+  id: number;
+  invoiceNumber: string;
+  partnerName: string;
+  issueDate: string;
+  dueDate: string;
+  daysDelta: number; // >0 = days overdue after dueDate, 0 = due today, <0 = days until dueDate
+  total: number;
+  remainingAmount: number;
+  currency: string;
+  href: string;
+}
+
+export interface TenantOverdueScanSnapshot {
+  overdueEmitted: UnpaidDueInvoiceAlertItem[];
+  overdueSuppliers: UnpaidDueInvoiceAlertItem[];
+  dueSoonEmitted: UnpaidDueInvoiceAlertItem[];
+  dueSoonSuppliers: UnpaidDueInvoiceAlertItem[];
+  overdueEmittedCount: number;
+  overdueSuppliersCount: number;
+  dueSoonCount: number;
+}
+
+export function parseOverdueDaysThresholdList(
+  csv: string | null | undefined,
+  fallback: number[] = [1, 3, 7, 15, 30]
+): number[] {
+  const nums = String(csv || "")
+    .split(/[,\s;]+/)
+    .map((s) => parseInt(s.trim(), 10))
+    .filter((n) => Number.isFinite(n) && n > 0 && n <= 365);
+  const uniqueSorted = Array.from(new Set(nums)).sort((a, b) => a - b);
+  return uniqueSorted.length > 0 ? uniqueSorted : [...fallback];
+}
+
+export function normalizeOverdueDaysCsv(
+  csv: string | null | undefined,
+  fallback = "1,3,7,15,30"
+): string {
+  const list = parseOverdueDaysThresholdList(
+    csv,
+    fallback.split(",").map((n) => parseInt(n, 10))
+  );
+  return list.join(",");
+}
+
+async function resolveDefaultOwnerEmailForTenant(
+  db: any,
+  tenantId: number,
+  fallbackUserEmail?: string | null
+): Promise<string> {
+  if (fallbackUserEmail && String(fallbackUserEmail).includes("@")) {
+    return String(fallbackUserEmail).trim();
+  }
+  try {
+    const [tRow] = await db
+      .select({ email: tenants.email })
+      .from(tenants)
+      .where(eq(tenants.id, tenantId))
+      .limit(1);
+    if (tRow?.email && String(tRow.email).includes("@")) {
+      return String(tRow.email).trim();
+    }
+  } catch {}
+  try {
+    const accRes = await db.execute(sql`
+      SELECT a.email AS email
+      FROM userTenants ut
+      INNER JOIN accounts a ON a.id = ut.userId
+      WHERE ut.tenantId = ${tenantId}
+        AND ut.isActive = 1
+        AND a.isActive = 1
+      ORDER BY FIELD(ut.role, 'superadmin', 'admin', 'user', 'viewer'), ut.id ASC
+      LIMIT 1
+    `);
+    const row = unwrapSqlRows<any>(accRes)[0];
+    if (row?.email && String(row.email).includes("@")) {
+      return String(row.email).trim();
+    }
+  } catch {}
+  return "";
+}
+
+export async function getOwnerOverdueAlertConfig(
+  db: any,
+  tenantId: number,
+  fallbackUserEmail?: string | null
+): Promise<OwnerOverdueAlertConfigState> {
+  await ensureBillingAutomationTables(db);
+
+  const [cfgRes, cntRes, defaultEmail] = await Promise.all([
+    db.execute(sql`
+      SELECT *
+      FROM ownerOverdueAlertConfigs
+      WHERE tenantId = ${tenantId}
+      LIMIT 1
+    `),
+    db.execute(sql`
+      SELECT COUNT(DISTINCT DATE_FORMAT(sentAt, '%Y-%m-%d %H:%i')) AS cnt
+      FROM ownerOverdueAlertLogs
+      WHERE tenantId = ${tenantId} AND status = 'sent'
+    `),
+    resolveDefaultOwnerEmailForTenant(db, tenantId, fallbackUserEmail),
+  ]);
+
+  const cfg = unwrapSqlRows<any>(cfgRes)[0];
+  const cntRow = unwrapSqlRows<any>(cntRes)[0];
+
+  if (!cfg) {
+    return {
+      configured: false,
+      emailEnabled: false,
+      bellEnabled: true,
+      recipientEmail: defaultEmail,
+      includeEmitted: true,
+      includeReceivedSuppliers: true,
+      remindBeforeDays: 2,
+      overdueDaysCsv: "1,3,7,15,30",
+      sendDailyDigestWhenOverdue: false,
+      notifyOnNewSpvImport: true,
+      notifyOnInvoicePaid: true,
+      notifyOnSyncError: true,
+      lastEmailSentAt: null,
+      totalEmailsSentCount: Number(cntRow?.cnt || 0),
+    };
+  }
+
+  return {
+    configured: true,
+    emailEnabled: Number(cfg.emailEnabled ?? 1) === 1,
+    bellEnabled: Number(cfg.bellEnabled ?? 1) === 1,
+    recipientEmail:
+      cfg.recipientEmail && String(cfg.recipientEmail).includes("@")
+        ? String(cfg.recipientEmail).trim()
+        : defaultEmail,
+    includeEmitted: Number(cfg.includeEmitted ?? 1) === 1,
+    includeReceivedSuppliers: Number(cfg.includeReceivedSuppliers ?? 1) === 1,
+    remindBeforeDays: Math.max(0, Math.min(60, Number(cfg.remindBeforeDays ?? 2))),
+    overdueDaysCsv: normalizeOverdueDaysCsv(cfg.overdueDaysCsv),
+    sendDailyDigestWhenOverdue: Number(cfg.sendDailyDigestWhenOverdue ?? 0) === 1,
+    notifyOnNewSpvImport: Number(cfg.notifyOnNewSpvImport ?? 1) === 1,
+    notifyOnInvoicePaid: Number(cfg.notifyOnInvoicePaid ?? 1) === 1,
+    notifyOnSyncError: Number(cfg.notifyOnSyncError ?? 1) === 1,
+    lastEmailSentAt: cfg.lastEmailSentAt
+      ? new Date(cfg.lastEmailSentAt).toISOString()
+      : null,
+    totalEmailsSentCount: Number(cntRow?.cnt || 0),
+  };
+}
+
+export async function scanTenantUnpaidOverdueAndUpcomingInvoices(
+  db: any,
+  tenantId: number,
+  opts?: {
+    includeEmitted?: boolean;
+    includeReceivedSuppliers?: boolean;
+    remindBeforeDays?: number;
+    todayOverride?: string;
+  }
+): Promise<TenantOverdueScanSnapshot> {
+  await ensureBillingAutomationTables(db);
+  const includeEmitted = opts?.includeEmitted !== false;
+  const includeReceivedSuppliers = opts?.includeReceivedSuppliers !== false;
+  const remindBeforeDays = Math.max(0, Number(opts?.remindBeforeDays ?? 2));
+  const todayIso = opts?.todayOverride || todayIsoBucharest();
+  const cutoff120Iso = addDaysIso(todayIso, -120);
+
+  const [
+    tenantRows,
+    emittedRows,
+    reInvRows,
+    archiveRows,
+    progressMap,
+    bankMaps,
+  ] = await Promise.all([
+    db
+      .select({ cui: tenants.cui })
+      .from(tenants)
+      .where(eq(tenants.id, tenantId))
+      .limit(1),
+    includeEmitted
+      ? db
+          .select()
+          .from(emittedInvoices)
+          .where(eq(emittedInvoices.tenantId, tenantId))
+      : Promise.resolve([]),
+    includeEmitted
+      ? db
+          .select()
+          .from(reInvoices)
+          .where(eq(reInvoices.tenantId, tenantId))
+      : Promise.resolve([]),
+    includeReceivedSuppliers
+      ? db
+          .select()
+          .from(invoiceArchive)
+          .where(eq(invoiceArchive.tenantId, tenantId))
+      : Promise.resolve([]),
+    getTenantPaymentProgressMap(db, tenantId),
+    getTenantBankReconciliationMaps(db, tenantId).catch(() => ({
+      byInvoiceKey: new Map<string, any>(),
+    })),
+  ]);
+
+  const byInvoiceKey = bankMaps.byInvoiceKey;
+  const tenantCuiNorm = String(tenantRows[0]?.cui || "")
+    .replace(/^RO/i, "")
+    .replace(/\D/g, "");
+
+  const overdueEmitted: UnpaidDueInvoiceAlertItem[] = [];
+  const overdueSuppliers: UnpaidDueInvoiceAlertItem[] = [];
+  const dueSoonEmitted: UnpaidDueInvoiceAlertItem[] = [];
+  const dueSoonSuppliers: UnpaidDueInvoiceAlertItem[] = [];
+
+  for (const inv of emittedRows as any[]) {
+    const isActuallySent =
+      inv.status === "draft" &&
+      (Boolean(inv.spvIndex) ||
+        inv.spvStatus === "validat" ||
+        inv.spvStatus === "in_procesare");
+    const effectiveStatus = isActuallySent
+      ? "sent"
+      : String(inv.status || "sent");
+    if (
+      effectiveStatus === "draft" ||
+      effectiveStatus === "cancelled" ||
+      effectiveStatus === "paid"
+    ) {
+      continue;
+    }
+    if (byInvoiceKey.has(`emitted:${inv.id}`)) continue;
+
+    const total = Math.abs(parseFloat(String(inv.total || "0")) || 0);
+    if (total <= 0.05) continue;
+
+    const prog = progressMap[`emitted:${inv.id}`];
+    if (prog && (prog.state === "paid" || prog.remainingAmount <= 0.05)) {
+      continue;
+    }
+    const remainingAmount = round2(prog ? prog.remainingAmount : total);
+    if (!inv.dueDate) continue;
+
+    const issueIso = normalizeIsoDate(inv.issueDate, todayIso);
+    const dueIso = normalizeIsoDate(inv.dueDate, issueIso);
+    const daysDelta = diffDaysIso(dueIso, todayIso);
+
+    const seriesPrefix = inv.series ? `${inv.series} ` : "";
+    const invoiceNumber = String(inv.number || "").startsWith(
+      String(inv.series || "___")
+    )
+      ? String(inv.number)
+      : `${seriesPrefix}${inv.number || inv.id}`.trim();
+
+    const item: UnpaidDueInvoiceAlertItem = {
+      invoiceKey: `emitted:${inv.id}`,
+      kind: "emitted",
+      id: Number(inv.id),
+      invoiceNumber,
+      partnerName: String(inv.clientName || "Client").trim(),
+      issueDate: issueIso,
+      dueDate: dueIso,
+      daysDelta,
+      total,
+      remainingAmount,
+      currency: String(inv.currency || "RON").trim().toUpperCase(),
+      href: `/facturi-emise-nou/view/${inv.id}`,
+    };
+
+    if (daysDelta > 0) {
+      overdueEmitted.push(item);
+    } else if (daysDelta <= 0 && Math.abs(daysDelta) <= remindBeforeDays) {
+      dueSoonEmitted.push(item);
+    }
+  }
+
+  for (const rInv of reInvRows as any[]) {
+    const isActuallySent =
+      rInv.status === "draft" &&
+      (Boolean(rInv.spvIndex) ||
+        rInv.spvStatus === "validat" ||
+        rInv.spvStatus === "in_procesare");
+    const effectiveStatus = isActuallySent
+      ? "sent"
+      : String(rInv.status || "sent");
+    if (
+      effectiveStatus === "draft" ||
+      effectiveStatus === "cancelled" ||
+      effectiveStatus === "paid"
+    ) {
+      continue;
+    }
+    if (byInvoiceKey.has(`reinvoice:${rInv.id}`)) continue;
+
+    const total = Math.abs(parseFloat(String(rInv.total || "0")) || 0);
+    if (total <= 0.05 || !rInv.dueDate) continue;
+
+    const issueIso = normalizeIsoDate(rInv.issueDate, todayIso);
+    const dueIso = normalizeIsoDate(rInv.dueDate, issueIso);
+    const daysDelta = diffDaysIso(dueIso, todayIso);
+
+    const item: UnpaidDueInvoiceAlertItem = {
+      invoiceKey: `reinvoice:${rInv.id}`,
+      kind: "emitted",
+      id: Number(rInv.id),
+      invoiceNumber: String(rInv.number || `REF-${rInv.id}`),
+      partnerName: String(rInv.clientName || "Client").trim(),
+      issueDate: issueIso,
+      dueDate: dueIso,
+      daysDelta,
+      total,
+      remainingAmount: total,
+      currency: String(rInv.currency || "RON").trim().toUpperCase(),
+      href: `/re-facturi/${rInv.id}`,
+    };
+
+    if (daysDelta > 0) {
+      overdueEmitted.push(item);
+    } else if (daysDelta <= 0 && Math.abs(daysDelta) <= remindBeforeDays) {
+      dueSoonEmitted.push(item);
+    }
+  }
+
+  for (const arch of archiveRows as any[]) {
+    if (arch.direction === "out") continue;
+    const supCuiNorm = String(arch.supplierCUI || "")
+      .replace(/^RO/i, "")
+      .replace(/\D/g, "");
+    if (tenantCuiNorm && supCuiNorm && supCuiNorm === tenantCuiNorm) continue;
+
+    if (
+      arch.status === "processed" ||
+      arch.status === "archived" ||
+      arch.status === "refactured"
+    ) {
+      continue;
+    }
+    if (byInvoiceKey.has(`archive:${arch.id}`)) continue;
+    if (
+      isPrepaidOrCardPaidReceivedXml({
+        rawXml: arch.rawXml,
+        invoiceNumber: arch.invoiceNumber,
+        supplierCui: arch.supplierCUI,
+        issueDate: arch.issueDate,
+        dueDate: arch.dueDate,
+      })
+    ) {
+      continue;
+    }
+
+    const total = Math.abs(parseFloat(String(arch.total || "0")) || 0);
+    if (total <= 0.05 || !arch.dueDate) continue;
+
+    const issueIso = normalizeIsoDate(arch.issueDate, todayIso);
+    if (issueIso < cutoff120Iso) continue;
+    const dueIso = normalizeIsoDate(arch.dueDate, issueIso);
+    // Skip supplier docs where dueDate equals issueDate unless strictly greater or valid invoice term
+    const daysDelta = diffDaysIso(dueIso, todayIso);
+
+    const prog = progressMap[`received:${arch.id}`];
+    if (prog && (prog.state === "paid" || prog.remainingAmount <= 0.05)) {
+      continue;
+    }
+    const remainingAmount = round2(prog ? prog.remainingAmount : total);
+
+    const item: UnpaidDueInvoiceAlertItem = {
+      invoiceKey: `archive:${arch.id}`,
+      kind: "supplier",
+      id: Number(arch.id),
+      invoiceNumber: String(arch.invoiceNumber || `FURN-${arch.id}`),
+      partnerName: String(arch.supplierName || "Furnizor").trim(),
+      issueDate: issueIso,
+      dueDate: dueIso,
+      daysDelta,
+      total,
+      remainingAmount,
+      currency: String(arch.currency || "RON").trim().toUpperCase(),
+      href: `/facturi?tab=received`,
+    };
+
+    if (daysDelta > 0) {
+      overdueSuppliers.push(item);
+    } else if (daysDelta <= 0 && Math.abs(daysDelta) <= remindBeforeDays) {
+      dueSoonSuppliers.push(item);
+    }
+  }
+
+  overdueEmitted.sort((a, b) => b.daysDelta - a.daysDelta || b.remainingAmount - a.remainingAmount);
+  overdueSuppliers.sort((a, b) => b.daysDelta - a.daysDelta || b.remainingAmount - a.remainingAmount);
+  dueSoonEmitted.sort((a, b) => b.daysDelta - a.daysDelta);
+  dueSoonSuppliers.sort((a, b) => b.daysDelta - a.daysDelta);
+
+  return {
+    overdueEmitted,
+    overdueSuppliers,
+    dueSoonEmitted,
+    dueSoonSuppliers,
+    overdueEmittedCount: overdueEmitted.length,
+    overdueSuppliersCount: overdueSuppliers.length,
+    dueSoonCount: dueSoonEmitted.length + dueSoonSuppliers.length,
+  };
+}
+
+export async function syncTenantOverdueSmartAlerts(
+  db: any,
+  tenantId: number,
+  cfg?: OwnerOverdueAlertConfigState,
+  scan?: TenantOverdueScanSnapshot
+): Promise<void> {
+  if (!db || !tenantId) return;
+  const resolvedCfg = cfg || (await getOwnerOverdueAlertConfig(db, tenantId));
+
+  try {
+    await db.execute(sql`
+      CREATE TABLE IF NOT EXISTS tenantSmartAlerts (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        tenantId INT NOT NULL,
+        alertKey VARCHAR(160) NOT NULL,
+        category VARCHAR(32) NOT NULL,
+        severity VARCHAR(16) NOT NULL DEFAULT 'warning',
+        title VARCHAR(255) NOT NULL,
+        summary VARCHAR(500) NOT NULL,
+        targetHref VARCHAR(255) NOT NULL,
+        isRead TINYINT(1) NOT NULL DEFAULT 0,
+        createdAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        updatedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        UNIQUE KEY uniq_tenant_smart_alert (tenantId, alertKey),
+        INDEX idx_tenant_smart_unread (tenantId, isRead)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+  } catch {}
+
+  const alertKey = "overdue_invoices_digest";
+  if (!resolvedCfg.bellEnabled) {
+    try {
+      await db.execute(sql`
+        DELETE FROM tenantSmartAlerts
+        WHERE tenantId = ${tenantId} AND alertKey = ${alertKey}
+      `);
+    } catch {}
+    return;
+  }
+
+  const snapshot =
+    scan ||
+    (await scanTenantUnpaidOverdueAndUpcomingInvoices(db, tenantId, {
+      includeEmitted: resolvedCfg.includeEmitted,
+      includeReceivedSuppliers: resolvedCfg.includeReceivedSuppliers,
+      remindBeforeDays: resolvedCfg.remindBeforeDays,
+    }));
+
+  const totalOverdue =
+    snapshot.overdueEmittedCount + snapshot.overdueSuppliersCount;
+  if (totalOverdue === 0) {
+    try {
+      await db.execute(sql`
+        DELETE FROM tenantSmartAlerts
+        WHERE tenantId = ${tenantId} AND alertKey = ${alertKey}
+      `);
+    } catch {}
+    return;
+  }
+
+  const parts: string[] = [];
+  if (snapshot.overdueEmittedCount > 0) {
+    parts.push(
+      `${snapshot.overdueEmittedCount} ${snapshot.overdueEmittedCount === 1 ? "factură emisă neîncasată" : "facturi emise neîncasate"}`
+    );
+  }
+  if (snapshot.overdueSuppliersCount > 0) {
+    parts.push(
+      `${snapshot.overdueSuppliersCount} ${snapshot.overdueSuppliersCount === 1 ? "factură furnizor scadentă" : "facturi furnizori scadente"}`
+    );
+  }
+  const topSample = [
+    ...snapshot.overdueEmitted.slice(0, 2),
+    ...snapshot.overdueSuppliers.slice(0, 2),
+  ]
+    .slice(0, 2)
+    .map(
+      (it) =>
+        `${it.invoiceNumber} (${it.partnerName}, +${it.daysDelta}z, ${it.remainingAmount.toFixed(2)} ${it.currency})`
+    )
+    .join(" · ");
+
+  const maxOverdue = Math.max(
+    snapshot.overdueEmitted[0]?.daysDelta || 0,
+    snapshot.overdueSuppliers[0]?.daysDelta || 0
+  );
+  const severity = maxOverdue >= 15 ? "critical" : "warning";
+  const title = `Scadențe depășite: ${parts.join(" + ")}`;
+  const summary = topSample
+    ? `${topSample}. Verifică încasările sau trimite memento.`
+    : "Există facturi care au depășit termenul de scadență și nu figurează achitate.";
+  const targetHref =
+    snapshot.overdueEmittedCount > 0
+      ? "/pnl-si-creante?tab=receivables"
+      : "/facturi";
+
+  try {
+    await db.execute(sql`
+      INSERT INTO tenantSmartAlerts (tenantId, alertKey, category, severity, title, summary, targetHref, isRead)
+      VALUES (${tenantId}, ${alertKey}, 'overdue_invoice', ${severity}, ${title.slice(0, 250)}, ${summary.slice(0, 490)}, ${targetHref}, 0)
+      ON DUPLICATE KEY UPDATE
+        isRead = IF(summary = VALUES(summary), isRead, 0),
+        severity = VALUES(severity),
+        title = VALUES(title),
+        summary = VALUES(summary),
+        targetHref = VALUES(targetHref),
+        updatedAt = CURRENT_TIMESTAMP
+    `);
+  } catch {}
+}
+
+function formatRoDateShort(iso: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || ""));
+  if (!m) return String(iso || "");
+  return `${m[3]}.${m[2]}.${m[1]}`;
+}
+
+function formatRoMoney(val: number, cur: string): string {
+  return `${Number(val || 0).toLocaleString("ro-RO", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })} ${cur}`;
+}
+
+async function sendRawSystemHtmlEmail(params: {
+  toEmail: string;
+  subject: string;
+  htmlBody: string;
+  senderName: string;
+  replyTo?: string | null;
+  tenantBrevoApiKey?: string | null;
+}): Promise<{ success: boolean; messageId?: string; error?: string }> {
+  const resendKey = String(process.env.RESEND_API_KEY || "").trim();
+  let lastError: string | undefined;
+
+  if (resendKey && !resendKey.startsWith("re_dummy")) {
+    try {
+      const resend = new Resend(resendKey);
+      const envFrom = String(process.env.EMAIL_FROM || "").trim();
+      const fromAddr = envFrom
+        ? envFrom.includes("<")
+          ? envFrom
+          : `${params.senderName} <${envFrom}>`
+        : `${params.senderName} <no-reply@facturaspv.ro>`;
+
+      const res = await resend.emails.send({
+        from: fromAddr,
+        to: [params.toEmail],
+        replyTo: params.replyTo || undefined,
+        subject: params.subject,
+        html: params.htmlBody,
+      });
+
+      if ((res as any)?.error) {
+        lastError = String((res as any).error?.message || "Eroare Resend");
+      } else {
+        return {
+          success: true,
+          messageId: (res as any)?.data?.id,
+        };
+      }
+    } catch (err: any) {
+      lastError = err?.message || "Eroare Resend";
+    }
+  }
+
+  const brevoKey =
+    String(params.tenantBrevoApiKey || "").trim() ||
+    String(process.env.BREVO_API_KEY || "").trim();
+  if (brevoKey) {
+    try {
+      const senderEmail =
+        String(process.env.BREVO_SENDER_EMAIL || "").trim() ||
+        String(process.env.EMAIL_FROM || "").trim() ||
+        "no-reply@facturaspv.ro";
+      const res = await fetch("https://api.brevo.com/v3/smtp/email", {
+        method: "POST",
+        headers: {
+          "api-key": brevoKey,
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify({
+          sender: { name: params.senderName, email: senderEmail },
+          to: [{ email: params.toEmail }],
+          ...(params.replyTo ? { replyTo: { email: params.replyTo } } : {}),
+          subject: params.subject,
+          htmlContent: params.htmlBody,
+        }),
+      });
+      const data: any = await res.json().catch(() => null);
+      if (res.ok) {
+        return { success: true, messageId: data?.messageId };
+      }
+      lastError = data?.message || `Brevo HTTP ${res.status}`;
+    } catch (err: any) {
+      lastError = err?.message || lastError;
+    }
+  }
+
+  return {
+    success: false,
+    error: lastError || "Niciun serviciu email (Resend / Brevo) disponibil.",
+  };
+}
+
+function buildOwnerOverdueDigestHtml(params: {
+  companyName: string;
+  appOrigin: string;
+  overdueEmitted: UnpaidDueInvoiceAlertItem[];
+  overdueSuppliers: UnpaidDueInvoiceAlertItem[];
+  dueSoon: UnpaidDueInvoiceAlertItem[];
+  isManualTest: boolean;
+}): { subject: string; htmlBody: string } {
+  const totalOverdue =
+    params.overdueEmitted.length + params.overdueSuppliers.length;
+  const subject =
+    totalOverdue > 0
+      ? `Alertă scadențe depășite (${totalOverdue} ${totalOverdue === 1 ? "factură neachitată" : "facturi neachitate"}) — ${params.companyName}`
+      : params.dueSoon.length > 0
+        ? `Reamintire scadențe apropiate (${params.dueSoon.length}) — ${params.companyName}`
+        : `Raport scadențe facturi: 0 restanțe — ${params.companyName}`;
+
+  const renderRows = (items: UnpaidDueInvoiceAlertItem[], accentHex: string) =>
+    items
+      .slice(0, 25)
+      .map((it) => {
+        const badge =
+          it.daysDelta > 0
+            ? `+${it.daysDelta} ${it.daysDelta === 1 ? "zi" : "zile"}`
+            : it.daysDelta === 0
+              ? "Scadentă azi"
+              : `în ${Math.abs(it.daysDelta)} zile`;
+        const link = `${params.appOrigin}${it.href}`;
+        return `
+          <tr>
+            <td style="padding: 10px 10px; border-bottom: 1px solid #ececf0; font-size: 13px;">
+              <a href="${escapeHtml(link)}" style="color: #0071e3; font-weight: 700; text-decoration: none;">${escapeHtml(it.invoiceNumber)}</a>
+              <div style="color: #6e6e73; font-size: 12px; margin-top: 2px;">${escapeHtml(it.partnerName)}</div>
+            </td>
+            <td style="padding: 10px 8px; border-bottom: 1px solid #ececf0; font-size: 12.5px; color: #3a3a3c; white-space: nowrap;">
+              ${escapeHtml(formatRoDateShort(it.dueDate))}
+            </td>
+            <td style="padding: 10px 8px; border-bottom: 1px solid #ececf0; font-size: 12px; font-weight: 700; color: ${accentHex}; white-space: nowrap;">
+              ${escapeHtml(badge)}
+            </td>
+            <td style="padding: 10px 10px; border-bottom: 1px solid #ececf0; font-size: 13px; font-weight: 700; color: #1d1d1f; text-align: right; white-space: nowrap;">
+              ${escapeHtml(formatRoMoney(it.remainingAmount, it.currency))}
+            </td>
+          </tr>
+        `;
+      })
+      .join("");
+
+  const renderSection = (
+    heading: string,
+    items: UnpaidDueInvoiceAlertItem[],
+    accentHex: string
+  ) => {
+    if (items.length === 0) return "";
+    return `
+      <div style="margin-top: 20px;">
+        <div style="font-size: 13px; font-weight: 700; color: ${accentHex}; text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 8px;">
+          ${escapeHtml(heading)} (${items.length})
+        </div>
+        <table style="width: 100%; border-collapse: collapse; background: #fbfbfd; border: 1px solid #e5e5ea; border-radius: 12px; overflow: hidden;">
+          <thead>
+            <tr style="background: #f2f2f7; text-align: left; font-size: 11.5px; color: #6e6e73;">
+              <th style="padding: 8px 10px;">Factură / Partener</th>
+              <th style="padding: 8px 8px;">Scadență</th>
+              <th style="padding: 8px 8px;">Stare</th>
+              <th style="padding: 8px 10px; text-align: right;">Rest de plată</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${renderRows(items, accentHex)}
+          </tbody>
+        </table>
+      </div>
+    `;
+  };
+
+  const emptyBlock =
+    totalOverdue === 0 && params.dueSoon.length === 0
+      ? `<div style="margin-top: 16px; padding: 16px; border-radius: 12px; background: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46; font-size: 13.5px; font-weight: 600;">
+          Toate facturile scadente ale firmei ${escapeHtml(params.companyName)} figurează achitate la zi.
+        </div>`
+      : "";
+
+  const htmlBody = `
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', sans-serif; max-width: 640px; margin: 0 auto; padding: 26px; background: #ffffff; border: 1px solid #e5e5ea; border-radius: 18px; color: #1d1d1f;">
+      <div style="font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: ${totalOverdue > 0 ? "#d70015" : "#0071e3"}; margin-bottom: 4px;">
+        Factura / SPV · Monitorizare Scadențe
+      </div>
+      <h2 style="margin: 0 0 8px 0; font-size: 20px; font-weight: 700; color: #1d1d1f;">
+        ${escapeHtml(params.companyName)}
+      </h2>
+      <p style="margin: 0; font-size: 13.5px; color: #525255; line-height: 1.5;">
+        ${
+          totalOverdue > 0
+            ? `Următoarele facturi au depășit termenul de scadență și nu figurează încă încasate / achitate în extrasele bancare:`
+            : `Situația la zi a scadențelor pentru ${escapeHtml(params.companyName)}:`
+        }
+      </p>
+
+      ${emptyBlock}
+      ${renderSection("Facturi emise către clienți — Neîncasate după scadență", params.overdueEmitted, "#d70015")}
+      ${renderSection("Facturi furnizori — Scadență depășită", params.overdueSuppliers, "#c2410c")}
+      ${renderSection("Scadențe apropiate", params.dueSoon, "#0071e3")}
+
+      <div style="margin-top: 24px; display: flex; gap: 12px;">
+        <a href="${escapeHtml(params.appOrigin)}/pnl-si-creante?tab=receivables" style="display: inline-block; padding: 10px 18px; border-radius: 999px; background: #0071e3; color: #ffffff; font-size: 13px; font-weight: 600; text-decoration: none;">
+          Vezi Creanțe & Facturi Restante
+        </a>
+      </div>
+
+      <div style="margin-top: 22px; padding-top: 12px; border-top: 1px solid #ececf0; font-size: 11.5px; color: #8e8e93;">
+        Poți modifica pragurile sau adresa de notificare oricând din <a href="${escapeHtml(params.appOrigin)}/setari?tab=notifications" style="color: #0071e3; text-decoration: none;">Setări → Notificări</a>.
+      </div>
+    </div>
+  `;
+
+  return { subject, htmlBody };
+}
+
+export async function sendOwnerOverdueDigestNow(
+  db: any,
+  tenantId: number,
+  opts?: {
+    recipientEmailOverride?: string | null;
+    fallbackUserEmail?: string | null;
+    appOrigin?: string;
+  }
+): Promise<{
+  success: boolean;
+  recipientEmail: string;
+  overdueEmittedCount: number;
+  overdueSuppliersCount: number;
+  dueSoonCount: number;
+}> {
+  await ensureBillingAutomationTables(db);
+  const cfg = await getOwnerOverdueAlertConfig(
+    db,
+    tenantId,
+    opts?.fallbackUserEmail
+  );
+
+  const recipientEmail = String(
+    opts?.recipientEmailOverride?.trim() || cfg.recipientEmail || ""
+  ).trim();
+
+  if (!recipientEmail || !recipientEmail.includes("@")) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message:
+        "Introdu o adresă de email validă pentru primirea notificărilor de scadență.",
+    });
+  }
+
+  const [tenantRow] = await db
+    .select({
+      name: tenants.name,
+      email: tenants.email,
+      settings: tenants.settings,
+    })
+    .from(tenants)
+    .where(eq(tenants.id, tenantId))
+    .limit(1);
+
+  const companyName = String(tenantRow?.name || "Companie");
+  const tenantSettings = parseSettingsJson(tenantRow?.settings);
+
+  const scan = await scanTenantUnpaidOverdueAndUpcomingInvoices(db, tenantId, {
+    includeEmitted: cfg.includeEmitted,
+    includeReceivedSuppliers: cfg.includeReceivedSuppliers,
+    remindBeforeDays: cfg.remindBeforeDays,
+  });
+
+  await syncTenantOverdueSmartAlerts(db, tenantId, cfg, scan);
+
+  const dueSoonAll = [...scan.dueSoonEmitted, ...scan.dueSoonSuppliers];
+  const appOrigin =
+    String(
+      opts?.appOrigin || process.env.APP_URL || "https://facturaspv.ro"
+    )
+      .trim()
+      .replace(/\/+$/, "") || "https://facturaspv.ro";
+
+  const { subject, htmlBody } = buildOwnerOverdueDigestHtml({
+    companyName,
+    appOrigin,
+    overdueEmitted: scan.overdueEmitted,
+    overdueSuppliers: scan.overdueSuppliers,
+    dueSoon: dueSoonAll,
+    isManualTest: true,
+  });
+
+  const mailRes = await sendRawSystemHtmlEmail({
+    toEmail: recipientEmail,
+    subject,
+    htmlBody,
+    senderName: `${companyName} · Factura/SPV`,
+    replyTo: tenantRow?.email || undefined,
+    tenantBrevoApiKey: tenantSettings?.brevoApiKey || null,
+  });
+
+  try {
+    await db.insert(emailLogs).values({
+      tenantId,
+      invoiceId: null,
+      invoiceNumber: "SUMAR-SCADENTE",
+      recipientEmail,
+      recipientName: companyName,
+      subject,
+      status: mailRes.success ? "trimis" : "eroare",
+      messageId: mailRes.messageId || null,
+      error: mailRes.error || null,
+      htmlContent: htmlBody,
+      sentAt: new Date(),
+    });
+  } catch {}
+
+  if (!mailRes.success) {
+    throw new TRPCError({
+      code: "INTERNAL_SERVER_ERROR",
+      message:
+        mailRes.error || "Nu s-a putut expedia emailul de notificare scadențe.",
+    });
+  }
+
+  await db.execute(sql`
+    INSERT INTO ownerOverdueAlertConfigs (
+      tenantId, emailEnabled, bellEnabled, recipientEmail, includeEmitted,
+      includeReceivedSuppliers, remindBeforeDays, overdueDaysCsv,
+      sendDailyDigestWhenOverdue, lastEmailSentAt
+    ) VALUES (
+      ${tenantId},
+      ${cfg.configured ? (cfg.emailEnabled ? 1 : 0) : 1},
+      ${cfg.bellEnabled ? 1 : 0},
+      ${recipientEmail},
+      ${cfg.includeEmitted ? 1 : 0},
+      ${cfg.includeReceivedSuppliers ? 1 : 0},
+      ${cfg.remindBeforeDays},
+      ${cfg.overdueDaysCsv},
+      ${cfg.sendDailyDigestWhenOverdue ? 1 : 0},
+      CURRENT_TIMESTAMP
+    )
+    ON DUPLICATE KEY UPDATE
+      recipientEmail = VALUES(recipientEmail),
+      lastEmailSentAt = CURRENT_TIMESTAMP
+  `);
+
+  const today = todayIsoBucharest();
+  await db.execute(sql`
+    INSERT INTO ownerOverdueAlertLogs (tenantId, invoiceKey, stageKey, recipientEmail, status)
+    VALUES (${tenantId}, 'manual_digest', ${`manual_${today}_${Date.now()}`.slice(0, 48)}, ${recipientEmail}, 'sent')
+  `);
+
+  return {
+    success: true,
+    recipientEmail,
+    overdueEmittedCount: scan.overdueEmittedCount,
+    overdueSuppliersCount: scan.overdueSuppliersCount,
+    dueSoonCount: scan.dueSoonCount,
+  };
+}
+
+export async function runOwnerOverdueAlertsForAllTenants(): Promise<{
+  checkedTenants: number;
+  emailsSent: number;
+}> {
+  const db = await getDb();
+  if (!db) return { checkedTenants: 0, emailsSent: 0 };
+  await ensureBillingAutomationTables(db);
+
+  const cfgRes = await db.execute(sql`
+    SELECT *
+    FROM ownerOverdueAlertConfigs
+    WHERE emailEnabled = 1 OR bellEnabled = 1
+  `);
+  const configs = unwrapSqlRows<any>(cfgRes);
+  const today = todayIsoBucharest();
+  const appOrigin =
+    String(process.env.APP_URL || "https://facturaspv.ro")
+      .trim()
+      .replace(/\/+$/, "") || "https://facturaspv.ro";
+
+  let emailsSent = 0;
+
+  for (const rawCfg of configs) {
+    const tenantId = Number(rawCfg.tenantId);
+    if (!tenantId) continue;
+
+    try {
+      const cfg = await getOwnerOverdueAlertConfig(db, tenantId);
+      const scan = await scanTenantUnpaidOverdueAndUpcomingInvoices(
+        db,
+        tenantId,
+        {
+          includeEmitted: cfg.includeEmitted,
+          includeReceivedSuppliers: cfg.includeReceivedSuppliers,
+          remindBeforeDays: cfg.remindBeforeDays,
+          todayOverride: today,
+        }
+      );
+
+      await syncTenantOverdueSmartAlerts(db, tenantId, cfg, scan);
+
+      if (!cfg.emailEnabled || !cfg.recipientEmail.includes("@")) {
+        continue;
+      }
+
+      const thresholds = parseOverdueDaysThresholdList(cfg.overdueDaysCsv);
+      const beforeDays = cfg.remindBeforeDays;
+
+      const logsRes = await db.execute(sql`
+        SELECT invoiceKey, stageKey
+        FROM ownerOverdueAlertLogs
+        WHERE tenantId = ${tenantId} AND status = 'sent'
+      `);
+      const sentSet = new Set<string>(
+        unwrapSqlRows<any>(logsRes).map(
+          (r) => `${String(r.invoiceKey)}|${String(r.stageKey)}`
+        )
+      );
+
+      const triggeredOverdueEmitted: Array<{
+        item: UnpaidDueInvoiceAlertItem;
+        stageKey: string;
+      }> = [];
+      const triggeredOverdueSuppliers: Array<{
+        item: UnpaidDueInvoiceAlertItem;
+        stageKey: string;
+      }> = [];
+      const triggeredDueSoon: Array<{
+        item: UnpaidDueInvoiceAlertItem;
+        stageKey: string;
+      }> = [];
+
+      const evaluateCandidate = (
+        item: UnpaidDueInvoiceAlertItem
+      ): string | null => {
+        if (item.daysDelta > 0) {
+          if (cfg.sendDailyDigestWhenOverdue) {
+            return `daily_${today}`;
+          }
+          if (thresholds.includes(item.daysDelta)) {
+            return `overdue_${item.daysDelta}`;
+          }
+          return null;
+        }
+        if (beforeDays > 0 && item.daysDelta === -beforeDays) {
+          return `before_${beforeDays}`;
+        }
+        if (item.daysDelta === 0) {
+          return "due_today";
+        }
+        return null;
+      };
+
+      for (const it of scan.overdueEmitted) {
+        const stg = evaluateCandidate(it);
+        if (stg && !sentSet.has(`${it.invoiceKey}|${stg}`)) {
+          triggeredOverdueEmitted.push({ item: it, stageKey: stg });
+        }
+      }
+      for (const it of scan.overdueSuppliers) {
+        const stg = evaluateCandidate(it);
+        if (stg && !sentSet.has(`${it.invoiceKey}|${stg}`)) {
+          triggeredOverdueSuppliers.push({ item: it, stageKey: stg });
+        }
+      }
+      for (const it of [...scan.dueSoonEmitted, ...scan.dueSoonSuppliers]) {
+        const stg = evaluateCandidate(it);
+        if (stg && !sentSet.has(`${it.invoiceKey}|${stg}`)) {
+          triggeredDueSoon.push({ item: it, stageKey: stg });
+        }
+      }
+
+      const totalTriggered =
+        triggeredOverdueEmitted.length +
+        triggeredOverdueSuppliers.length +
+        triggeredDueSoon.length;
+      if (totalTriggered === 0) continue;
+
+      const [tenantRow] = await db
+        .select({
+          name: tenants.name,
+          email: tenants.email,
+          settings: tenants.settings,
+        })
+        .from(tenants)
+        .where(eq(tenants.id, tenantId))
+        .limit(1);
+      const companyName = String(tenantRow?.name || "Companie");
+      const tenantSettings = parseSettingsJson(tenantRow?.settings);
+
+      const { subject, htmlBody } = buildOwnerOverdueDigestHtml({
+        companyName,
+        appOrigin,
+        overdueEmitted: triggeredOverdueEmitted.map((x) => x.item),
+        overdueSuppliers: triggeredOverdueSuppliers.map((x) => x.item),
+        dueSoon: triggeredDueSoon.map((x) => x.item),
+        isManualTest: false,
+      });
+
+      const mailRes = await sendRawSystemHtmlEmail({
+        toEmail: cfg.recipientEmail,
+        subject,
+        htmlBody,
+        senderName: `${companyName} · Factura/SPV`,
+        replyTo: tenantRow?.email || undefined,
+        tenantBrevoApiKey: tenantSettings?.brevoApiKey || null,
+      });
+
+      if (mailRes.success) {
+        emailsSent++;
+        await db.execute(sql`
+          UPDATE ownerOverdueAlertConfigs
+          SET lastEmailSentAt = CURRENT_TIMESTAMP
+          WHERE tenantId = ${tenantId}
+        `);
+        const allTriggered = [
+          ...triggeredOverdueEmitted,
+          ...triggeredOverdueSuppliers,
+          ...triggeredDueSoon,
+        ];
+        for (const trig of allTriggered) {
+          await db.execute(sql`
+            INSERT INTO ownerOverdueAlertLogs (tenantId, invoiceKey, stageKey, recipientEmail, status)
+            VALUES (${tenantId}, ${trig.item.invoiceKey}, ${trig.stageKey}, ${cfg.recipientEmail}, 'sent')
+            ON DUPLICATE KEY UPDATE sentAt = CURRENT_TIMESTAMP, status = 'sent'
+          `);
+        }
+        try {
+          await db.insert(emailLogs).values({
+            tenantId,
+            invoiceId: null,
+            invoiceNumber: "ALERTA-SCADENTE",
+            recipientEmail: cfg.recipientEmail,
+            recipientName: companyName,
+            subject,
+            status: "trimis",
+            messageId: mailRes.messageId || null,
+            error: null,
+            htmlContent: htmlBody,
+            sentAt: new Date(),
+          });
+        } catch {}
+      }
+    } catch (err) {
+      console.warn(
+        `[BillingAutomation] Owner overdue alert failed for tenant ${tenantId}:`,
+        err
+      );
+    }
+  }
+
+  return { checkedTenants: configs.length, emailsSent };
+}
+
 // ─── 8. Background Cron Scheduler (Europe/Bucharest) ──────────────────────────
 
 let _billingAutomationCronStarted = false;
@@ -2674,6 +3807,27 @@ export function startBillingAutomationCron(): void {
         .catch((err) => {
           console.warn(
             "[BillingAutomation Cron] Recurring templates error:",
+            err?.message || err
+          );
+        });
+    },
+    { timezone: "Europe/Bucharest" }
+  );
+
+  cron.schedule(
+    "0 9 * * *",
+    () => {
+      runOwnerOverdueAlertsForAllTenants()
+        .then((res) => {
+          if (res.emailsSent > 0) {
+            console.log(
+              `[BillingAutomation Cron] Owner overdue alerts sent=${res.emailsSent} across ${res.checkedTenants} tenants`
+            );
+          }
+        })
+        .catch((err) => {
+          console.warn(
+            "[BillingAutomation Cron] Owner overdue alerts error:",
             err?.message || err
           );
         });

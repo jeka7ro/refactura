@@ -40,6 +40,8 @@ import {
   Globe,
   FileText,
   Bell,
+  Mail,
+  Send,
   Shield,
   Check,
   ChevronRight,
@@ -134,7 +136,7 @@ function parseBankAccountsFromSettings(parsedSettings: any): BankAccount[] {
 }
 
 export default function Settings() {
-  const [location] = useLocation();
+  const [location, setLocation] = useLocation();
   const search = useSearch();
   const [activeTab, setActiveTab] = useState(() => {
     try {
@@ -828,6 +830,153 @@ export default function Settings() {
   });
 
   const addTeamMemberMutation = passkeysTrpc.addTeamMember.useMutation();
+
+  // Notificări Email & Clopoțel Scadențe Facturi (Proprietar + Memento Clienți)
+  const billingAutomationTrpc = (trpc as any).billingAutomation;
+  const {
+    data: ownerOverdueData,
+    isLoading: isLoadingOwnerOverdue,
+    refetch: refetchOwnerOverdue,
+  } = billingAutomationTrpc.getOwnerOverdueAlertConfig.useQuery(undefined, {
+    enabled: activeTab === "notifications",
+  });
+  const saveOwnerOverdueMut =
+    billingAutomationTrpc.saveOwnerOverdueAlertConfig.useMutation();
+  const sendOwnerOverdueNowMut =
+    billingAutomationTrpc.sendOwnerOverdueDigestNow.useMutation();
+
+  const {
+    data: clientReminderCfg,
+    refetch: refetchClientReminderCfg,
+  } = billingAutomationTrpc.getReminderConfig.useQuery(undefined, {
+    enabled: activeTab === "notifications",
+  });
+  const saveClientReminderMut =
+    billingAutomationTrpc.saveReminderConfig.useMutation();
+
+  const [ownerNotifEmail, setOwnerNotifEmail] = useState("");
+  const [ownerBeforeDays, setOwnerBeforeDays] = useState("2");
+  const [ownerOverdueCsv, setOwnerOverdueCsv] = useState("1,3,7,15,30");
+  const [ownerEmailHydrated, setOwnerEmailHydrated] = useState(false);
+
+  const [clientRemEnabled, setClientRemEnabled] = useState(false);
+  const [clientRemBeforeDays, setClientRemBeforeDays] = useState("2");
+  const [clientRemOverdueCsv, setClientRemOverdueCsv] = useState("3,7,15");
+  const [clientRemCcAccountant, setClientRemCcAccountant] = useState(false);
+
+  useEffect(() => {
+    const cfg = ownerOverdueData?.config;
+    if (!cfg) return;
+    if (!ownerEmailHydrated || cfg.recipientEmail) {
+      setOwnerNotifEmail(cfg.recipientEmail || "");
+      setOwnerEmailHydrated(true);
+    }
+    setOwnerBeforeDays(String(cfg.remindBeforeDays ?? 2));
+    setOwnerOverdueCsv(String(cfg.overdueDaysCsv || "1,3,7,15,30"));
+  }, [ownerOverdueData?.config]);
+
+  useEffect(() => {
+    if (!clientReminderCfg) return;
+    setClientRemEnabled(Boolean(clientReminderCfg.enabled));
+    setClientRemBeforeDays(String(clientReminderCfg.remindBeforeDays ?? 2));
+    setClientRemOverdueCsv(String(clientReminderCfg.overdueDaysCsv || "3,7,15"));
+    setClientRemCcAccountant(Boolean(clientReminderCfg.ccAccountant));
+  }, [clientReminderCfg]);
+
+  const handlePatchOwnerOverdue = async (
+    patch: Record<string, any>,
+    successToast?: string
+  ) => {
+    try {
+      const cleanEmail = ownerNotifEmail.trim();
+      const parsedBefore = Math.max(
+        0,
+        Math.min(60, parseInt(ownerBeforeDays, 10) || 0)
+      );
+      await saveOwnerOverdueMut.mutateAsync({
+        recipientEmail: cleanEmail || undefined,
+        remindBeforeDays: parsedBefore,
+        overdueDaysCsv: ownerOverdueCsv.trim() || "1,3,7,15,30",
+        ...patch,
+      });
+      await Promise.all([
+        refetchOwnerOverdue(),
+        utils.smartAlerts.listSmartAlerts.invalidate(),
+      ]);
+      if (successToast) {
+        toast.success(successToast);
+      }
+    } catch (err) {
+      toast.error(
+        cleanErrorMessage(
+          err,
+          "Nu s-au putut salva setările de notificare."
+        )
+      );
+    }
+  };
+
+  const handleSendOwnerDigestNow = async () => {
+    const cleanEmail = ownerNotifEmail.trim();
+    if (!cleanEmail || !cleanEmail.includes("@")) {
+      toast.error("Introdu o adresă de email validă pentru notificare.");
+      return;
+    }
+    try {
+      const res = await sendOwnerOverdueNowMut.mutateAsync({
+        recipientEmail: cleanEmail,
+        origin:
+          typeof window !== "undefined" ? window.location.origin : undefined,
+      });
+      await Promise.all([
+        refetchOwnerOverdue(),
+        utils.smartAlerts.listSmartAlerts.invalidate(),
+      ]);
+      toast.success(
+        `Sumarul scadențelor a fost trimis pe ${res.recipientEmail} (${res.overdueEmittedCount} emise restante, ${res.overdueSuppliersCount} furnizori, ${res.dueSoonCount} apropiate).`
+      );
+    } catch (err) {
+      toast.error(
+        cleanErrorMessage(
+          err,
+          "Eroare la trimiterea emailului de notificare."
+        )
+      );
+    }
+  };
+
+  const handleSaveClientReminders = async (nextEnabledOverride?: boolean) => {
+    const nextEnabled =
+      nextEnabledOverride !== undefined ? nextEnabledOverride : clientRemEnabled;
+    try {
+      const res = await saveClientReminderMut.mutateAsync({
+        enabled: nextEnabled,
+        remindBeforeDays: Math.max(
+          0,
+          Math.min(60, parseInt(clientRemBeforeDays, 10) || 0)
+        ),
+        overdueDaysCsv: clientRemOverdueCsv.trim() || "3,7,15",
+        ccAccountant: clientRemCcAccountant,
+      });
+      setClientRemEnabled(nextEnabled);
+      if (res?.overdueDaysCsv) {
+        setClientRemOverdueCsv(res.overdueDaysCsv);
+      }
+      await refetchClientReminderCfg();
+      toast.success(
+        nextEnabled
+          ? "Memento-urile automate pe email către clienți au fost activate."
+          : "Memento-urile automate către clienți au fost actualizate."
+      );
+    } catch (err) {
+      toast.error(
+        cleanErrorMessage(
+          err,
+          "Eroare la salvarea regulilor de memento către clienți."
+        )
+      );
+    }
+  };
   const updateTeamMemberRoleMutation =
     passkeysTrpc.updateTeamMemberRole.useMutation();
   const toggleTeamMemberActiveMutation =
@@ -2041,69 +2190,542 @@ export default function Settings() {
 
           {/* Notifications tab */}
           {activeTab === "notifications" && (
-            <div className="apple-surface p-5 sm:p-6 space-y-2">
-              <h2 className="text-[15px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] mb-2">
-                Notificări
-              </h2>
-              {[
-                {
-                  label: "Factură nouă importată",
-                  desc: "Notificare la fiecare import automat",
-                  enabled: true,
-                },
-                {
-                  label: "Re-factură încasată",
-                  desc: "Când un client marchează plata",
-                  enabled: true,
-                },
-                {
-                  label: "Scadență apropiată",
-                  desc: "Cu 3 zile înainte de scadență",
-                  enabled: true,
-                },
-                {
-                  label: "Re-factură restantă",
-                  desc: "Când o factură depășește scadența",
-                  enabled: false,
-                },
-                {
-                  label: "Eroare sincronizare",
-                  desc: "Când o integrare eșuează",
-                  enabled: true,
-                },
-              ].map((notif, idx) => (
-                <div
-                  key={idx}
-                  className="flex items-center justify-between py-3 border-b border-black/[0.05] dark:border-white/[0.07] last:border-0"
-                >
-                  <div>
-                    <div className="text-[13.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">
-                      {notif.label}
+            <div className="apple-surface p-5 sm:p-6 space-y-5">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <h2 className="text-[15px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">
+                  Notificări & Memento-uri Scadență
+                </h2>
+                {isLoadingOwnerOverdue && (
+                  <span className="inline-flex items-center gap-1.5 text-[12px] text-[#6e6e73] dark:text-[#98989d]">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Se încarcă...</span>
+                  </span>
+                )}
+              </div>
+
+              {/* Card 1: Notificare pe Email către Tine (Proprietar / Firmă) + Clopoțel */}
+              {(() => {
+                const cfg = ownerOverdueData?.config;
+                const stats = ownerOverdueData?.stats;
+                const emailEnabled = Boolean(cfg?.emailEnabled);
+                const bellEnabled = cfg?.bellEnabled ?? true;
+                const includeEmitted = cfg?.includeEmitted ?? true;
+                const includeSuppliers = cfg?.includeReceivedSuppliers ?? true;
+                const isDailyMode = Boolean(cfg?.sendDailyDigestWhenOverdue);
+
+                return (
+                  <div className="border border-black/[0.06] dark:border-white/[0.08] rounded-2xl p-4 sm:p-5 bg-[#f2f2f7]/65 dark:bg-[#2c2c2e]/60 space-y-4">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-start gap-3 min-w-0">
+                        <div className="w-9 h-9 rounded-xl bg-white dark:bg-[#3a3a3c] flex items-center justify-center text-[#0071e3] dark:text-[#0a84ff] shrink-0 shadow-2xs">
+                          <Mail className="w-4 h-4" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <h3 className="text-[14px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">
+                              Notificare pe email către tine — Facturi neachitate după scadență
+                            </h3>
+                            <span
+                              className={cn(
+                                "inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium font-sans tabular-nums",
+                                emailEnabled
+                                  ? "bg-emerald-500/12 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300"
+                                  : "bg-black/[0.06] text-[#6e6e73] dark:bg-white/[0.10] dark:text-[#98989d]"
+                              )}
+                            >
+                              {emailEnabled ? "Activ · Zilnic 09:00" : "Inactiv"}
+                            </span>
+                          </div>
+                          <p className="text-[12px] text-[#6e6e73] dark:text-[#98989d] mt-1 leading-relaxed">
+                            Primești automat pe email lista facturilor care au depășit termenul de scadență și nu figurează încasate sau plătite în extrasele bancare PSD2.
+                          </p>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        role="switch"
+                        data-testid="owner-overdue-email-toggle"
+                        aria-checked={emailEnabled}
+                        aria-label="Activează notificarea pe email la facturi neachitate după scadență"
+                        disabled={saveOwnerOverdueMut.isPending}
+                        onClick={() =>
+                          void handlePatchOwnerOverdue(
+                            { emailEnabled: !emailEnabled },
+                            !emailEnabled
+                              ? "Notificarea pe email pentru facturi restante a fost activată."
+                              : "Notificarea automată pe email a fost oprită."
+                          )
+                        }
+                        className={cn(
+                          "relative inline-flex h-[28px] w-[48px] shrink-0 rounded-full p-0.5 transition-colors duration-200 cursor-pointer touch-manipulation disabled:opacity-50",
+                          emailEnabled
+                            ? "bg-[#34c759]"
+                            : "bg-black/[0.16] dark:bg-white/[0.18]"
+                        )}
+                      >
+                        <span
+                          className={cn(
+                            "inline-block h-6 w-6 rounded-full bg-white shadow-sm transform transition-transform duration-200",
+                            emailEnabled ? "translate-x-[20px]" : "translate-x-0"
+                          )}
+                        />
+                      </button>
                     </div>
-                    <div className="text-[12px] text-[#6e6e73] dark:text-[#98989d] mt-0.5">
-                      {notif.desc}
+
+                    {/* Live Status Strip */}
+                    {stats && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-white dark:bg-[#1c1c1e] border border-black/[0.05] dark:border-white/[0.07] font-sans tabular-nums text-[12px]">
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0">
+                          <span className="font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">
+                            Situație live azi:
+                          </span>
+                          <span
+                            className={cn(
+                              "font-semibold",
+                              stats.overdueEmittedCount > 0
+                                ? "text-rose-600 dark:text-rose-400"
+                                : "text-emerald-600 dark:text-emerald-400"
+                            )}
+                          >
+                            {stats.overdueEmittedCount} emise restante
+                          </span>
+                          <span className="text-[#8e8e93]">·</span>
+                          <span
+                            className={cn(
+                              "font-semibold",
+                              stats.overdueSuppliersCount > 0
+                                ? "text-amber-600 dark:text-amber-400"
+                                : "text-[#6e6e73] dark:text-[#98989d]"
+                            )}
+                          >
+                            {stats.overdueSuppliersCount} furnizori scadente
+                          </span>
+                          <span className="text-[#8e8e93]">·</span>
+                          <span className="text-[#6e6e73] dark:text-[#98989d]">
+                            {stats.dueSoonCount} scadențe apropiate
+                          </span>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setLocation("/pnl-si-creante?tab=receivables")
+                          }
+                          className="text-[12px] font-semibold text-[#0071e3] dark:text-[#64d2ff] hover:underline inline-flex items-center gap-1 cursor-pointer shrink-0"
+                        >
+                          <span>Vezi creanțe</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </button>
+                      </div>
+                    )}
+
+                    {/* Email & Threshold Inputs */}
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                      <div className="sm:col-span-5 min-w-0">
+                        <label
+                          htmlFor="owner-overdue-email-input"
+                          className="block text-[11.5px] font-medium text-[#6e6e73] dark:text-[#98989d] mb-1"
+                        >
+                          Adresa de email unde primești alerta
+                        </label>
+                        <input
+                          id="owner-overdue-email-input"
+                          type="email"
+                          value={ownerNotifEmail}
+                          onChange={(e) => setOwnerNotifEmail(e.target.value)}
+                          placeholder="email@companie.ro"
+                          className="w-full px-3 h-9 text-[16px] sm:text-[13.5px] rounded-xl border border-black/[0.07] dark:border-white/[0.10] bg-white dark:bg-[#1c1c1e] text-[#1d1d1f] dark:text-[#f5f5f7] placeholder:text-[#8e8e93] outline-none"
+                        />
+                      </div>
+
+                      <div className="sm:col-span-3 min-w-0">
+                        <label
+                          htmlFor="owner-before-days-input"
+                          className="block text-[11.5px] font-medium text-[#6e6e73] dark:text-[#98989d] mb-1"
+                        >
+                          Înainte de scadență (zile)
+                        </label>
+                        <input
+                          id="owner-before-days-input"
+                          type="number"
+                          min={0}
+                          max={60}
+                          value={ownerBeforeDays}
+                          onChange={(e) => setOwnerBeforeDays(e.target.value)}
+                          className="w-full px-3 h-9 text-[16px] sm:text-[13.5px] font-sans tabular-nums rounded-xl border border-black/[0.07] dark:border-white/[0.10] bg-white dark:bg-[#1c1c1e] text-[#1d1d1f] dark:text-[#f5f5f7] outline-none"
+                        />
+                      </div>
+
+                      <div className="sm:col-span-4 min-w-0">
+                        <label
+                          htmlFor="owner-overdue-csv-input"
+                          className="block text-[11.5px] font-medium text-[#6e6e73] dark:text-[#98989d] mb-1"
+                        >
+                          După scadență (+zile întârziere)
+                        </label>
+                        <input
+                          id="owner-overdue-csv-input"
+                          type="text"
+                          disabled={isDailyMode}
+                          value={ownerOverdueCsv}
+                          onChange={(e) => setOwnerOverdueCsv(e.target.value)}
+                          placeholder="1,3,7,15,30"
+                          className="w-full px-3 h-9 text-[16px] sm:text-[13.5px] font-sans tabular-nums rounded-xl border border-black/[0.07] dark:border-white/[0.10] bg-white dark:bg-[#1c1c1e] text-[#1d1d1f] dark:text-[#f5f5f7] disabled:opacity-50 outline-none"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Frequency Mode & Scope Toggles */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div className="p-3 rounded-xl bg-white dark:bg-[#1c1c1e] border border-black/[0.05] dark:border-white/[0.07] space-y-2 min-w-0">
+                        <div className="text-[11.5px] font-semibold text-[#6e6e73] dark:text-[#98989d]">
+                          Frecvență email după depășirea scadenței
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {(
+                            [
+                              {
+                                daily: false,
+                                label: "La praguri (+1, 3, 7, 15, 30 zile)",
+                              },
+                              {
+                                daily: true,
+                                label: "Zilnic la 09:00 până la încasare",
+                              },
+                            ] as const
+                          ).map((opt) => (
+                            <button
+                              key={String(opt.daily)}
+                              type="button"
+                              disabled={saveOwnerOverdueMut.isPending}
+                              onClick={() =>
+                                void handlePatchOwnerOverdue(
+                                  { sendDailyDigestWhenOverdue: opt.daily },
+                                  "Frecvența notificărilor pe email a fost actualizată."
+                                )
+                              }
+                              className={cn(
+                                "px-2.5 h-7 rounded-full text-[11.5px] font-semibold transition-all cursor-pointer touch-manipulation",
+                                isDailyMode === opt.daily
+                                  ? "bg-[#0071e3] text-white shadow-2xs"
+                                  : "bg-[#f2f2f7] dark:bg-[#2c2c2e] text-[#3a3a3c] dark:text-[#d1d1d6] hover:bg-black/[0.08] dark:hover:bg-white/[0.12]"
+                              )}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="p-3 rounded-xl bg-white dark:bg-[#1c1c1e] border border-black/[0.05] dark:border-white/[0.07] space-y-2 min-w-0">
+                        <div className="text-[11.5px] font-semibold text-[#6e6e73] dark:text-[#98989d]">
+                          Documente incluse în verificare
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void handlePatchOwnerOverdue(
+                                { includeEmitted: !includeEmitted },
+                                "Filtrul pentru facturi emise a fost actualizat."
+                              )
+                            }
+                            className={cn(
+                              "px-2.5 h-7 rounded-full text-[11.5px] font-semibold transition-all cursor-pointer touch-manipulation",
+                              includeEmitted
+                                ? "bg-[#0071e3] text-white shadow-2xs"
+                                : "bg-[#f2f2f7] dark:bg-[#2c2c2e] text-[#3a3a3c] dark:text-[#d1d1d6]"
+                            )}
+                          >
+                            Facturi emise (clienți)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void handlePatchOwnerOverdue(
+                                { includeReceivedSuppliers: !includeSuppliers },
+                                "Filtrul pentru facturi furnizori a fost actualizat."
+                              )
+                            }
+                            className={cn(
+                              "px-2.5 h-7 rounded-full text-[11.5px] font-semibold transition-all cursor-pointer touch-manipulation",
+                              includeSuppliers
+                                ? "bg-[#0071e3] text-white shadow-2xs"
+                                : "bg-[#f2f2f7] dark:bg-[#2c2c2e] text-[#3a3a3c] dark:text-[#d1d1d6]"
+                            )}
+                          >
+                            Facturi furnizori
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void handlePatchOwnerOverdue(
+                                { bellEnabled: !bellEnabled },
+                                !bellEnabled
+                                  ? "Alerta în clopoțel a fost activată."
+                                  : "Alerta în clopoțel a fost oprită."
+                              )
+                            }
+                            className={cn(
+                              "px-2.5 h-7 rounded-full text-[11.5px] font-semibold transition-all cursor-pointer touch-manipulation inline-flex items-center gap-1",
+                              bellEnabled
+                                ? "bg-[#0071e3] text-white shadow-2xs"
+                                : "bg-[#f2f2f7] dark:bg-[#2c2c2e] text-[#3a3a3c] dark:text-[#d1d1d6]"
+                            )}
+                          >
+                            <Bell className="w-3 h-3" />
+                            <span>Clopoțel în app</span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Action Buttons */}
+                    <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1">
+                      <div className="text-[11.5px] text-[#6e6e73] dark:text-[#98989d] font-sans tabular-nums">
+                        {cfg?.lastEmailSentAt
+                          ? `Ultimul email trimis: ${formatRoTimestamp(cfg.lastEmailSentAt)}`
+                          : "Niciun email automat trimis încă"}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          data-testid="send-owner-overdue-now-btn"
+                          disabled={sendOwnerOverdueNowMut.isPending}
+                          onClick={() => void handleSendOwnerDigestNow()}
+                          className="h-9 px-3.5 rounded-full bg-white dark:bg-[#1c1c1e] hover:bg-black/[0.04] dark:hover:bg-white/[0.08] border border-black/[0.08] dark:border-white/[0.12] text-[12.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] inline-flex items-center gap-1.5 transition-colors cursor-pointer touch-manipulation disabled:opacity-60"
+                        >
+                          {sendOwnerOverdueNowMut.isPending ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Send className="w-3.5 h-3.5 text-[#0071e3] dark:text-[#64d2ff]" />
+                          )}
+                          <span>Trimite acum sumarul pe email</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          data-testid="save-owner-overdue-btn"
+                          disabled={saveOwnerOverdueMut.isPending}
+                          onClick={() =>
+                            void handlePatchOwnerOverdue(
+                              {
+                                emailEnabled: cfg?.configured
+                                  ? emailEnabled
+                                  : true,
+                              },
+                              "Setările de notificare pe email la scadență au fost salvate și activate."
+                            )
+                          }
+                          className="apple-btn-prominent h-9 px-4 text-[12.5px] font-semibold inline-flex items-center gap-1.5 cursor-pointer touch-manipulation disabled:opacity-60"
+                        >
+                          {saveOwnerOverdueMut.isPending ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Check className="w-3.5 h-3.5" />
+                          )}
+                          <span>Salvează setările</span>
+                        </button>
+                      </div>
                     </div>
                   </div>
+                );
+              })()}
+
+              {/* Card 2: Memento Automat pe Email direct către Client (cu PDF atașat) */}
+              <div className="border border-black/[0.06] dark:border-white/[0.08] rounded-2xl p-4 sm:p-5 bg-[#f2f2f7]/65 dark:bg-[#2c2c2e]/60 space-y-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-start gap-3 min-w-0">
+                    <div className="w-9 h-9 rounded-xl bg-white dark:bg-[#3a3a3c] flex items-center justify-center text-[#0071e3] dark:text-[#0a84ff] shrink-0 shadow-2xs">
+                      <Send className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <h3 className="text-[14px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">
+                          Memento automat pe email către client (cu PDF-ul facturii atașat)
+                        </h3>
+                        <span
+                          className={cn(
+                            "inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium font-sans tabular-nums",
+                            clientRemEnabled
+                              ? "bg-emerald-500/12 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300"
+                              : "bg-black/[0.06] text-[#6e6e73] dark:bg-white/[0.10] dark:text-[#98989d]"
+                          )}
+                        >
+                          {clientRemEnabled
+                            ? "Activ · Zilnic 09:30"
+                            : "Oprit implicit"}
+                        </span>
+                      </div>
+                      <p className="text-[12px] text-[#6e6e73] dark:text-[#98989d] mt-1 leading-relaxed">
+                        Opțional: trimite direct clientului un memento politicos pe email cu PDF-ul facturii, IBAN-ul firmei și restul de plată la pragurile de zile alese.
+                      </p>
+                    </div>
+                  </div>
+
                   <button
                     type="button"
-                    onClick={() => toast.info("Setare actualizată")}
-                    style={
-                      notif.enabled
-                        ? { backgroundColor: "var(--tenant-theme-color, #0071e3)" }
-                        : undefined
+                    role="switch"
+                    data-testid="client-overdue-email-toggle"
+                    aria-checked={clientRemEnabled}
+                    aria-label="Activează memento automat pe email către client"
+                    disabled={saveClientReminderMut.isPending}
+                    onClick={() =>
+                      void handleSaveClientReminders(!clientRemEnabled)
                     }
-                    className={`relative w-11 h-6 rounded-full transition-colors duration-200 cursor-pointer ${
-                      notif.enabled ? "" : "bg-black/[0.12] dark:bg-white/[0.16]"
-                    }`}
+                    className={cn(
+                      "relative inline-flex h-[28px] w-[48px] shrink-0 rounded-full p-0.5 transition-colors duration-200 cursor-pointer touch-manipulation disabled:opacity-50",
+                      clientRemEnabled
+                        ? "bg-[#34c759]"
+                        : "bg-black/[0.16] dark:bg-white/[0.18]"
+                    )}
                   >
                     <span
-                      className={`absolute top-0.5 left-0.5 w-5 h-5 bg-white rounded-full shadow-xs transition-transform duration-200 ${
-                        notif.enabled ? "translate-x-5" : "translate-x-0"
-                      }`}
+                      className={cn(
+                        "inline-block h-6 w-6 rounded-full bg-white shadow-sm transform transition-transform duration-200",
+                        clientRemEnabled
+                          ? "translate-x-[20px]"
+                          : "translate-x-0"
+                      )}
                     />
                   </button>
                 </div>
-              ))}
+
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
+                  <div className="sm:col-span-4 min-w-0">
+                    <label
+                      htmlFor="client-rem-before-days"
+                      className="block text-[11.5px] font-medium text-[#6e6e73] dark:text-[#98989d] mb-1"
+                    >
+                      Zile înainte de scadență
+                    </label>
+                    <input
+                      id="client-rem-before-days"
+                      type="number"
+                      min={0}
+                      max={60}
+                      value={clientRemBeforeDays}
+                      onChange={(e) => setClientRemBeforeDays(e.target.value)}
+                      className="w-full px-3 h-9 text-[16px] sm:text-[13.5px] font-sans tabular-nums rounded-xl border border-black/[0.07] dark:border-white/[0.10] bg-white dark:bg-[#1c1c1e] text-[#1d1d1f] dark:text-[#f5f5f7] outline-none"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-4 min-w-0">
+                    <label
+                      htmlFor="client-rem-overdue-csv"
+                      className="block text-[11.5px] font-medium text-[#6e6e73] dark:text-[#98989d] mb-1"
+                    >
+                      Zile după scadență (+zile)
+                    </label>
+                    <input
+                      id="client-rem-overdue-csv"
+                      type="text"
+                      value={clientRemOverdueCsv}
+                      onChange={(e) => setClientRemOverdueCsv(e.target.value)}
+                      placeholder="3,7,15"
+                      className="w-full px-3 h-9 text-[16px] sm:text-[13.5px] font-sans tabular-nums rounded-xl border border-black/[0.07] dark:border-white/[0.10] bg-white dark:bg-[#1c1c1e] text-[#1d1d1f] dark:text-[#f5f5f7] outline-none"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-4 flex items-center justify-between sm:justify-end gap-2.5">
+                    <label className="inline-flex items-center gap-2 text-[12px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={clientRemCcAccountant}
+                        onChange={(e) =>
+                          setClientRemCcAccountant(e.target.checked)
+                        }
+                        className="w-4 h-4 rounded accent-[#0071e3]"
+                      />
+                      <span>CC Contabil</span>
+                    </label>
+
+                    <button
+                      type="button"
+                      disabled={saveClientReminderMut.isPending}
+                      onClick={() => void handleSaveClientReminders()}
+                      className="h-9 px-3.5 rounded-full bg-white dark:bg-[#1c1c1e] hover:bg-black/[0.04] dark:hover:bg-white/[0.08] border border-black/[0.08] dark:border-white/[0.12] text-[12.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] inline-flex items-center gap-1.5 transition-colors cursor-pointer touch-manipulation disabled:opacity-60"
+                    >
+                      {saveClientReminderMut.isPending ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Check className="w-3.5 h-3.5" />
+                      )}
+                      <span>Salvează</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Card 3: Alte alerte de sistem (persistente în baza de date) */}
+              <div className="pt-1 space-y-1">
+                {[
+                  {
+                    key: "notifyOnNewSpvImport" as const,
+                    label: "Factură nouă importată din SPV ANAF",
+                    desc: "Notificare la fiecare sincronizare automată de documente noi",
+                    enabled: ownerOverdueData?.config?.notifyOnNewSpvImport ?? true,
+                  },
+                  {
+                    key: "notifyOnInvoicePaid" as const,
+                    label: "Factură încasată / reconciliată cu banca",
+                    desc: "Notificare când o factură este cuplată cu extrasul PSD2",
+                    enabled: ownerOverdueData?.config?.notifyOnInvoicePaid ?? true,
+                  },
+                  {
+                    key: "notifyOnSyncError" as const,
+                    label: "Eroare sincronizare ANAF / Bancă",
+                    desc: "Alertă când un token expiră sau o integrare eșuează",
+                    enabled: ownerOverdueData?.config?.notifyOnSyncError ?? true,
+                  },
+                ].map((notif) => (
+                  <div
+                    key={notif.key}
+                    className="flex items-center justify-between gap-3 py-3 border-b border-black/[0.05] dark:border-white/[0.07] last:border-0"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-[13.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">
+                        {notif.label}
+                      </div>
+                      <div className="text-[12px] text-[#6e6e73] dark:text-[#98989d] mt-0.5">
+                        {notif.desc}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={notif.enabled}
+                      disabled={saveOwnerOverdueMut.isPending}
+                      onClick={() =>
+                        void handlePatchOwnerOverdue(
+                          { [notif.key]: !notif.enabled },
+                          "Preferința de notificare a fost salvată."
+                        )
+                      }
+                      style={
+                        notif.enabled
+                          ? {
+                              backgroundColor:
+                                "var(--tenant-theme-color, #0071e3)",
+                            }
+                          : undefined
+                      }
+                      className={`relative w-11 h-6 shrink-0 rounded-full transition-colors duration-200 cursor-pointer touch-manipulation disabled:opacity-50 ${
+                        notif.enabled
+                          ? ""
+                          : "bg-black/[0.12] dark:bg-white/[0.16]"
+                      }`}
+                    >
+                      <span
+                        className={`absolute top-0.5 left-0.5 w-5 h-5 bg-white rounded-full shadow-xs transition-transform duration-200 ${
+                          notif.enabled ? "translate-x-5" : "translate-x-0"
+                        }`}
+                      />
+                    </button>
+                  </div>
+                ))}
+              </div>
             </div>
           )}
 

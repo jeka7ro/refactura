@@ -145,6 +145,20 @@ const markSmartAlertsReadInputSchema = z
   })
   .optional();
 
+import { syncTenantOverdueSmartAlerts } from "./billingAutomationService";
+
+const _lastOverdueSmartAlertSyncByTenant = new Map<number, number>();
+
+async function maybeRefreshOverdueSmartAlerts(db: any, tenantId: number) {
+  const now = Date.now();
+  const last = _lastOverdueSmartAlertSyncByTenant.get(tenantId) || 0;
+  if (now - last < 3 * 60 * 1000) return;
+  _lastOverdueSmartAlertSyncByTenant.set(tenantId, now);
+  try {
+    await syncTenantOverdueSmartAlerts(db, tenantId);
+  } catch {}
+}
+
 export const smartAlertsRouter = router({
   listSmartAlerts: protectedProcedure
     .input(listSmartAlertsInputSchema)
@@ -159,6 +173,7 @@ export const smartAlertsRouter = router({
         };
       }
       const tenantId = tenantOf(ctx);
+      await maybeRefreshOverdueSmartAlerts(db, tenantId);
       return listTenantSmartAlerts(db, tenantId, input);
     }),
 

@@ -10,8 +10,11 @@ import {
   buildEpcQrPayload,
   computeInvoicePaymentProgress,
   computeNextRecurringDate,
+  diffDaysIso,
   extractSupplierIbanFromUblXml,
   generateIso20022Pain001Xml,
+  normalizeOverdueDaysCsv,
+  parseOverdueDaysThresholdList,
   parseRecurringTemplateLines,
   verifyStripeWebhookSignature,
 } from "./billingAutomationService";
@@ -423,5 +426,15 @@ describe("SmartBill-Parity Fiscal, Automation, e-Transport & Multi-Tenant Module
     expect(invDiff.totalPlusValue).toBe(100);
     expect(invDiff.totalMinusValue).toBe(60);
     expect(invDiff.netDiffValue).toBe(40);
+  });
+
+  it("normalizes and evaluates overdue invoice email notification day thresholds cleanly", () => {
+    expect(parseOverdueDaysThresholdList("15, 1, 7, 3, 1, -4, 999, abc")).toEqual([
+      1, 3, 7, 15,
+    ]);
+    expect(parseOverdueDaysThresholdList("")).toEqual([1, 3, 7, 15, 30]);
+    expect(normalizeOverdueDaysCsv("30 ; 1 , 7 , 3")).toBe("1,3,7,30");
+    expect(diffDaysIso("2026-12-08", "2026-12-11")).toBe(3);
+    expect(diffDaysIso("2026-12-13", "2026-12-11")).toBe(-2);
   });
 });
