@@ -1563,4 +1563,165 @@ describe("Enable Banking PSD2 Open Banking Service", () => {
       )
     ).toBe(true);
   });
+
+  it("maps PDNG pending transactions when includePending=true and matches Bell notifications to exact single/multi-POS statement transactions", async () => {
+    const {
+      extractCardMerchantFromRawDescription,
+      mapEnableBankingTransactions,
+      matchNotificationsToStatementTransactions,
+    } = await import("./openBankingService");
+
+    expect(
+      extractCardMerchantFromRawDescription(
+        "CONT RO31BACX0000001999343001 — +CMS CLT-3598313356 Card 5586-84XX-XXXX-1396 2026.12.10 WWW.ORANGE.RO CONTUL-M CUMPARARE PRIN POS"
+      )
+    ).toBe("WWW.ORANGE.RO CONTUL-M");
+
+    const mappedWithPending = mapEnableBankingTransactions(
+      [
+        {
+          entry_reference: "PDNG-448",
+          status: "PDNG",
+          credit_debit_indicator: "DBIT",
+          transaction_amount: { amount: "448.96", currency: "RON" },
+          remittance_information: [
+            "Card 5586-84XX-XXXX-1396 2026.12.11 COMERCIANT POS CUMPARARE PRIN POS",
+          ],
+        },
+      ],
+      {
+        accountUid: "uid-uc-ron",
+        currency: "RON",
+        includePending: true,
+        todayIso: "2026-12-11",
+      }
+    );
+    expect(mappedWithPending).toHaveLength(1);
+    expect(mappedWithPending[0].isPending).toBe(true);
+    expect(mappedWithPending[0].txDate).toBe("2026-12-11");
+    expect(mappedWithPending[0].operationRef).toBe("psd2-pdng:PDNG-448");
+    expect(mappedWithPending[0].amount).toBe(448.96);
+
+    const latestStmtMap = new Map<string, number>([
+      ["RO31BACX0000001999343001|RON", 57],
+      ["|RON", 57],
+    ]);
+
+    const txs = [
+      {
+        id: 612,
+        statementId: 57,
+        txDate: "2026-12-11",
+        currency: "RON",
+        accountIban: "RO31BACX0000001999343001",
+        direction: "debit" as const,
+        operationType: "card",
+        amount: 159.46,
+        counterparty: null,
+        rawDescription:
+          "CONT RO31BACX0000001999343001 — Card 5586-84XX-XXXX-1396 2026.12.10 WWW.ORANGE.RO CONTUL-M CUMPARARE PRIN POS",
+      },
+      {
+        id: 611,
+        statementId: 57,
+        txDate: "2026-12-11",
+        currency: "RON",
+        accountIban: "RO31BACX0000001999343001",
+        direction: "debit" as const,
+        operationType: "card",
+        amount: 84.97,
+        counterparty: null,
+        rawDescription:
+          "CONT RO31BACX0000001999343001 — Card 5586-84XX-XXXX-1396 2026.12.10 WWW.EMAG.RO CUMPARARE PRIN POS",
+      },
+      {
+        id: 326,
+        statementId: 56,
+        txDate: "2026-12-09",
+        currency: "RON",
+        accountIban: "RO31BACX0000001999343001",
+        direction: "debit" as const,
+        operationType: "comision",
+        amount: 49.0,
+        counterparty: null,
+        rawDescription: "MicroStar/GeniusIMM Package Fee",
+      },
+    ];
+
+    const notifs = [
+      {
+        id: 3,
+        statementId: null,
+        transactionId: null,
+        transactionIds: [],
+        iban: "RO31BACX0000001999343001",
+        currency: "RON",
+        deltaAmount: -448.96,
+        summary: null,
+        createdAt: "2026-12-11T15:15:14.000Z",
+      },
+      {
+        id: 2,
+        statementId: null,
+        transactionId: null,
+        transactionIds: [],
+        iban: "RO31BACX0000001999343001",
+        currency: "RON",
+        deltaAmount: -244.43,
+        summary: null,
+        createdAt: "2026-12-10T14:43:31.000Z",
+      },
+      {
+        id: 1,
+        statementId: 56,
+        transactionId: null,
+        transactionIds: [],
+        iban: "RO31BACX0000001999343001",
+        currency: "RON",
+        deltaAmount: -49.0,
+        summary: "Comision bancar (-49,00 RON)",
+        createdAt: "2026-12-09T18:29:19.000Z",
+      },
+    ];
+
+    // Before 448.96 line arrives from bank: #1 -> tx [326], #2 -> stmt 57 txs [612, 611], #3 -> pending on fallback stmt 57
+    const resBefore = matchNotificationsToStatementTransactions(
+      notifs,
+      txs,
+      latestStmtMap
+    );
+    expect(resBefore.get(1)?.statementId).toBe(56);
+    expect(resBefore.get(1)?.transactionIds).toEqual([326]);
+    expect(resBefore.get(2)?.statementId).toBe(57);
+    expect(resBefore.get(2)?.transactionIds).toEqual([612, 611]);
+    expect(resBefore.get(2)?.summary).toContain("WWW.ORANGE.RO CONTUL-M");
+    expect(resBefore.get(2)?.summary).toContain("WWW.EMAG.RO");
+    expect(resBefore.get(3)?.isPendingSettlement).toBe(true);
+    expect(resBefore.get(3)?.fallbackStatementId).toBe(57);
+
+    // Once 448.96 arrives (as PDNG or BOOK), #3 immediately resolves to that exact transaction
+    const resAfter = matchNotificationsToStatementTransactions(
+      notifs,
+      [
+        {
+          id: 700,
+          statementId: 58,
+          txDate: "2026-12-11",
+          currency: "RON",
+          accountIban: "RO31BACX0000001999343001",
+          direction: "debit" as const,
+          operationType: "card",
+          amount: 448.96,
+          counterparty: null,
+          rawDescription:
+            "Card 5586-84XX-XXXX-1396 2026.12.11 COMERCIANT POS CUMPARARE PRIN POS",
+        },
+        ...txs,
+      ],
+      latestStmtMap
+    );
+    expect(resAfter.get(3)?.isPendingSettlement).toBe(false);
+    expect(resAfter.get(3)?.statementId).toBe(58);
+    expect(resAfter.get(3)?.transactionIds).toEqual([700]);
+  });
 });

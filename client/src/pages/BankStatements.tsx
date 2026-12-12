@@ -193,6 +193,7 @@ export default function BankStatements() {
   const [editingStmt, setEditingStmt] = useState<any | null>(null);
   const [detailStatementId, setDetailStatementId] = useState<number | null>(null);
   const [detailTransactionId, setDetailTransactionId] = useState<number | null>(null);
+  const [detailTransactionIds, setDetailTransactionIds] = useState<number[] | null>(null);
   const [highlightedStatementId, setHighlightedStatementId] = useState<number | null>(null);
   const searchQuery = useSearch();
   const handledDeepLinkRef = useRef<string>("");
@@ -406,12 +407,22 @@ export default function BankStatements() {
     const params = new URLSearchParams(searchQuery);
     const rawStmtId = Number(params.get("statementId") || 0);
     const rawTxId = Number(params.get("txId") || 0);
+    const rawTxIdsCsv = String(params.get("txIds") || "").trim();
+    const parsedTxIds = rawTxIdsCsv
+      ? rawTxIdsCsv
+          .split(",")
+          .map((s) => parseInt(s.trim(), 10))
+          .filter((n) => Number.isFinite(n) && n > 0)
+      : rawTxId > 0
+        ? [rawTxId]
+        : [];
     if (!rawStmtId || rawStmtId <= 0) return;
 
-    const linkKey = `${rawStmtId}:${rawTxId}`;
+    const linkKey = `${rawStmtId}:${parsedTxIds.join(",")}`;
     if (handledDeepLinkRef.current !== linkKey) {
       setDetailStatementId(rawStmtId);
-      setDetailTransactionId(rawTxId > 0 ? rawTxId : null);
+      setDetailTransactionId(parsedTxIds[0] ?? null);
+      setDetailTransactionIds(parsedTxIds.length > 0 ? parsedTxIds : null);
       setHighlightedStatementId(rawStmtId);
       setMonthFilter("all");
       setCurrencyFilter("all");
@@ -3466,9 +3477,11 @@ export default function BankStatements() {
       <BankStatementDetailModal
         statementId={detailStatementId}
         highlightTransactionId={detailTransactionId}
+        highlightTransactionIds={detailTransactionIds}
         onClose={() => {
           setDetailStatementId(null);
           setDetailTransactionId(null);
+          setDetailTransactionIds(null);
           if (
             typeof window !== "undefined" &&
             window.location.search.includes("statementId=")

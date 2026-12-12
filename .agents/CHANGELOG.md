@@ -1,5 +1,20 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-12 11:18 — Deschidere directă a ferestrei extrasului bancar cu evidențierea și derularea exactă pe plata/încasarea din notificările clopoțelului 🔔
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **Cauza rădăcină:**
+    1. La UniCredit PSD2, soldul returnat de bancă este `XPCD` (*Expected / Sold disponibil*), care scade imediat la o plată cu cardul POS (ex. `-448,96 RON` vineri `11.12` după-amiază, sau `-244,43 RON` pe `10.12` format din `159,46 RON` Orange + `84,97 RON` eMAG decontate pe `11.12`), înainte ca banca să marcheze tranzacția ca `BOOK` în extras. Notificările aveau `statementId = null` și niciun `transactionId`, astfel că la click trimiteau generic pe `/evidenta-banca` fără deschiderea extrasului și fără evidențierea tranzacției.
+    2. Chiar și atunci când `statementId` exista (ex. `-49,00 RON`), linkul din clopoțel nu transmitea ID-ul tranzacției (`txId`) și părăsea pagina curentă.
+  - **Backend (`server/openBankingService.ts`, `server/openBankingRouter.ts`, `server/bankInvoiceReconciliation.ts`, `server/externalAndStatements.test.ts`):**
+    - Adăugat coloanele idempotente `transactionId` și `transactionIds` pe `openBankingNotifications`, extracție automată a comerciantului POS din descrierea UniCredit (`extractCardMerchantFromRawDescription`), preluare opțională și pentru tranzacțiile `transaction_status=PDNG` (`psd2-pdng:`, curățate automat la decontarea în `BOOK` și excluse din auto-reconcilierea facturilor până la decontare).
+    - Implementat `matchNotificationsToStatementTransactions` + `enrichOpenBankingNotificationsWithMatches`, care leagă automat notificările atât de tranzacții individuale (`-49,00 RON` → `txId 326`), cât și de plăți multiple POS decontate ulterior (`-244,43 RON` → `statementId 57`, `txIds [612, 611]`: `WWW.ORANGE.RO CONTUL-M` + `WWW.EMAG.RO`), iar pentru sumele blocate `XPCD` încă nepublicate ca linie de UniCredit marchează `isPendingSettlement = true` cu `fallbackStatementId`.
+  - **Frontend (`client/src/components/DashboardLayout.tsx`, `client/src/components/BankStatementDetailModal.tsx`, `client/src/pages/BankStatements.tsx`):**
+    - La click pe orice notificare bancară din clopoțel (`Notificări & Alerte`), se deschide direct pe loc fereastra `BankStatementDetailModal` (fără a părăsi pagina curentă), cu auto-scroll și evidențiere (`Selectată`) pe plata sau încasarea exactă (inclusiv multi-tranzacție `highlightTransactionIds`), iar pentru sumele încă în curs de decontare la bancă afișează în capul extrasului cardul evidențiat `-448,96 RON · În curs de decontare la UniCredit Bank` cu buton 1-click `Verifică la bancă`.
+- **Fișiere:** `server/openBankingService.ts`, `server/openBankingRouter.ts`, `server/bankInvoiceReconciliation.ts`, `server/externalAndStatements.test.ts`, `client/src/components/DashboardLayout.tsx`, `client/src/components/BankStatementDetailModal.tsx`, `client/src/pages/BankStatements.tsx`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npx vitest run` (`62/62` passed), `npm run build` (`0` erori) și verificare Playwright live pe toate cele 3 notificări din clopoțel pe Desktop `1440×900`, iPhone 17 Pro Max PWA `440×956` și `320px` (`errors: []`).
+
 ### 2026-12-11 21:34 — Audit complet & reparații pe Portalul Client, Portalul Contabil, scroll PWA global și acces 1-click Portal Client în toate vederile
 - **Autor:** Antigravity
 - **Ce s-a făcut:**

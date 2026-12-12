@@ -1,17 +1,55 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Loader2, X, Eye, Download, FileText, Printer, Sparkles, Check } from "lucide-react";
+import {
+  Loader2,
+  X,
+  Eye,
+  Download,
+  FileText,
+  Printer,
+  Sparkles,
+  Check,
+  Clock,
+  RefreshCw,
+} from "lucide-react";
 import { Link } from "wouter";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { formatStatementPeriodLabel } from "@/lib/statementMonthGroups";
 import { printSingleBankStatement } from "@/components/BankStatementPrintQueueModal";
 
+export interface PendingBalanceNoticeMeta {
+  id: number;
+  bankName: string;
+  iban?: string | null;
+  currency: string;
+  deltaAmount: number;
+  previousBalance: number;
+  newBalance: number;
+  createdAt?: string | null;
+}
+
 interface BankStatementDetailModalProps {
   statementId: number | null;
   highlightTransactionId?: number | null;
+  highlightTransactionIds?: number[] | null;
+  pendingBalanceNotice?: PendingBalanceNoticeMeta | null;
   onClose: () => void;
   onOpenPdf?: (doc: { title: string; pdfUrl: string; filename?: string }) => void;
   onDownloadFile?: (stmt: any) => void;
+  onPendingSynced?: (notifId: number) => void;
+}
+
+function extractPosMerchantFromRaw(raw?: string | null): string | null {
+  const s = String(raw || "").trim();
+  if (!s) return null;
+  const m = s.match(
+    /\b20\d{2}[.\-/]\d{2}[.\-/]\d{2}\s+(.+?)\s+(?:CUMPARARE\s+PRIN\s+POS|PLATA\s+POS|POS\s+PURCHASE|ECOMMERCE)\b/i
+  );
+  if (m?.[1]) {
+    const clean = m[1].replace(/\s+/g, " ").trim();
+    if (clean.length >= 2) return clean;
+  }
+  return null;
 }
 
 function formatMoney(val: number | null | undefined, currency = "RON"): string {
@@ -56,13 +94,49 @@ const OP_TYPE_LABELS: Record<string, string> = {
 export default function BankStatementDetailModal({
   statementId,
   highlightTransactionId,
+  highlightTransactionIds,
+  pendingBalanceNotice,
   onClose,
   onOpenPdf,
   onDownloadFile,
+  onPendingSynced,
 }: BankStatementDetailModalProps) {
   const modalBodyRef = useRef<HTMLDivElement>(null);
   const [applyingTxId, setApplyingTxId] = useState<number | null>(null);
   const utils = trpc.useUtils();
+
+  const highlightedTxIdSet = useMemo(() => {
+    const set = new Set<number>();
+    if (highlightTransactionId && Number(highlightTransactionId) > 0) {
+      set.add(Number(highlightTransactionId));
+    }
+    if (Array.isArray(highlightTransactionIds)) {
+      for (const id of highlightTransactionIds) {
+        if (Number(id) > 0) set.add(Number(id));
+      }
+    }
+    return set;
+  }, [highlightTransactionId, highlightTransactionIds]);
+
+  const obSyncNowMut = trpc.openBanking.syncNow.useMutation({
+    onSuccess: async () => {
+      await Promise.all([
+        utils.bankStatements.getDetails.invalidate(),
+        utils.bankStatements.list.invalidate(),
+        utils.bankStatements.listTransactions.invalidate(),
+        utils.bankStatements.accountBalances.invalidate(),
+        utils.openBanking.listNotifications.invalidate(),
+        utils.openBanking.getStatus.invalidate(),
+      ]);
+      if (pendingBalanceNotice?.id && onPendingSynced) {
+        onPendingSynced(pendingBalanceNotice.id);
+      }
+      toast.success("Contul bancar PSD2 a fost sincronizat la zi.");
+    },
+    onError: (err) => {
+      toast.error(err?.message || "Sincronizarea PSD2 nu a putut fi efectuată.");
+    },
+  });
 
   const { data, isLoading } = trpc.bankStatements.getDetails.useQuery(
     { id: statementId ?? 0 },
@@ -167,24 +241,44 @@ export default function BankStatementDetailModal({
   }, [statementId, onClose]);
 
   useEffect(() => {
-    if (!statementId || !highlightTransactionId || !data?.transactions?.length) return;
+    if (!statementId || !data) return;
     const raf = requestAnimationFrame(() => {
-      const candidates = Array.from(
-        modalBodyRef.current?.querySelectorAll(
-          `[data-tx-id="${highlightTransactionId}"]`
-        ) || []
-      ) as HTMLElement[];
-      const rowEl =
-        candidates.find((el) => el.offsetParent !== null) || candidates[0];
-      if (rowEl && "scrollIntoView" in rowEl) {
-        rowEl.scrollIntoView({
-          behavior: "smooth",
-          block: "center",
-        });
+      if (highlightedTxIdSet.size > 0 && data.transactions?.length) {
+        let targetEl: HTMLElement | null = null;
+        for (const txId of Array.from(highlightedTxIdSet)) {
+          const candidates = Array.from(
+            modalBodyRef.current?.querySelectorAll(`[data-tx-id="${txId}"]`) ||
+              []
+          ) as HTMLElement[];
+          const visible =
+            candidates.find((el) => el.offsetParent !== null) || candidates[0];
+          if (visible) {
+            targetEl = visible;
+            break;
+          }
+        }
+        if (targetEl && "scrollIntoView" in targetEl) {
+          targetEl.scrollIntoView({
+            behavior: "smooth",
+            block: "center",
+          });
+          return;
+        }
+      }
+      if (pendingBalanceNotice) {
+        const pendingEl = modalBodyRef.current?.querySelector(
+          '[data-pending-balance-notice="1"]'
+        ) as HTMLElement | null;
+        if (pendingEl && "scrollIntoView" in pendingEl) {
+          pendingEl.scrollIntoView({
+            behavior: "smooth",
+            block: "center",
+          });
+        }
       }
     });
     return () => cancelAnimationFrame(raf);
-  }, [statementId, highlightTransactionId, data?.transactions]);
+  }, [statementId, highlightedTxIdSet, pendingBalanceNotice, data]);
 
   if (!statementId) return null;
 
@@ -596,6 +690,67 @@ export default function BankStatementDetailModal({
                 </div>
               )}
 
+              {/* Highlighted Pending PSD2 Balance Movement Banner (when bank updated XPCD balance before publishing the settled transaction line) */}
+              {pendingBalanceNotice && highlightedTxIdSet.size === 0 && (
+                <div
+                  data-pending-balance-notice="1"
+                  className="rounded-[16px] border border-amber-500/35 bg-amber-500/[0.08] dark:bg-amber-400/[0.13] px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 font-sans tabular-nums ring-2 ring-inset ring-amber-500/25"
+                >
+                  <div className="space-y-1 min-w-0 flex-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span
+                        className={`text-[15px] font-bold ${
+                          pendingBalanceNotice.deltaAmount > 0
+                            ? "text-emerald-600 dark:text-emerald-400"
+                            : "text-[#1d1d1f] dark:text-white"
+                        }`}
+                      >
+                        {pendingBalanceNotice.deltaAmount > 0 ? "+" : ""}
+                        {formatMoney(
+                          pendingBalanceNotice.deltaAmount,
+                          pendingBalanceNotice.currency
+                        )}
+                      </span>
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-500/20 text-amber-800 dark:text-amber-300">
+                        <Clock className="w-3 h-3 shrink-0" />
+                        <span>În curs de decontare la {pendingBalanceNotice.bankName}</span>
+                      </span>
+                    </div>
+                    <div className="text-[12px] text-[#3a3a3c] dark:text-[#d1d1d6]">
+                      Sold disponibil PSD2:{" "}
+                      <strong>
+                        {formatMoney(
+                          pendingBalanceNotice.previousBalance,
+                          pendingBalanceNotice.currency
+                        )}
+                      </strong>{" "}
+                      →{" "}
+                      <strong>
+                        {formatMoney(
+                          pendingBalanceNotice.newBalance,
+                          pendingBalanceNotice.currency
+                        )}
+                      </strong>
+                      . Suma este blocată / autorizată în cont și va apărea ca linie
+                      individuală în extras imediat ce banca finalizează decontarea.
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => obSyncNowMut.mutate({ daysBack: 30 })}
+                    disabled={obSyncNowMut.isPending}
+                    title="Verifică acum la bancă dacă tranzacția a fost decontată"
+                    className="apple-btn-glass h-8 px-3.5 rounded-full inline-flex items-center justify-center gap-1.5 text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] shrink-0 cursor-pointer touch-manipulation disabled:opacity-50"
+                  >
+                    <RefreshCw
+                      className={`w-3.5 h-3.5 ${obSyncNowMut.isPending ? "animate-spin" : ""}`}
+                    />
+                    <span>Verifică la bancă</span>
+                  </button>
+                </div>
+              )}
+
               {/* Transactions Table */}
               {transactions.length === 0 ? (
                 <div className="rounded-[16px] border border-black/[0.06] dark:border-white/[0.08] p-10 text-center space-y-2">
@@ -626,26 +781,43 @@ export default function BankStatementDetailModal({
                   {/* Mobile Native iOS Transaction Cards (strictly < 768px) */}
                   <div className="md:hidden divide-y divide-black/[0.05] dark:divide-white/[0.07]">
                     {transactions.map((tx: any, idx: number) => {
-                      const isHighlightedTx = Boolean(
-                        highlightTransactionId &&
-                          Number(tx.id) === Number(highlightTransactionId)
+                      const isHighlightedTx = highlightedTxIdSet.has(
+                        Number(tx.id)
                       );
+                      const isPendingPsd2 = String(
+                        tx.operationRef || ""
+                      ).startsWith("psd2-pdng:");
+                      const partnerDisplay =
+                        tx.counterparty ||
+                        extractPosMerchantFromRaw(tx.rawDescription) ||
+                        OP_TYPE_LABELS[tx.operationType] ||
+                        "—";
                       return (
                         <div
                           key={tx.id || idx}
                           data-tx-id={tx.id}
                           className={`p-3.5 transition-colors ${
                             isHighlightedTx
-                              ? "bg-emerald-500/[0.10] dark:bg-emerald-400/[0.15] ring-1 ring-inset ring-emerald-500/40"
+                              ? "bg-emerald-500/[0.11] dark:bg-emerald-400/[0.16] ring-2 ring-inset ring-emerald-500/45"
                               : ""
                           }`}
                         >
                           <div className="flex items-start justify-between gap-2.5">
                             <div className="min-w-0 flex-1">
-                              <div className="text-[13.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] break-words leading-snug">
-                                {tx.counterparty ||
-                                  OP_TYPE_LABELS[tx.operationType] ||
-                                  "—"}
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="text-[13.5px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] break-words leading-snug">
+                                  {partnerDisplay}
+                                </span>
+                                {isHighlightedTx && (
+                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 leading-none">
+                                    Selectată
+                                  </span>
+                                )}
+                                {isPendingPsd2 && (
+                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-500/20 text-amber-800 dark:text-amber-300 leading-none">
+                                    În curs de decontare
+                                  </span>
+                                )}
                               </div>
                               <div className="text-[11.5px] text-[#6e6e73] dark:text-[#98989d] tabular-nums mt-0.5">
                                 #{idx + 1} · {formatIsoDateRo(tx.txDate)} ·{" "}
@@ -721,17 +893,24 @@ export default function BankStatementDetailModal({
                       </thead>
                       <tbody className="divide-y divide-black/[0.045] dark:divide-white/[0.06]">
                         {transactions.map((tx: any, idx: number) => {
-                          const isHighlightedTx = Boolean(
-                            highlightTransactionId &&
-                              Number(tx.id) === Number(highlightTransactionId)
+                          const isHighlightedTx = highlightedTxIdSet.has(
+                            Number(tx.id)
                           );
+                          const isPendingPsd2 = String(
+                            tx.operationRef || ""
+                          ).startsWith("psd2-pdng:");
+                          const partnerDisplay =
+                            tx.counterparty ||
+                            extractPosMerchantFromRaw(tx.rawDescription) ||
+                            OP_TYPE_LABELS[tx.operationType] ||
+                            "—";
                           return (
                           <tr
                             key={tx.id || idx}
                             data-tx-id={tx.id}
                             className={`align-top transition-colors ${
                               isHighlightedTx
-                                ? "bg-emerald-500/[0.09] dark:bg-emerald-400/[0.14] ring-1 ring-inset ring-emerald-500/35"
+                                ? "bg-emerald-500/[0.11] dark:bg-emerald-400/[0.16] ring-2 ring-inset ring-emerald-500/40"
                                 : "hover:bg-[#f5f5f7]/70 dark:hover:bg-white/[0.03]"
                             }`}
                           >
@@ -745,10 +924,20 @@ export default function BankStatementDetailModal({
                               </div>
                             </td>
                             <td className="px-3 py-3 min-w-[190px] max-w-[250px]">
-                              <div className="text-[13px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] break-words">
-                                {tx.counterparty ||
-                                  OP_TYPE_LABELS[tx.operationType] ||
-                                  "—"}
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="text-[13px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] break-words">
+                                  {partnerDisplay}
+                                </span>
+                                {isHighlightedTx && (
+                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 leading-none">
+                                    Selectată
+                                  </span>
+                                )}
+                                {isPendingPsd2 && (
+                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-500/20 text-amber-800 dark:text-amber-300 leading-none">
+                                    În curs de decontare
+                                  </span>
+                                )}
                               </div>
                               {(tx.counterpartyCui || tx.counterpartyIban) && (
                                 <div className="text-[11px] text-[#6e6e73] dark:text-[#98989d] tabular-nums mt-0.5 break-all">

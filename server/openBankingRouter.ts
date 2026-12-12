@@ -17,6 +17,7 @@ import {
   completeEnableBankingCallback,
   createEnableBankingJwt,
   disconnectOpenBankingConnection,
+  enrichOpenBankingNotificationsWithMatches,
   ensureOpenBankingTables,
   generateEnableBankingKeyAndCert,
   listEnableBankingAspsps,
@@ -483,6 +484,8 @@ export const openBankingRouter = router({
         id,
         accountId,
         statementId,
+        transactionId,
+        transactionIds,
         bankName,
         iban,
         currency,
@@ -500,7 +503,7 @@ export const openBankingRouter = router({
       LIMIT 25
     `);
 
-    const items = (rows || []).map((r: any) => {
+    const rawItems = (rows || []).map((r: any) => {
       const sec = Number(r.createdEpoch);
       const createdAtIso =
         Number.isFinite(sec) && sec > 0
@@ -508,10 +511,20 @@ export const openBankingRouter = router({
           : r.createdAt
             ? String(r.createdAt)
             : null;
+      const parsedIds = String(r.transactionIds || "")
+        .split(",")
+        .map((x) => parseInt(x.trim(), 10))
+        .filter((n) => Number.isFinite(n) && n > 0);
+      const singleTxId = r.transactionId ? Number(r.transactionId) : null;
+      if (singleTxId && !parsedIds.includes(singleTxId)) {
+        parsedIds.unshift(singleTxId);
+      }
       return {
         id: Number(r.id),
         accountId: r.accountId ? Number(r.accountId) : null,
         statementId: r.statementId ? Number(r.statementId) : null,
+        transactionId: parsedIds[0] || singleTxId,
+        transactionIds: parsedIds,
         bankName: String(r.bankName || "Bancă"),
         iban: r.iban ? String(r.iban) : null,
         currency: String(r.currency || "RON"),
@@ -524,6 +537,12 @@ export const openBankingRouter = router({
         createdAt: createdAtIso,
       };
     });
+
+    const items = await enrichOpenBankingNotificationsWithMatches(
+      db,
+      tenantId,
+      rawItems
+    );
 
     return { items, unreadCount };
   }),

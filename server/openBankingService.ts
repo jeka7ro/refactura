@@ -47,6 +47,23 @@ export interface MappedPsd2Transaction {
   reference: string | null;
   operationRef: string;
   rawDescription: string;
+  isPending?: boolean;
+}
+
+export function extractCardMerchantFromRawDescription(
+  rawDescription?: string | null
+): string | null {
+  const raw = String(rawDescription || "").trim();
+  if (!raw) return null;
+  // UniCredit / Romanian bank POS pattern: "Card[:]? 5586-84XX-XXXX-1396 2026.12.10 WWW.ORANGE.RO CONTUL-M CUMPARARE PRIN POS"
+  const posMatch = raw.match(
+    /\b20\d{2}[.\-/]\d{2}[.\-/]\d{2}\s+(.+?)\s+(?:CUMPARARE\s+PRIN\s+POS|PLATA\s+POS|POS\s+PURCHASE|ECOMMERCE)\b/i
+  );
+  if (posMatch?.[1]) {
+    const cleaned = posMatch[1].replace(/\s+/g, " ").trim();
+    if (cleaned.length >= 2) return cleaned.slice(0, 120);
+  }
+  return null;
 }
 
 export interface BalanceChangeNotificationDraft {
@@ -67,6 +84,8 @@ export function buildBalanceChangeNotificationPayload(params: {
     amount: number;
     counterparty: string | null;
     operationType: string;
+    rawDescription?: string | null;
+    isPending?: boolean;
   }>;
 }): BalanceChangeNotificationDraft | null {
   const { previousBalance, newBalance, hadPreviousSync, currency, newlyAddedTxs } = params;
@@ -96,8 +115,12 @@ export function buildBalanceChangeNotificationPayload(params: {
       .reverse()
       .map((tx) => {
         const sign = tx.direction === "credit" ? "+" : "-";
+        const posMerchant = !tx.counterparty
+          ? extractCardMerchantFromRawDescription(tx.rawDescription)
+          : null;
         const label =
           tx.counterparty ||
+          posMerchant ||
           (tx.operationType === "comision"
             ? "Comision bancar"
             : tx.operationType === "card"
@@ -513,6 +536,8 @@ export async function ensureOpenBankingTables(db: any): Promise<void> {
         tenantId INT NOT NULL,
         accountId INT NULL,
         statementId INT NULL,
+        transactionId INT NULL,
+        transactionIds VARCHAR(255) NULL,
         bankName VARCHAR(160) NOT NULL,
         iban VARCHAR(64) NULL,
         currency VARCHAR(12) NOT NULL DEFAULT 'RON',
@@ -526,6 +551,17 @@ export async function ensureOpenBankingTables(db: any): Promise<void> {
         INDEX idx_ob_notif_tenant_read (tenantId, isRead, id)
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
     `);
+
+    await db
+      .execute(
+        sql`ALTER TABLE openBankingNotifications ADD COLUMN transactionId INT NULL AFTER statementId`
+      )
+      .catch(() => {});
+    await db
+      .execute(
+        sql`ALTER TABLE openBankingNotifications ADD COLUMN transactionIds VARCHAR(255) NULL AFTER transactionId`
+      )
+      .catch(() => {});
 
     _obTablesEnsured = true;
   } catch (err: any) {
@@ -710,27 +746,55 @@ function classifyPsd2OperationType(
 
 export function mapEnableBankingTransactions(
   rawTransactions: any[],
-  accountMeta: { accountUid: string; currency: string }
+  accountMeta: {
+    accountUid: string;
+    currency: string;
+    includePending?: boolean;
+    todayIso?: string;
+  }
 ): MappedPsd2Transaction[] {
   if (!Array.isArray(rawTransactions) || rawTransactions.length === 0) return [];
   const fallbackCur = String(accountMeta.currency || "RON").trim().toUpperCase();
+  const includePending = Boolean(accountMeta.includePending);
+  const fallbackToday =
+    accountMeta.todayIso || new Date().toISOString().slice(0, 10);
   const mapped: MappedPsd2Transaction[] = [];
+  const seenKeys = new Set<string>();
 
   for (const tx of rawTransactions) {
     if (!tx || typeof tx !== "object") continue;
 
-    // Only import settled / booked transactions (skip pending holds or cancelled attempts)
-    const status = String(tx.status || "BOOK").trim().toUpperCase();
-    if (status === "PDNG" || status === "PENDING" || status === "CANC" || status === "RJCT" || status === "INFO") {
+    const status = String(
+      tx.status || tx.transaction_status || "BOOK"
+    )
+      .trim()
+      .toUpperCase();
+    const isPending = status === "PDNG" || status === "PENDING";
+    if (
+      status === "CANC" ||
+      status === "CNCL" ||
+      status === "RJCT" ||
+      status === "INFO"
+    ) {
+      continue;
+    }
+    if (isPending && !includePending) {
       continue;
     }
 
     const rawDateStr = String(
-      tx.booking_date || tx.value_date || tx.transaction_date || ""
+      tx.booking_date ||
+        tx.bookingDate ||
+        tx.value_date ||
+        tx.valueDate ||
+        tx.transaction_date ||
+        tx.transactionDate ||
+        tx.creation_date_time ||
+        ""
     ).trim();
-    const dateMatch = rawDateStr.match(/^(\d{4}-\d{2}-\d{2})/);
-    if (!dateMatch) continue;
-    const txDate = dateMatch[1];
+    const dateMatch = rawDateStr.match(/(\d{4}-\d{2}-\d{2})/);
+    if (!dateMatch && !isPending) continue;
+    const txDate = dateMatch ? dateMatch[1] : fallbackToday;
 
     const amtObj = tx.transaction_amount || {};
     const parsedAmt = parseFloat(String(amtObj.amount ?? tx.amount ?? "0").replace(",", "."));
@@ -828,6 +892,10 @@ export function mapEnableBankingTransactions(
     const externalId = (rawExtId || fallbackHash).slice(0, 85);
 
     const operationType = classifyPsd2OperationType(direction, rawDescription);
+    const opRef = isPending ? `psd2-pdng:${externalId}` : `psd2:${externalId}`;
+    const dedupKey = `${isPending ? "P" : "B"}|${externalId}|${txDate}|${direction}|${amount.toFixed(2)}`;
+    if (seenKeys.has(dedupKey)) continue;
+    seenKeys.add(dedupKey);
 
     mapped.push({
       externalId,
@@ -844,13 +912,26 @@ export function mapEnableBankingTransactions(
       counterpartyIban,
       counterpartyBank,
       reference,
-      operationRef: `psd2:${externalId}`,
+      operationRef: opRef,
       rawDescription,
+      isPending,
     });
   }
 
-  mapped.sort((a, b) => a.txDate.localeCompare(b.txDate));
-  return mapped;
+  // If a pending item has the exact same (txDate, direction, amount, counterparty/description) as a booked item, drop the pending duplicate
+  const bookedSigs = new Set(
+    mapped
+      .filter((m) => !m.isPending)
+      .map((m) => `${m.txDate}|${m.direction}|${m.amount.toFixed(2)}|${m.externalId}`)
+  );
+  const deduped = mapped.filter(
+    (m) =>
+      !m.isPending ||
+      !bookedSigs.has(`${m.txDate}|${m.direction}|${m.amount.toFixed(2)}|${m.externalId}`)
+  );
+
+  deduped.sort((a, b) => a.txDate.localeCompare(b.txDate));
+  return deduped;
 }
 
 export interface DailyPsd2BalanceSummary {
@@ -1451,9 +1532,70 @@ export async function syncOpenBankingConnection(
           continuationKey = nextKey;
         }
 
+        const hasPendingInDefault = allRawTxs.some((t: any) => {
+          const st = String(
+            t?.status || t?.transaction_status || ""
+          )
+            .trim()
+            .toUpperCase();
+          return st === "PDNG" || st === "PENDING";
+        });
+        const balanceDeltaExists =
+          hadPreviousSync &&
+          previousBalance !== null &&
+          latestBalance !== null &&
+          Math.abs(latestBalance - previousBalance) >= 0.01;
+        const isAvailableBalanceType = /^(?:XPCD|ITAV|EXPECTED|INTERIMAVAILABLE)$/i.test(
+          String(balanceType || "").trim()
+        );
+
+        if (
+          !hasPendingInDefault &&
+          (Boolean(options?.psuIp) || balanceDeltaExists || isAvailableBalanceType)
+        ) {
+          try {
+            const pdngFromDate = new Date(Date.now() - 14 * 86400 * 1000)
+              .toISOString()
+              .slice(0, 10);
+            const pdngQs = new URLSearchParams({
+              date_from: pdngFromDate < dateFrom ? dateFrom : pdngFromDate,
+              transaction_status: "PDNG",
+            });
+            const pdngRes = await enableBankingRequest<{
+              transactions?: any[];
+            }>(
+              creds,
+              "GET",
+              `/accounts/${encodeURIComponent(uid)}/transactions?${pdngQs.toString()}`,
+              { psuIp: options?.psuIp, psuUserAgent: options?.psuUserAgent }
+            );
+            if (Array.isArray(pdngRes?.transactions)) {
+              for (const ptx of pdngRes.transactions) {
+                if (ptx && typeof ptx === "object") {
+                  allRawTxs.push({
+                    ...ptx,
+                    status: ptx.status || ptx.transaction_status || "PDNG",
+                  });
+                }
+              }
+            }
+          } catch {
+            // Bank ASPSP may not support transaction_status=PDNG; safely proceed with booked list
+          }
+        }
+
+        const todayBucharestIso = new Intl.DateTimeFormat("en-CA", {
+          timeZone: "Europe/Bucharest",
+          year: "numeric",
+          month: "2-digit",
+          day: "2-digit",
+        }).format(new Date());
+
         const mappedTxs = mapEnableBankingTransactions(allRawTxs, {
           accountUid: uid,
           currency: acc.currency || "RON",
+          includePending: true,
+          todayIso: todayBucharestIso,
         });
 
         const cleanAccIban = String(acc.iban || "").replace(/\s+/g, "").toUpperCase();
@@ -1461,6 +1603,31 @@ export async function syncOpenBankingConnection(
         const bankDisplayName =
           (cleanAccIban ? detectBankFromIban(cleanAccIban) : null) ||
           String(acc.aspspName || conn.aspspName || "Bancă PSD2");
+
+        // Snapshot existing operationRefs before refreshing transient PDNG rows so notifications don't re-count unchanged pending holds
+        const accountStmtPrefix = `psd2-${tenantId}-${uid.slice(0, 40)}-`;
+        const [prevPdngRows]: any = await db.execute(sql`
+          SELECT tx.operationRef
+          FROM bankStatementTransactions tx
+          INNER JOIN bankStatements bs
+            ON bs.id = tx.statementId AND bs.tenantId = tx.tenantId
+          WHERE tx.tenantId = ${tenantId}
+            AND bs.fileKey LIKE ${`${accountStmtPrefix}%`}
+            AND tx.operationRef LIKE 'psd2-pdng:%'
+        `);
+        const previouslySeenPendingRefs = new Set<string>(
+          (prevPdngRows || []).map((r: any) => String(r.operationRef || ""))
+        );
+
+        // Remove transient `psd2-pdng:%` rows for this PSD2 account before re-inserting active pending holds (prevents duplicates once settled as BOOK)
+        await db.execute(sql`
+          DELETE tx FROM bankStatementTransactions tx
+          INNER JOIN bankStatements bs
+            ON bs.id = tx.statementId AND bs.tenantId = tx.tenantId
+          WHERE tx.tenantId = ${tenantId}
+            AND bs.fileKey LIKE ${`${accountStmtPrefix}%`}
+            AND tx.operationRef LIKE 'psd2-pdng:%'
+        `);
 
         // Clean up any legacy monthly-lumped PSD2 containers (psd2-<tid>-<uid>-YYYY-MM) before writing daily statements
         const legacyMonthlyPrefix = `psd2-${tenantId}-${uid.slice(0, 40)}-`;
@@ -1544,9 +1711,38 @@ export async function syncOpenBankingConnection(
 
         const sortedDays = Array.from(filteredByDay.keys()).sort();
 
+        // Remove any daily PSD2 statements of this account that became empty after a temporary PDNG hold moved to a different BOOK date
+        const [acctDailyStmts]: any = await db.execute(sql`
+          SELECT id, periodStart
+          FROM bankStatements
+          WHERE tenantId = ${tenantId}
+            AND fileKey LIKE ${`${accountStmtPrefix}%`}
+        `);
+        const activeDaySet = new Set(sortedDays);
+        const orphanEmptyStmtIds = (acctDailyStmts || [])
+          .filter((r: any) => !activeDaySet.has(String(r.periodStart || "")))
+          .map((r: any) => Number(r.id))
+          .filter(Boolean);
+        for (const oid of orphanEmptyStmtIds) {
+          const [remCntRows]: any = await db.execute(
+            sql`SELECT COUNT(*) AS cnt FROM bankStatementTransactions WHERE tenantId = ${tenantId} AND statementId = ${oid}`
+          );
+          if (Number(remCntRows?.[0]?.cnt || 0) === 0) {
+            await db
+              .delete(bankStatements)
+              .where(
+                and(
+                  eq(bankStatements.id, oid),
+                  eq(bankStatements.tenantId, tenantId)
+                )
+              );
+          }
+        }
+
         // Upsert 1 PSD2 statement per (accountUid, YYYY-MM-DD) + its transactions
         let accountImportedCount = 0;
         const newlyAddedAccountTxs: MappedPsd2Transaction[] = [];
+        const newlyAddedOperationRefs: string[] = [];
         let latestChangedStatementId: number | null = null;
         for (const dayKey of sortedDays) {
           const dayTxs = filteredByDay.get(dayKey) || [];
@@ -1577,14 +1773,20 @@ export async function syncOpenBankingConnection(
             const [existingDayTxRows]: any = await db.execute(
               sql`SELECT operationRef FROM bankStatementTransactions WHERE tenantId = ${tenantId} AND statementId = ${statementId}`
             );
-            const existingRefs = new Set(
-              (existingDayTxRows || []).map((r: any) => String(r.operationRef || ""))
-            );
+            const existingRefs = new Set<string>([
+              ...(existingDayTxRows || []).map((r: any) =>
+                String(r.operationRef || "")
+              ),
+              ...Array.from(previouslySeenPendingRefs),
+            ]);
             const addedOnExistingDay = dayTxs.filter(
               (t) => !existingRefs.has(String(t.operationRef || ""))
             );
             if (addedOnExistingDay.length > 0) {
               newlyAddedAccountTxs.push(...addedOnExistingDay);
+              for (const atx of addedOnExistingDay) {
+                if (atx.operationRef) newlyAddedOperationRefs.push(atx.operationRef);
+              }
               latestChangedStatementId = statementId;
             }
             await db
@@ -1634,8 +1836,14 @@ export async function syncOpenBankingConnection(
               notes: null,
             });
             statementId = Number((insStmt as any).insertId);
-            if (dayTxs.length > 0) {
-              newlyAddedAccountTxs.push(...dayTxs);
+            const trulyNewDayTxs = dayTxs.filter(
+              (t) => !previouslySeenPendingRefs.has(String(t.operationRef || ""))
+            );
+            if (trulyNewDayTxs.length > 0) {
+              newlyAddedAccountTxs.push(...trulyNewDayTxs);
+              for (const atx of trulyNewDayTxs) {
+                if (atx.operationRef) newlyAddedOperationRefs.push(atx.operationRef);
+              }
               latestChangedStatementId = statementId;
             }
           }
@@ -1713,12 +1921,37 @@ export async function syncOpenBankingConnection(
           newlyAddedTxs: newlyAddedAccountTxs,
         });
         if (notifDraft) {
+          let notifPrimaryTxId: number | null = null;
+          let notifTxIdsCsv: string | null = null;
+          if (latestChangedStatementId && newlyAddedOperationRefs.length > 0) {
+            try {
+              const [insertedTxRows]: any = await db.execute(sql`
+                SELECT id, operationRef
+                FROM bankStatementTransactions
+                WHERE tenantId = ${tenantId}
+                  AND statementId = ${latestChangedStatementId}
+                ORDER BY id DESC
+              `);
+              const refSet = new Set(newlyAddedOperationRefs);
+              const matchedDbIds = (insertedTxRows || [])
+                .filter((r: any) => refSet.has(String(r.operationRef || "")))
+                .map((r: any) => Number(r.id))
+                .filter((n: number) => Number.isFinite(n) && n > 0);
+              if (matchedDbIds.length > 0) {
+                notifPrimaryTxId = matchedDbIds[0];
+                notifTxIdsCsv = matchedDbIds.slice(0, 20).join(",");
+              }
+            } catch {
+              /* ignore */
+            }
+          }
+
           await db.execute(sql`
             INSERT INTO openBankingNotifications (
-              tenantId, accountId, statementId, bankName, iban, currency,
+              tenantId, accountId, statementId, transactionId, transactionIds, bankName, iban, currency,
               previousBalance, newBalance, deltaAmount, newTxCount, summary, isRead
             ) VALUES (
-              ${tenantId}, ${acc.id}, ${latestChangedStatementId}, ${bankDisplayName}, ${cleanAccIban || null}, ${accCur},
+              ${tenantId}, ${acc.id}, ${latestChangedStatementId}, ${notifPrimaryTxId}, ${notifTxIdsCsv}, ${bankDisplayName}, ${cleanAccIban || null}, ${accCur},
               ${notifDraft.previousBalance.toFixed(2)},
               ${notifDraft.newBalance.toFixed(2)},
               ${notifDraft.deltaAmount.toFixed(2)},
@@ -1891,5 +2124,445 @@ export function startOpenBankingCron(): void {
   // Când utilizatorul are aplicația deschisă, browserul sincronizează suplimentar din oră în oră cu PSU-IP (canal nelimitat).
   cron.schedule("0 8,12,16,20 * * *", runScheduledSync, {
     timezone: "Europe/Bucharest",
+  });
+}
+
+// ─── Notification → Exact Statement & Transaction(s) Matcher ──────────────────
+
+export interface NotificationTxCandidate {
+  id: number;
+  statementId: number;
+  txDate: string;
+  currency: string;
+  accountIban: string | null;
+  direction: "credit" | "debit";
+  operationType: string;
+  amount: number;
+  counterparty: string | null;
+  rawDescription: string | null;
+}
+
+export interface NotificationToMatch {
+  id: number;
+  statementId: number | null;
+  transactionId: number | null;
+  transactionIds: number[];
+  iban: string | null;
+  currency: string;
+  deltaAmount: number;
+  summary: string | null;
+  createdAt: string | null;
+}
+
+export interface MatchedNotificationResult {
+  id: number;
+  statementId: number | null;
+  fallbackStatementId: number | null;
+  transactionId: number | null;
+  transactionIds: number[];
+  summary: string | null;
+  isPendingSettlement: boolean;
+  needsDbUpdate: boolean;
+}
+
+function isoDayDiff(dayA: string, dayB: string): number {
+  const tA = Date.parse(`${dayA.slice(0, 10)}T00:00:00Z`);
+  const tB = Date.parse(`${dayB.slice(0, 10)}T00:00:00Z`);
+  if (!Number.isFinite(tA) || !Number.isFinite(tB)) return 999;
+  return Math.round((tA - tB) / 86400000);
+}
+
+function findExactSubsetTxIds(
+  candidates: NotificationTxCandidate[],
+  targetAbs: number
+): NotificationTxCandidate[] | null {
+  const n = Math.min(candidates.length, 10);
+  if (n < 2) return null;
+  const items = candidates.slice(0, n);
+
+  for (let size = 2; size <= Math.min(5, n); size++) {
+    const picked: NotificationTxCandidate[] = [];
+    const dfs = (startIdx: number, sum: number): boolean => {
+      if (picked.length === size) {
+        return Math.abs(sum - targetAbs) <= 0.02;
+      }
+      for (let i = startIdx; i < n; i++) {
+        const nextSum = sum + items[i].amount;
+        if (nextSum > targetAbs + 0.05 && items[i].amount > 0) {
+          // do not prune blindly unless sorted, so just check
+        }
+        picked.push(items[i]);
+        if (dfs(i + 1, nextSum)) return true;
+        picked.pop();
+      }
+      return false;
+    };
+    if (dfs(0, 0)) return [...picked];
+  }
+  return null;
+}
+
+function summarizeMatchedTransactions(
+  txs: NotificationTxCandidate[],
+  currency: string
+): string | null {
+  if (!txs.length) return null;
+  const fmtAmt = (val: number) =>
+    val.toLocaleString("ro-RO", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
+  const parts = txs.slice(0, 2).map((tx) => {
+    const sign = tx.direction === "credit" ? "+" : "-";
+    const posMerchant = !tx.counterparty
+      ? extractCardMerchantFromRawDescription(tx.rawDescription)
+      : null;
+    const label =
+      tx.counterparty ||
+      posMerchant ||
+      (tx.operationType === "comision"
+        ? "Comision bancar"
+        : tx.operationType === "card"
+          ? "Plată Card POS"
+          : tx.direction === "credit"
+            ? "Încasare"
+            : "Plată");
+    return `${label} (${sign}${fmtAmt(tx.amount)} ${currency})`;
+  });
+  const extra = txs.length > 2 ? ` + încă ${txs.length - 2}` : "";
+  return `${parts.join(" · ")}${extra}`.slice(0, 480);
+}
+
+export function matchNotificationsToStatementTransactions(
+  notifications: NotificationToMatch[],
+  allTransactions: NotificationTxCandidate[],
+  latestStatementByAccountKey?: Map<string, number>
+): Map<number, MatchedNotificationResult> {
+  const results = new Map<number, MatchedNotificationResult>();
+  const claimedTxIds = new Set<number>();
+
+  const normIban = (raw?: string | null) =>
+    String(raw || "")
+      .replace(/\s+/g, "")
+      .toUpperCase();
+
+  const txById = new Map<number, NotificationTxCandidate>();
+  for (const t of allTransactions) {
+    txById.set(t.id, t);
+  }
+
+  // Pre-claim already persisted valid transactionIds
+  for (const n of notifications) {
+    const validExisting = (n.transactionIds || []).filter((id) =>
+      txById.has(id)
+    );
+    for (const id of validExisting) {
+      claimedTxIds.add(id);
+    }
+  }
+
+  // Process oldest notifications first so settled card holds bind chronologically
+  const chronological = [...notifications].sort((a, b) => a.id - b.id);
+
+  for (const n of chronological) {
+    const cleanIban = normIban(n.iban);
+    const cur = String(n.currency || "RON").trim().toUpperCase();
+    const accKey = `${cleanIban}|${cur}`;
+    const fallbackStmtId =
+      latestStatementByAccountKey?.get(accKey) ||
+      latestStatementByAccountKey?.get(`|${cur}`) ||
+      null;
+
+    const validExisting = (n.transactionIds || []).filter((id) =>
+      txById.has(id)
+    );
+    if (n.statementId && validExisting.length > 0) {
+      const firstTx = txById.get(validExisting[0])!;
+      const resolvedStmtId = firstTx.statementId || n.statementId;
+      const computedSummary =
+        n.summary ||
+        summarizeMatchedTransactions(
+          validExisting.map((id) => txById.get(id)!),
+          cur
+        );
+      results.set(n.id, {
+        id: n.id,
+        statementId: resolvedStmtId,
+        fallbackStatementId: fallbackStmtId,
+        transactionId: validExisting[0],
+        transactionIds: validExisting,
+        summary: computedSummary,
+        isPendingSettlement: false,
+        needsDbUpdate: Boolean(!n.summary && computedSummary),
+      });
+      continue;
+    }
+
+    const delta = Number(n.deltaAmount || 0);
+    const targetAbs = Math.abs(delta);
+    const expectedDir: "credit" | "debit" = delta >= 0 ? "credit" : "debit";
+
+    const matchTxInStatement = (
+      stmtId: number
+    ): NotificationTxCandidate[] | null => {
+      const stmtTxs = allTransactions.filter(
+        (t) => t.statementId === stmtId && !claimedTxIds.has(t.id)
+      );
+      if (stmtTxs.length === 0) return null;
+      const sameDir = stmtTxs.filter((t) => t.direction === expectedDir);
+      const exactOne = sameDir.find(
+        (t) => Math.abs(t.amount - targetAbs) <= 0.02
+      );
+      if (exactOne) return [exactOne];
+
+      const subset = findExactSubsetTxIds(sameDir, targetAbs);
+      if (subset) return subset;
+
+      const netDelta = stmtTxs.reduce(
+        (acc, t) => acc + (t.direction === "credit" ? t.amount : -t.amount),
+        0
+      );
+      if (Math.abs(netDelta - delta) <= 0.02) return stmtTxs;
+
+      if (stmtTxs.length === 1) return [stmtTxs[0]];
+      return null;
+    };
+
+    // 1. Notification already has statementId, find its exact transaction(s)
+    if (n.statementId) {
+      const matched = matchTxInStatement(n.statementId);
+      if (matched && matched.length > 0) {
+        const ids = matched.map((t) => t.id);
+        ids.forEach((id) => claimedTxIds.add(id));
+        const computedSummary =
+          n.summary || summarizeMatchedTransactions(matched, cur);
+        results.set(n.id, {
+          id: n.id,
+          statementId: n.statementId,
+          fallbackStatementId: fallbackStmtId,
+          transactionId: ids[0],
+          transactionIds: ids,
+          summary: computedSummary,
+          isPendingSettlement: false,
+          needsDbUpdate: true,
+        });
+        continue;
+      }
+    }
+
+    // 2. Notification had statementId = null (card hold / pending transfer at notification time) -> search [-2d, +6d]
+    const notifDay = n.createdAt
+      ? String(n.createdAt).slice(0, 10)
+      : new Date().toISOString().slice(0, 10);
+
+    const accountTxs = allTransactions.filter((t) => {
+      if (claimedTxIds.has(t.id)) return false;
+      if (String(t.currency || "RON").toUpperCase() !== cur) return false;
+      if (cleanIban && t.accountIban && normIban(t.accountIban) !== cleanIban) {
+        return false;
+      }
+      const diff = isoDayDiff(t.txDate, notifDay);
+      return diff >= -2 && diff <= 6;
+    });
+
+    // Sort preferring txDate >= notifDay and smallest |diff|
+    const sortedCandidates = [...accountTxs].sort((a, b) => {
+      const dA = isoDayDiff(a.txDate, notifDay);
+      const dB = isoDayDiff(b.txDate, notifDay);
+      const afterA = dA >= 0 ? 0 : 1;
+      const afterB = dB >= 0 ? 0 : 1;
+      if (afterA !== afterB) return afterA - afterB;
+      return Math.abs(dA) - Math.abs(dB) || b.id - a.id;
+    });
+
+    let matchedGroup: NotificationTxCandidate[] | null = null;
+    const exactSingle = sortedCandidates.find(
+      (t) =>
+        t.direction === expectedDir && Math.abs(t.amount - targetAbs) <= 0.02
+    );
+    if (exactSingle) {
+      matchedGroup = [exactSingle];
+    } else {
+      // Group candidates by statementId and check bounded subset sum
+      const stmtIdsOrdered: number[] = [];
+      for (const t of sortedCandidates) {
+        if (!stmtIdsOrdered.includes(t.statementId)) {
+          stmtIdsOrdered.push(t.statementId);
+        }
+      }
+      for (const sid of stmtIdsOrdered) {
+        const sameStmtDir = sortedCandidates.filter(
+          (t) => t.statementId === sid && t.direction === expectedDir
+        );
+        const subset = findExactSubsetTxIds(sameStmtDir, targetAbs);
+        if (subset) {
+          matchedGroup = subset;
+          break;
+        }
+      }
+    }
+
+    if (matchedGroup && matchedGroup.length > 0) {
+      const resolvedStmtId = matchedGroup[0].statementId;
+      const ids = matchedGroup.map((t) => t.id);
+      ids.forEach((id) => claimedTxIds.add(id));
+      const computedSummary =
+        n.summary || summarizeMatchedTransactions(matchedGroup, cur);
+      results.set(n.id, {
+        id: n.id,
+        statementId: resolvedStmtId,
+        fallbackStatementId: fallbackStmtId,
+        transactionId: ids[0],
+        transactionIds: ids,
+        summary: computedSummary,
+        isPendingSettlement: false,
+        needsDbUpdate: true,
+      });
+    } else {
+      results.set(n.id, {
+        id: n.id,
+        statementId: n.statementId,
+        fallbackStatementId: fallbackStmtId,
+        transactionId: null,
+        transactionIds: [],
+        summary: n.summary,
+        isPendingSettlement: !n.statementId,
+        needsDbUpdate: false,
+      });
+    }
+  }
+
+  return results;
+}
+
+export async function enrichOpenBankingNotificationsWithMatches(
+  db: any,
+  tenantId: number,
+  rawItems: Array<{
+    id: number;
+    accountId: number | null;
+    statementId: number | null;
+    transactionId: number | null;
+    transactionIds: number[];
+    bankName: string;
+    iban: string | null;
+    currency: string;
+    previousBalance: number;
+    newBalance: number;
+    deltaAmount: number;
+    newTxCount: number;
+    summary: string | null;
+    isRead: boolean;
+    createdAt: string | null;
+  }>
+) {
+  if (!rawItems.length) return [];
+
+  const [txRowsRes, latestStmtsRes]: any = await Promise.all([
+    db.execute(sql`
+      SELECT
+        tx.id,
+        tx.statementId,
+        tx.txDate,
+        COALESCE(bs.currency, tx.currency, 'RON') AS currency,
+        COALESCE(bs.iban, tx.accountIban) AS accountIban,
+        tx.direction,
+        tx.operationType,
+        tx.amount,
+        tx.counterparty,
+        tx.rawDescription
+      FROM bankStatementTransactions tx
+      INNER JOIN bankStatements bs
+        ON bs.id = tx.statementId AND bs.tenantId = tx.tenantId
+      WHERE tx.tenantId = ${tenantId}
+      ORDER BY tx.txDate DESC, tx.id DESC
+      LIMIT 400
+    `),
+    db.execute(sql`
+      SELECT id, iban, currency
+      FROM bankStatements
+      WHERE tenantId = ${tenantId}
+      ORDER BY COALESCE(periodEnd, periodStart, statementMonth) DESC, id DESC
+    `),
+  ]);
+
+  const txCandidates: NotificationTxCandidate[] = (txRowsRes?.[0] || []).map(
+    (r: any) => ({
+      id: Number(r.id),
+      statementId: Number(r.statementId),
+      txDate: String(r.txDate || "").slice(0, 10),
+      currency: String(r.currency || "RON").toUpperCase(),
+      accountIban: r.accountIban ? String(r.accountIban) : null,
+      direction:
+        String(r.direction || "").toLowerCase() === "credit"
+          ? "credit"
+          : "debit",
+      operationType: String(r.operationType || "plata"),
+      amount: Math.abs(Number(r.amount || 0)),
+      counterparty: r.counterparty ? String(r.counterparty) : null,
+      rawDescription: r.rawDescription ? String(r.rawDescription) : null,
+    })
+  );
+
+  const latestStmtMap = new Map<string, number>();
+  for (const s of latestStmtsRes?.[0] || []) {
+    const cleanIb = String(s.iban || "")
+      .replace(/\s+/g, "")
+      .toUpperCase();
+    const cur = String(s.currency || "RON").toUpperCase();
+    const sid = Number(s.id);
+    if (!sid) continue;
+    if (cleanIb && !latestStmtMap.has(`${cleanIb}|${cur}`)) {
+      latestStmtMap.set(`${cleanIb}|${cur}`, sid);
+    }
+    if (!latestStmtMap.has(`|${cur}`)) {
+      latestStmtMap.set(`|${cur}`, sid);
+    }
+  }
+
+  const matchedMap = matchNotificationsToStatementTransactions(
+    rawItems,
+    txCandidates,
+    latestStmtMap
+  );
+
+  // Persist newly resolved statementId / transactionIds / summary asynchronously
+  for (const item of rawItems) {
+    const m = matchedMap.get(item.id);
+    if (m && m.needsDbUpdate && m.statementId) {
+      const csv = m.transactionIds.length
+        ? m.transactionIds.slice(0, 20).join(",")
+        : null;
+      await db
+        .execute(sql`
+          UPDATE openBankingNotifications
+          SET statementId = ${m.statementId},
+              transactionId = ${m.transactionId},
+              transactionIds = ${csv},
+              summary = COALESCE(summary, ${m.summary})
+          WHERE tenantId = ${tenantId} AND id = ${item.id}
+        `)
+        .catch(() => {});
+    }
+  }
+
+  return rawItems.map((item) => {
+    const m = matchedMap.get(item.id);
+    if (!m) {
+      return {
+        ...item,
+        fallbackStatementId: null as number | null,
+        isPendingSettlement: !item.statementId,
+      };
+    }
+    return {
+      ...item,
+      statementId: m.statementId,
+      fallbackStatementId: m.fallbackStatementId,
+      transactionId: m.transactionId,
+      transactionIds: m.transactionIds,
+      summary: m.summary || item.summary,
+      isPendingSettlement: m.isPendingSettlement,
+    };
   });
 }

@@ -80,6 +80,10 @@ import {
 import { BnrExchangeRateHeader } from "./BnrExchangeRateHeader";
 import { CompanyPinLockModal } from "./CompanyPinLockModal";
 import { BiometricAppLockScreen } from "./BiometricAppLockScreen";
+import BankStatementDetailModal, {
+  type PendingBalanceNoticeMeta,
+} from "./BankStatementDetailModal";
+import DocumentModalPreview from "./DocumentModalPreview";
 import {
   BIOMETRIC_LOCK_EVENT,
   isBiometricSessionForceLocked,
@@ -947,6 +951,52 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
   const bankNotifs = obNotifsQuery.data?.items || [];
   const unreadBankNotifCount = Number(obNotifsQuery.data?.unreadCount || 0);
 
+  const [notifStatementModal, setNotifStatementModal] = useState<{
+    notifId: number;
+    statementId: number;
+    highlightTransactionIds: number[];
+    pendingBalanceNotice: PendingBalanceNoticeMeta | null;
+  } | null>(null);
+  const [notifPdfPreview, setNotifPdfPreview] = useState<{
+    isOpen: boolean;
+    title: string;
+    pdfUrl: string | null;
+    filename?: string;
+  }>({
+    isOpen: false,
+    title: "",
+    pdfUrl: null,
+  });
+
+  // Automatically promote pending notification modal to exact highlighted row(s) as soon as sync resolves it
+  useEffect(() => {
+    if (!notifStatementModal || !bankNotifs.length) return;
+    const found: any = bankNotifs.find(
+      (it: any) => Number(it.id) === notifStatementModal.notifId
+    );
+    if (!found) return;
+    const txIds: number[] = Array.isArray(found.transactionIds)
+      ? found.transactionIds
+      : found.transactionId
+        ? [Number(found.transactionId)]
+        : [];
+    if (
+      found.statementId &&
+      txIds.length > 0 &&
+      (notifStatementModal.pendingBalanceNotice !== null ||
+        notifStatementModal.statementId !== Number(found.statementId) ||
+        notifStatementModal.highlightTransactionIds.join(",") !==
+          txIds.join(","))
+    ) {
+      setNotifStatementModal({
+        notifId: notifStatementModal.notifId,
+        statementId: Number(found.statementId),
+        highlightTransactionIds: txIds,
+        pendingBalanceNotice: null,
+      });
+    }
+  }, [bankNotifs, notifStatementModal]);
+
   const smartAlertsQuery = trpc.smartAlerts.listSmartAlerts.useQuery(undefined, {
     enabled: !!user && !isSessionCurrentlyLocked,
     refetchOnWindowFocus: true,
@@ -1784,76 +1834,119 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
                         minute: "2-digit",
                       }).format(d);
                     })();
-                    const targetHref = n.statementId
-                      ? `/extrase-cont?statementId=${n.statementId}`
-                      : "/evidenta-banca";
+                    const resolvedStmtId = Number(
+                      n.statementId || n.fallbackStatementId || 0
+                    );
+                    const resolvedTxIds: number[] = Array.isArray(
+                      n.transactionIds
+                    )
+                      ? n.transactionIds
+                          .map((x: any) => Number(x))
+                          .filter((x: number) => Number.isFinite(x) && x > 0)
+                      : n.transactionId
+                        ? [Number(n.transactionId)]
+                        : [];
                     const isVisuallyUnread =
                       !n.isRead || sessionUnreadBankIds.has(Number(n.id));
 
                     return (
-                      <Link
+                      <div
                         key={n.id}
-                        href={targetHref}
+                        role="button"
+                        tabIndex={0}
+                        data-testid={`bell-bank-notif-${n.id}`}
                         onClick={() => {
                           if (!n.isRead) {
                             markBankNotifReadMutation.mutate({ id: n.id });
                           }
                           handleNotifOpenChange(false);
+                          if (resolvedStmtId > 0) {
+                            setNotifStatementModal({
+                              notifId: Number(n.id),
+                              statementId: resolvedStmtId,
+                              highlightTransactionIds: resolvedTxIds,
+                              pendingBalanceNotice:
+                                n.isPendingSettlement &&
+                                resolvedTxIds.length === 0
+                                  ? {
+                                      id: Number(n.id),
+                                      bankName: String(n.bankName || "Bancă"),
+                                      iban: n.iban || null,
+                                      currency: String(n.currency || "RON"),
+                                      deltaAmount: delta,
+                                      previousBalance: Number(
+                                        n.previousBalance || 0
+                                      ),
+                                      newBalance: Number(n.newBalance || 0),
+                                      createdAt: n.createdAt || null,
+                                    }
+                                  : null,
+                            });
+                          } else {
+                            setLocation("/evidenta-banca");
+                          }
                         }}
+                        onKeyDown={(ev) => {
+                          if (ev.key === "Enter" || ev.key === " ") {
+                            ev.preventDefault();
+                            (ev.currentTarget as HTMLDivElement).click();
+                          }
+                        }}
+                        className={`px-3 py-2.5 rounded-2xl border transition-colors cursor-pointer font-sans tabular-nums ${
+                          isVisuallyUnread
+                            ? "bg-emerald-500/[0.06] dark:bg-emerald-400/[0.10] border-emerald-500/25 hover:bg-emerald-500/[0.10] dark:hover:bg-emerald-400/[0.15]"
+                            : "bg-black/[0.025] dark:bg-white/[0.04] border-black/[0.05] dark:border-white/[0.07] hover:bg-black/[0.05] dark:hover:bg-white/[0.07]"
+                        }`}
                       >
-                        <div
-                          className={`px-3 py-2.5 rounded-2xl border transition-colors cursor-pointer font-sans tabular-nums ${
-                            isVisuallyUnread
-                              ? "bg-emerald-500/[0.06] dark:bg-emerald-400/[0.10] border-emerald-500/25 hover:bg-emerald-500/[0.10] dark:hover:bg-emerald-400/[0.15]"
-                              : "bg-black/[0.025] dark:bg-white/[0.04] border-black/[0.05] dark:border-white/[0.07] hover:bg-black/[0.05] dark:hover:bg-white/[0.07]"
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-2 min-w-0">
-                            <div className="flex items-center gap-1.5 min-w-0">
-                              <Landmark
-                                className="w-3.5 h-3.5 text-[#3a3a3c] dark:text-[#ebebf5] shrink-0"
-                                aria-hidden="true"
-                              />
-                              <span className="text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] truncate">
-                                {n.bankName}
-                              </span>
-                              <span className="px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-black/[0.05] dark:bg-white/[0.09] text-[#3a3a3c] dark:text-[#ebebf5] shrink-0">
-                                {n.currency}
-                              </span>
-                              {isVisuallyUnread && (
-                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
-                              )}
-                            </div>
-                            {timeLabel && (
-                              <span className="text-[10.5px] text-[#6e6e73] dark:text-[#98989d] shrink-0">
-                                {timeLabel}
-                              </span>
-                            )}
-                          </div>
-
-                          <div className="mt-1 flex items-baseline justify-between gap-2 flex-wrap">
-                            <span
-                              className={`text-[13px] font-bold leading-tight ${
-                                isPositive
-                                  ? "text-emerald-600 dark:text-emerald-400"
-                                  : "text-[#1d1d1f] dark:text-[#f5f5f7]"
-                              }`}
-                            >
-                              {deltaLabel}
+                        <div className="flex items-center justify-between gap-2 min-w-0">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <Landmark
+                              className="w-3.5 h-3.5 text-[#3a3a3c] dark:text-[#ebebf5] shrink-0"
+                              aria-hidden="true"
+                            />
+                            <span className="text-[12px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] truncate">
+                              {n.bankName}
                             </span>
-                            <span className="text-[11px] text-[#636366] dark:text-[#98989d] truncate">
-                              Sold: {fmtMoney(n.previousBalance)} → {fmtMoney(n.newBalance)}{" "}
+                            <span className="px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-black/[0.05] dark:bg-white/[0.09] text-[#3a3a3c] dark:text-[#ebebf5] shrink-0">
                               {n.currency}
                             </span>
+                            {isVisuallyUnread && (
+                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+                            )}
                           </div>
-
-                          {n.summary && (
-                            <div className="mt-0.5 text-[11px] text-[#3a3a3c] dark:text-[#d1d1d6] truncate">
-                              {n.summary}
-                            </div>
+                          {timeLabel && (
+                            <span className="text-[10.5px] text-[#6e6e73] dark:text-[#98989d] shrink-0">
+                              {timeLabel}
+                            </span>
                           )}
                         </div>
-                      </Link>
+
+                        <div className="mt-1 flex items-baseline justify-between gap-2 flex-wrap">
+                          <span
+                            className={`text-[13px] font-bold leading-tight ${
+                              isPositive
+                                ? "text-emerald-600 dark:text-emerald-400"
+                                : "text-[#1d1d1f] dark:text-[#f5f5f7]"
+                            }`}
+                          >
+                            {deltaLabel}
+                          </span>
+                          <span className="text-[11px] text-[#636366] dark:text-[#98989d] truncate">
+                            Sold: {fmtMoney(n.previousBalance)} →{" "}
+                            {fmtMoney(n.newBalance)} {n.currency}
+                          </span>
+                        </div>
+
+                        {n.summary ? (
+                          <div className="mt-0.5 text-[11px] text-[#3a3a3c] dark:text-[#d1d1d6] truncate">
+                            {n.summary}
+                          </div>
+                        ) : n.isPendingSettlement ? (
+                          <div className="mt-0.5 text-[10.5px] text-amber-700 dark:text-amber-300 truncate">
+                            În curs de decontare la bancă · Vezi extrasul
+                          </div>
+                        ) : null}
+                      </div>
                     );
                   })}
                 </div>
@@ -2368,6 +2461,43 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
         </div>
       </nav>
 
+      {/* Direct Statement & Highlighted Transaction Modal opened from Bell Notifications */}
+      {notifStatementModal && (
+        <BankStatementDetailModal
+          statementId={notifStatementModal.statementId}
+          highlightTransactionIds={notifStatementModal.highlightTransactionIds}
+          pendingBalanceNotice={notifStatementModal.pendingBalanceNotice}
+          onClose={() => setNotifStatementModal(null)}
+          onPendingSynced={() => {
+            obNotifsQuery.refetch();
+          }}
+          onOpenPdf={(doc) =>
+            setNotifPdfPreview({
+              isOpen: true,
+              title: doc.title,
+              pdfUrl: doc.pdfUrl,
+              filename: doc.filename,
+            })
+          }
+        />
+      )}
+
+      {notifPdfPreview.isOpen && (
+        <DocumentModalPreview
+          isOpen={notifPdfPreview.isOpen}
+          onClose={() =>
+            setNotifPdfPreview((prev) => ({
+              ...prev,
+              isOpen: false,
+              pdfUrl: null,
+            }))
+          }
+          title={notifPdfPreview.title}
+          pdfUrl={notifPdfPreview.pdfUrl}
+          filename={notifPdfPreview.filename}
+          type="invoice"
+        />
+      )}
     </div>
   );
 }

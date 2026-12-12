@@ -1039,6 +1039,7 @@ export async function reconcileTenantBankTransactions(
       INNER JOIN bankStatements bs
         ON bs.id = tx.statementId AND bs.tenantId = tx.tenantId
       WHERE tx.tenantId = ${tenantId}
+        AND COALESCE(tx.operationRef, '') NOT LIKE 'psd2-pdng:%'
       ORDER BY tx.txDate ASC, tx.statementId ASC, tx.txIndex ASC, tx.id ASC
     `
     );
