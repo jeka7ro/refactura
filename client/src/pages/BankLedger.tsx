@@ -683,7 +683,7 @@ export default function BankLedger() {
         </div>
       </div>
 
-      {/* Live Account Balances Strip (switches dynamically to filtered sums per account when a search/filter is active) */}
+      {/* Unified Single-Row Account Balances & KPI Strip (maximum 3 rows in header & maximum 3 lines per card) */}
       <BankBalancesStrip
         mode="banking"
         activeFilter={{
@@ -700,125 +700,27 @@ export default function BankLedger() {
           unitLabel: { singular: "tranzacție", plural: "tranzacții" },
           byAccount: filteredByAccount,
         }}
+        kpiSummary={{
+          countLabel: hasActiveFilters ? "Tranzacții filtrate" : "Tranzacții",
+          countValue: filteredItems.length,
+          countSubtext: `din ${uniqueStatementsCount} ${
+            uniqueStatementsCount === 1 ? "extras" : "extrase"
+          }`,
+          compactCountBadge: `${filteredItems.length} tranz. · ${uniqueStatementsCount} ${
+            uniqueStatementsCount === 1 ? "extras" : "extrase"
+          }`,
+          inflowsLabel: hasActiveFilters ? "Încasări (filtrat)" : "Încasări",
+          outflowsLabel: hasActiveFilters
+            ? "Plăți & Comisioane (filtrat)"
+            : "Plăți & Comisioane",
+          netLabel: hasActiveFilters ? "Balanță netă" : "Rulaj net",
+          fallbackCurrency:
+            currencyFilter !== "all"
+              ? currencyFilter
+              : totalsByCurrency[0]?.currency || "RON",
+          totalsByCurrency,
+        }}
       />
-
-      {/* Compact KPI Strip (always synchronized with active search/filters — each currency on its own clean row) */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 tabular-nums">
-        <div className="apple-surface px-3.5 py-2.5 flex flex-col justify-start gap-1 min-w-0">
-          <span className="text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
-            {hasActiveFilters ? "Tranzacții filtrate" : "Tranzacții"}
-          </span>
-          <div className="flex flex-col gap-0.5 min-w-0">
-            <span className="text-[16px] sm:text-[17px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-[-0.02em] leading-tight">
-              {filteredItems.length}
-            </span>
-            <span className="text-[11.5px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
-              din {uniqueStatementsCount}{" "}
-              {uniqueStatementsCount === 1 ? "extras" : "extrase"}
-            </span>
-          </div>
-        </div>
-
-        <div className="apple-surface px-3.5 py-2.5 flex flex-col justify-start gap-1 min-w-0">
-          <span className="text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
-            {hasActiveFilters ? "Încasări (filtrat)" : "Încasări"}
-          </span>
-          <div className="flex flex-col gap-0.5 min-w-0">
-            {(() => {
-              const fallbackCur =
-                currencyFilter !== "all"
-                  ? currencyFilter
-                  : totalsByCurrency[0]?.currency || "RON";
-              const nonZero = totalsByCurrency.filter((c) => c.credit > 0);
-              const list =
-                nonZero.length > 0 ? nonZero : totalsByCurrency.slice(0, 1);
-              if (list.length === 0) {
-                return (
-                  <div className="text-[15px] sm:text-[16px] font-bold text-emerald-600 dark:text-emerald-400 tracking-[-0.015em] leading-tight truncate">
-                    {formatMoney(0, fallbackCur)}
-                  </div>
-                );
-              }
-              return list.map((c, idx) => (
-                <div
-                  key={c.currency}
-                  className={`${
-                    idx === 0
-                      ? "text-[15px] sm:text-[16px] font-bold"
-                      : "text-[13px] sm:text-[13.5px] font-semibold opacity-90"
-                  } text-emerald-600 dark:text-emerald-400 tracking-[-0.015em] leading-tight truncate`}
-                >
-                  +{formatMoney(c.credit, c.currency)}
-                </div>
-              ));
-            })()}
-          </div>
-        </div>
-
-        <div className="apple-surface px-3.5 py-2.5 flex flex-col justify-start gap-1 min-w-0">
-          <span className="text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
-            {hasActiveFilters ? "Plăți & Comisioane (filtrat)" : "Plăți & Comisioane"}
-          </span>
-          <div className="flex flex-col gap-0.5 min-w-0">
-            {(() => {
-              const fallbackCur =
-                currencyFilter !== "all"
-                  ? currencyFilter
-                  : totalsByCurrency[0]?.currency || "RON";
-              const nonZero = totalsByCurrency.filter((c) => c.debit > 0);
-              const list =
-                nonZero.length > 0 ? nonZero : totalsByCurrency.slice(0, 1);
-              if (list.length === 0) {
-                return (
-                  <div className="text-[15px] sm:text-[16px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-[-0.015em] leading-tight truncate">
-                    {formatMoney(0, fallbackCur)}
-                  </div>
-                );
-              }
-              return list.map((c, idx) => (
-                <div
-                  key={c.currency}
-                  className={`${
-                    idx === 0
-                      ? "text-[15px] sm:text-[16px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7]"
-                      : "text-[13px] sm:text-[13.5px] font-semibold text-[#3a3a3c] dark:text-[#d1d1d6]"
-                  } tracking-[-0.015em] leading-tight truncate`}
-                >
-                  {c.debit > 0 ? "-" : ""}
-                  {formatMoney(c.debit, c.currency)}
-                </div>
-              ));
-            })()}
-          </div>
-        </div>
-
-        <div className="apple-surface px-3.5 py-2.5 flex flex-col justify-start gap-1 min-w-0">
-          <span className="text-[11px] font-medium text-[#6e6e73] dark:text-[#98989d] truncate">
-            {hasActiveFilters ? "Balanță netă (filtrat)" : "Rulaj net"}
-          </span>
-          <div className="flex flex-col gap-0.5 min-w-0">
-            {totalsByCurrency.length === 0 ? (
-              <div className="text-[15px] sm:text-[16px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] tracking-[-0.015em] leading-tight truncate">
-                {formatMoney(0, currencyFilter !== "all" ? currencyFilter : "RON")}
-              </div>
-            ) : (
-              totalsByCurrency.map((c, idx) => (
-                <div
-                  key={c.currency}
-                  className={`${
-                    idx === 0
-                      ? "text-[15px] sm:text-[16px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7]"
-                      : "text-[13px] sm:text-[13.5px] font-semibold text-[#3a3a3c] dark:text-[#d1d1d6]"
-                  } tracking-[-0.015em] leading-tight truncate`}
-                >
-                  {c.net > 0 ? "+" : c.net < 0 ? "-" : ""}
-                  {formatMoney(Math.abs(c.net), c.currency)}
-                </div>
-              ))
-            )}
-          </div>
-        </div>
-      </div>
 
       {/* Single-Row Fluid Filters Toolbar on Desktop + Comfortable Search & Dropdowns on Mobile */}
       <div className="apple-surface banking-filter-toolbar px-3 py-2">

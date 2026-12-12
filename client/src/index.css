@@ -1554,6 +1554,131 @@ a.border-green-200 {
   color: #ffffff !important;
 }
 
+/* Unified Single-Row Banking Balances & KPI Strip (Container-Query Adaptive Grid) */
+.banking-unified-strip-wrap {
+  container-type: inline-size;
+  width: 100%;
+  min-width: 0;
+}
+
+.banking-unified-strip {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+@container (min-width: 330px) {
+  .banking-unified-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .banking-unified-strip[data-acc-count="2"] .banking-unified-net-card {
+    grid-column: span 2 / span 2;
+  }
+}
+
+@container (min-width: 680px) {
+  .banking-unified-strip {
+    gap: 10px;
+  }
+
+  .banking-unified-strip[data-acc-count="2"],
+  .banking-unified-strip[data-acc-count="many"] {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .banking-unified-strip[data-acc-count="2"] .banking-unified-net-card {
+    grid-column: span 1 / span 1;
+  }
+}
+
+@container (min-width: 920px) {
+  .banking-unified-strip {
+    gap: 8px;
+  }
+
+  .banking-unified-strip > .apple-surface {
+    padding-inline: 10px;
+  }
+
+  .banking-unified-strip[data-acc-count="0"] {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .banking-unified-strip[data-acc-count="1"] {
+    grid-template-columns:
+      minmax(0, 1.28fr)
+      minmax(0, 0.96fr)
+      minmax(0, 0.96fr)
+      minmax(0, 1.06fr);
+  }
+
+  .banking-unified-strip[data-acc-count="2"] {
+    grid-template-columns:
+      minmax(0, 1.30fr)
+      minmax(0, 1.30fr)
+      minmax(0, 0.96fr)
+      minmax(0, 0.96fr)
+      minmax(0, 1.13fr);
+  }
+}
+
+@container (min-width: 920px) and (max-width: 1079.98px) {
+  .banking-unified-strip .banking-kpi-primary {
+    font-size: 13.75px;
+  }
+
+  .banking-unified-strip .banking-acc-iban {
+    font-size: 9.4px;
+    letter-spacing: -0.02em;
+  }
+}
+
+@container (min-width: 1080px) {
+  .banking-unified-strip {
+    gap: 10px;
+  }
+
+  .banking-unified-strip > .apple-surface {
+    padding-inline: 13px;
+  }
+
+  .banking-unified-strip[data-acc-count="2"] {
+    grid-template-columns:
+      minmax(0, 1.28fr)
+      minmax(0, 1.28fr)
+      minmax(0, 0.94fr)
+      minmax(0, 0.96fr)
+      minmax(0, 1.06fr);
+  }
+}
+
+.banking-unified-strip .banking-acc-time-full {
+  display: none;
+}
+
+.banking-unified-strip .banking-acc-landmark {
+  display: none;
+}
+
+@container (min-width: 1080px) {
+  .banking-unified-strip .banking-acc-time-short {
+    display: none;
+  }
+
+  .banking-unified-strip .banking-acc-time-full {
+    display: inline;
+  }
+}
+
+@container (min-width: 1220px) {
+  .banking-unified-strip .banking-acc-landmark {
+    display: block;
+  }
+}
+
 /* Fluid Single-Row Banking Filter & Search Toolbar (Container-Query Elastic Scaling) */
 .banking-filter-toolbar {
   container-type: inline-size;

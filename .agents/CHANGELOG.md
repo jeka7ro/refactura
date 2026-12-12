@@ -1,5 +1,15 @@
 # Jurnal de modificări (Antigravity ↔ Paperclip)
 
+### 2026-12-12 11:40 — Reorganizare compactă pe un singur rând a cardurilor de solduri bancare și KPI în `Evidență Bancă` și `Extrase de Cont` (maxim 3 rânduri)
+- **Autor:** Antigravity
+- **Ce s-a făcut:**
+  - **Unificare și compactare la maximum 3 rânduri (`client/src/components/BankBalancesStrip.tsx`, `client/src/pages/BankLedger.tsx`, `client/src/pages/BankStatements.tsx`, `client/src/index.css`):**
+    - Consolidat cardurile de solduri bancare PSD2/extrase (`UniCredit Bank RON`, `UniCredit Bank EUR`) și cardurile de sinteză KPI (`Încasări`, `Plăți & Comisioane` / `Plăți din extrase`, `Rulaj net` cu badge-ul contor `X tranz. · Y extrase` / `X extrase · Y luni`) pe **un singur rând adaptiv (`@container`)** pe Desktop/Laptop, reducând antetul de deasupra tabelului de la 4 benzi orizontale la **exact 3 rânduri** (`1. Titlu & taburi`, `2. Rândul unic de carduri`, `3. Bara de filtre`), iar pe iPhone (`375px–440px`) de la 4 rânduri de carduri la **maximum 3 rânduri de carduri**.
+    - Garantat un plafon strict de **maximum 3 rânduri în interiorul fiecărui card** atât în stare normală, cât și la căutare/filtrare activă (eliminând `flex-wrap`-ul care întindea cardurile filtrate pe 4–5 rânduri), păstrând 100% din informații (solduri live PSD2, ora sincronizării, IBAN + buton copiere și sumele multi-valută `RON` / `EUR` pe rânduri verticale separate).
+- **Fișiere:** `client/src/components/BankBalancesStrip.tsx`, `client/src/pages/BankLedger.tsx`, `client/src/pages/BankStatements.tsx`, `client/src/index.css`, `.agents/CHANGELOG.md`
+- **Ramură / Commit:** `main` (commit local)
+- **Build / Teste:** `npx tsc --noEmit` (`0` erori), `npx vitest run` (`62/62` passed), `npm run build` (`0` erori) și audit geometric + vizual Playwright pe `/evidenta-banca` și `/extrase-cont` (`1440×900`, `1280×800`, `440×956` iPhone 17 Pro Max PWA, `375px`, `320px`, Light & Dark Mode: `totalHeaderBands: 3`, `visualRows <= 3`, `docOverflow: 0`, `errors: []`).
+
 ### 2026-12-12 11:18 — Deschidere directă a ferestrei extrasului bancar cu evidențierea și derularea exactă pe plata/încasarea din notificările clopoțelului 🔔
 - **Autor:** Antigravity
 - **Ce s-a făcut:**
